@@ -37,7 +37,7 @@ async def main(dry_run: bool) -> int:
             print(f"failed: {e}", file=sys.stderr)
             return 1
         print(json.dumps(out))
-        return 0
+        return 2 if out["errors"] else 0          # some saves were refused by the engine
     finally:
         await lib.close()
 

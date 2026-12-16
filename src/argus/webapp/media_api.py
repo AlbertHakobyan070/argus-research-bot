@@ -372,8 +372,7 @@ async def swiss_sync_all(request: web.Request) -> web.Response:
     except swiss_sync.SyncError as e:
         raise ApiError(502, "swiss_sync", str(e)) from None
     return _ok({"result": out, "swiss": await swiss_sync.status(lib),
-                "message": f"Sent {out['sent']} save(s): {out['created']} new, {out['merged']} merged, "
-                           f"{out['repeated']} already there" + (f", {out['errors']} refused" if out["errors"] else "") + "."})
+                "message": swiss_sync.summary(out)})
 
 
 async def put_settings(request: web.Request) -> web.Response:

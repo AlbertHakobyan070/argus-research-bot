@@ -12,8 +12,8 @@ URL; uploads and chat files without one stay local), every repo or tool
 attached to an item, and every bookmark. Each save carries
 ``source = "argus"`` and a stable ``source_ref`` (``argus:<asset_id>``,
 ``argus:<asset_id>:repo:<key>``, ``argus:bm:<bookmark_id>``), so sending
-the same thing again never makes a duplicate on the engine; it only adds
-tags. Confirmed tags go as raw tags (the engine maps them onto its own tree)
+the same thing again never makes a duplicate on the engine: it adds tags
+and updates the collection and note (engine 2026-12-16 or newer). Confirmed tags go as raw tags (the engine maps them onto its own tree)
 and the group becomes the collection. The model's gist becomes the note.
 
 The hooks in ``media_service`` (a new item, accepted tags, a new bookmark)
@@ -29,6 +29,7 @@ import logging
 import os
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -45,6 +46,7 @@ BOOKMARKS = "Argus bookmarks"
 MAX_NOTE = 800
 
 _TASKS: set[asyncio.Task] = set()    # keep references so background sends are not collected
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
 
 
 class SyncError(RuntimeError):
@@ -58,6 +60,23 @@ def target() -> tuple[str, str] | None:
     if not url or not token:
         return None
     return url, token
+
+
+def check_url(url: str) -> None:
+    """``SyncError`` unless ``url`` is https, or http to this machine: the
+    token must not cross a network in clear text."""
+    parts = urlsplit(url)
+    if parts.scheme == "https" and parts.hostname:
+        return
+    if parts.scheme == "http" and parts.hostname in _LOOPBACK:
+        return
+    raise SyncError(f"SWISS_KNIFE_URL must be an https:// URL (plain http only to localhost), not {url!r}")
+
+
+def summary(out: dict[str, int]) -> str:
+    """One line for the chat and the console."""
+    return (f"Sent {out['sent']} save(s): {out['created']} new, {out['merged']} merged, "
+            f"{out['repeated']} already there" + (f", {out['errors']} refused" if out["errors"] else "") + ".")
 
 
 def _ms(iso: str | None) -> int | None:
@@ -81,12 +100,15 @@ def _is_part(asset: dict) -> bool:
     return m.get("derived_from") is not None or m.get("media_asset_id") is not None
 
 
-def saves_for_asset(asset: dict) -> list[dict[str, Any]]:
+def saves_for_asset(asset: dict, *, repos_only: bool = False) -> list[dict[str, Any]]:
     """The engine saves for one library item: the item itself (when it has a
     link) and each repo or tool attached to it. A part (an mp3 or transcript
-    of another item) gives nothing: its item speaks for it."""
-    if asset.get("kind") not in ("media", "transcript") or _is_part(asset):
+    of another item) gives only its attached repos: its item speaks for the rest.
+    An item without a link lends its repos only its tags and group, not its
+    title (an upload's title can be a local file name)."""
+    if asset.get("kind") not in ("media", "transcript"):
         return []
+    part = _is_part(asset)
     meta = asset.get("meta") or {}
     title = (asset.get("title") or "").strip()
     tags = [t for t in meta.get("tags") or [] if isinstance(t, str) and t]
@@ -94,7 +116,8 @@ def saves_for_asset(asset: dict) -> list[dict[str, Any]]:
     gist = ((meta.get("suggest") or {}).get("summary") or "").strip()
     saved_at = _ms(asset.get("created_at"))
     out: list[dict[str, Any]] = []
-    if _http(asset.get("source_url")):
+    linked = _http(asset.get("source_url"))
+    if linked and not part and not repos_only:
         note = "\n\n".join(p for p in (title, gist) if p)[:MAX_NOTE]
         out.append({"url": asset["source_url"], "source": SOURCE, "source_ref": f"argus:{asset['asset_id']}",
                     "collection": group or INBOX, "note": note or None, "saved_at": saved_at, "tags": tags})
@@ -102,7 +125,8 @@ def saves_for_asset(asset: dict) -> list[dict[str, Any]]:
         if not isinstance(r, dict) or not _http(r.get("url")) or not r.get("key"):
             continue
         kind_tag = ["github"] if r.get("kind") == "repo" else []
-        note = " · ".join(p for p in ((r.get("about") or "").strip(), f"From: {title}" if title else "") if p)
+        origin = f"From: {title}" if title and linked else ""
+        note = " · ".join(p for p in ((r.get("about") or "").strip(), origin) if p)
         out.append({"url": r["url"], "source": SOURCE, "source_ref": f"argus:{asset['asset_id']}:repo:{r['key']}",
                     "collection": group or INBOX, "note": note[:MAX_NOTE] or None, "saved_at": saved_at,
                     "tags": [*tags, *kind_tag]})
@@ -125,6 +149,7 @@ async def push(saves: list[dict[str, Any]], *, client: httpx.AsyncClient | None 
     if tgt is None:
         raise SyncError("SWISS_KNIFE_URL and SWISS_KNIFE_TOKEN are not both set in .env")
     url, token = tgt
+    check_url(url)
     totals = {"sent": 0, "created": 0, "merged": 0, "repeated": 0, "errors": 0}
     if not saves:
         return totals
@@ -142,11 +167,17 @@ async def push(saves: list[dict[str, Any]], *, client: httpx.AsyncClient | None 
                 raise SyncError("the Swiss knife engine refused the token (check SWISS_KNIFE_TOKEN)")
             if r.status_code >= 400:
                 raise SyncError(f"the Swiss knife engine answered {r.status_code}: {r.text[:200]}")
-            body = r.json()
+            try:
+                body = r.json()
+                counts = {k: int(body.get(k) or 0) for k in ("created", "merged", "repeated")}
+                errors = len(body.get("errors") or [])
+            except (ValueError, TypeError, AttributeError):
+                raise SyncError(f"the Swiss knife engine at {url} did not answer with its JSON "
+                                f"(status {r.status_code}); is SWISS_KNIFE_URL the engine?") from None
             totals["sent"] += len(chunk)
-            for k in ("created", "merged", "repeated"):
-                totals[k] += int(body.get(k) or 0)
-            totals["errors"] += len(body.get("errors") or [])
+            for k, v in counts.items():
+                totals[k] += v
+            totals["errors"] += errors
     finally:
         if own:
             await client.aclose()
@@ -227,14 +258,20 @@ def schedule_bookmark(lib, bookmark_id: int | None) -> asyncio.Task | None:
 async def all_saves(lib) -> list[dict[str, Any]]:
     """Every save the library has for the engine: items (with their attached repos) and bookmarks."""
     saves: list[dict[str, Any]] = []
-    offset = 0
-    while True:
-        rows, total = await lib.search_assets(limit=200, offset=offset)
-        for a in rows:
-            saves += saves_for_asset(a)
-        offset += len(rows)
-        if not rows or offset >= total:
-            break
+    primary: set[int] = set()
+    for only_primary in (True, False):       # items give themselves; every other asset only its repos
+        offset = 0
+        while True:
+            rows, total = await lib.search_assets(primary=only_primary, limit=200, offset=offset)
+            for a in rows:
+                if only_primary:
+                    primary.add(a["asset_id"])
+                    saves += saves_for_asset(a)
+                elif a["asset_id"] not in primary:
+                    saves += saves_for_asset(a, repos_only=True)
+            offset += len(rows)
+            if not rows or offset >= total:
+                break
     offset = 0
     while True:
         rows, total = await lib.list_bookmarks(limit=200, offset=offset)

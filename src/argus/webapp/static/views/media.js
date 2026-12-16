@@ -402,7 +402,7 @@ async function settings(t) {
           <input class="switch" type="checkbox" name="timestamps" aria-label="Timestamps"${c.timestamps ? " checked" : ""}></div>
         <div class="set-row"><span class="set-l"><b>Suggest tags automatically</b><small>After each download, upload and transcript (uses the cheap model tier).</small></span>
           <input class="switch" type="checkbox" name="auto_tag" aria-label="Suggest tags automatically"${c.auto_tag ? " checked" : ""}></div>
-        <div class="set-row"><span class="set-l"><b>Sync to Swiss knife</b><small>${swissHint(s.swiss)}</small></span>
+        <div class="set-row"><span class="set-l"><b>Sync to Swiss knife</b><small id="swiss-hint">${swissHint(s.swiss)}</small></span>
           <input class="switch" type="checkbox" name="swiss_sync" aria-label="Sync to Swiss knife"${c.swiss_sync ? " checked" : ""}${s.swiss && s.swiss.configured ? "" : " disabled"}></div>
         <div class="set-row"><label class="set-l" for="hours"><b>Link lifetime</b><small>Hours a download or player link works (1–168).</small></label>
           <input class="input" id="hours" name="link_hours" type="number" min="1" max="168" value="${c.link_hours}"></div>
@@ -424,7 +424,10 @@ async function settings(t) {
   const all = $("#swiss-all", t.root);
   if (all) all.addEventListener("click", async () => {
     const r = await act(all, t.notice, () => media.swissSync());
-    if (r) toast(r.message, "cost", "Swiss knife");
+    if (r) {
+      toast(r.message, "cost", "Swiss knife");
+      $("#swiss-hint", t.root).innerHTML = swissHint(r.swiss);
+    }
   });
 }
 

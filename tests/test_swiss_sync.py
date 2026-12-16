@@ -13,7 +13,7 @@ from argus import media_service as ms
 from argus import swiss_sync
 from argus.library import Library
 
-URL = "http://engine.test"
+URL = "https://engine.test"
 TOKEN = "t0ken"
 
 
@@ -151,4 +151,33 @@ async def test_wrong_token_and_unreachable(lib, engine, monkeypatch):
         await swiss_sync.push([{"url": "https://a.b"}])
     monkeypatch.delenv("SWISS_KNIFE_URL")
     with pytest.raises(swiss_sync.SyncError, match="not both set"):
+        await swiss_sync.push([{"url": "https://a.b"}])
+
+
+def test_parts_give_their_repos_and_unlinked_items_keep_their_title():
+    repo = {"kind": "repo", "key": "o/r", "url": "https://github.com/o/r"}
+    part = {"asset_id": 9, "kind": "transcript", "title": "t", "source_url": "https://youtu.be/a",
+            "meta": {"media_asset_id": 3, "repos": [repo]}}
+    assert [s["source_ref"] for s in swiss_sync.saves_for_asset(part)] == ["argus:9:repo:o/r"]
+    upload = {"asset_id": 5, "kind": "media", "title": "C:/Users/me/secret plan", "source_url": None,
+              "meta": {"tags": ["x"], "repos": [repo]}}
+    (only,) = swiss_sync.saves_for_asset(upload)
+    assert only["note"] is None and only["tags"] == ["x", "github"]
+
+
+async def test_https_required_except_localhost(engine, monkeypatch):
+    monkeypatch.setenv("SWISS_KNIFE_URL", "http://100.64.0.5:8088")
+    with pytest.raises(swiss_sync.SyncError, match="https"):
+        await swiss_sync.push([{"url": "https://a.b"}])
+    swiss_sync.check_url("http://127.0.0.1:8088")
+    swiss_sync.check_url("https://kvm.example.ts.net")
+
+
+async def test_a_non_json_answer_is_a_sync_error(monkeypatch):
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, text="<html>login</html>"))
+    real = httpx.AsyncClient
+    monkeypatch.setattr(swiss_sync.httpx, "AsyncClient", lambda **kw: real(transport=transport, **kw))
+    monkeypatch.setenv("SWISS_KNIFE_URL", URL)
+    monkeypatch.setenv("SWISS_KNIFE_TOKEN", TOKEN)
+    with pytest.raises(swiss_sync.SyncError, match="did not answer with its JSON"):
         await swiss_sync.push([{"url": "https://a.b"}])

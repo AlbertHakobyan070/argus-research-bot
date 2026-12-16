@@ -870,6 +870,19 @@ async def quality_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"🎚 Download quality set to: {v}")
 
 
+async def _swiss_all(lib, msg) -> None:
+    try:
+        out = await swiss_sync.sync_all(lib)
+    except swiss_sync.SyncError as e:
+        await msg.edit_text(f"⚠️ {e}")
+        return
+    except Exception:
+        logger.exception("swiss sync_all failed")
+        await msg.edit_text("⚠️ The Swiss knife sync failed; see the log.")
+        return
+    await msg.edit_text(f"✅ {swiss_sync.summary(out)}")
+
+
 async def swiss_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """/swiss [on|off|all] — the Swiss knife sync: status, turn it on or off, or send everything now."""
     s = get_settings()
@@ -893,13 +906,7 @@ async def swiss_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     if arg == "all":
         msg = await update.message.reply_text("🔗 Sending the whole library to Swiss knife…")
-        try:
-            out = await swiss_sync.sync_all(lib)
-        except swiss_sync.SyncError as e:
-            await msg.edit_text(f"⚠️ {e}")
-            return
-        await msg.edit_text(f"✅ Sent {out['sent']} save(s): {out['created']} new, {out['merged']} merged, "
-                            f"{out['repeated']} already there" + (f", {out['errors']} refused" if out["errors"] else "") + ".")
+        ctx.application.create_task(_swiss_all(lib, msg))     # batches can take a while: don't hold updates
         return
     if arg:
         await update.message.reply_text("Usage: /swiss · /swiss on · /swiss off · /swiss all")
@@ -1222,13 +1229,14 @@ async def transcript_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if lib is not None and r.transcript_path:
             try:
                 tp = Path(r.transcript_path)
-                await lib.add_asset(
+                tid = await lib.add_asset(
                     kind="transcript", platform="youtube", source_url=url,
                     title=t_title, path=r.transcript_path,
                     size_bytes=tp.stat().st_size if tp.exists() else 0,
                     duration_s=float(r.duration) if r.duration else None,
                     meta={"backend": "captions", "language": r.language,
                           "format": fmt})
+                swiss_sync.schedule_asset(lib, tid)
             except Exception:
                 logger.exception("transcript asset registration failed")
         delivered += 1
