@@ -174,8 +174,8 @@ async def push(saves: list[dict[str, Any]], *, client: httpx.AsyncClient | None 
                 if not isinstance(body, dict) or not all(isinstance(body.get(k), int) and not isinstance(body.get(k), bool)
                                                          and body[k] >= 0 for k in fields):
                     raise ValueError("not a batch answer")
-                if not isinstance(body.get("errors", []), list):
-                    raise ValueError("errors is not a list")
+                if not isinstance(body.get("errors"), list):
+                    raise ValueError("errors is missing or not a list")
                 counts = {"created": body["created"], "merged": body["merged_duplicates"],
                           "repeated": body["already_had"]}
                 errors = len(body.get("errors") or [])

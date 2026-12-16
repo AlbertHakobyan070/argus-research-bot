@@ -176,7 +176,8 @@ async def test_https_required_except_localhost(engine, monkeypatch):
 
 @pytest.mark.parametrize("answer", [{"text": "<html>login</html>"}, {"json": {}}, {"json": [1]},
                                     {"text": '{"created": 1e309, "merged_duplicates": 0, "already_had": 0}'},
-                                    {"json": {"created": "1", "merged_duplicates": 0, "already_had": 0}}])
+                                    {"json": {"created": "1", "merged_duplicates": 0, "already_had": 0, "errors": []}},
+                                    {"json": {"created": 1, "merged_duplicates": 0, "already_had": 0}}])
 async def test_anything_but_a_batch_answer_is_a_sync_error(monkeypatch, answer):
     transport = httpx.MockTransport(lambda r: httpx.Response(200, **answer))
     real = httpx.AsyncClient
