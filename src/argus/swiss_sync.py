@@ -169,7 +169,10 @@ async def push(saves: list[dict[str, Any]], *, client: httpx.AsyncClient | None 
                 raise SyncError(f"the Swiss knife engine answered {r.status_code}: {r.text[:200]}")
             try:
                 body = r.json()
-                counts = {k: int(body.get(k) or 0) for k in ("created", "merged", "repeated")}
+                # the engine's batch answer: created, merged_duplicates, already_had, errors
+                counts = {"created": int(body.get("created") or 0),
+                          "merged": int(body.get("merged_duplicates") or 0),
+                          "repeated": int(body.get("already_had") or 0)}
                 errors = len(body.get("errors") or [])
             except (ValueError, TypeError, AttributeError):
                 raise SyncError(f"the Swiss knife engine at {url} did not answer with its JSON "

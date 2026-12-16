@@ -39,7 +39,8 @@ def engine(monkeypatch):
         calls.append(body)
         if state["status"] != 200:
             return httpx.Response(state["status"], text="nope")
-        return httpx.Response(200, json={"created": len(body["items"]), "merged": 0, "repeated": 0, "errors": []})
+        n = len(body["items"])
+        return httpx.Response(200, json={"created": n - 1, "merged_duplicates": 1, "already_had": 0, "errors": []})
 
     transport = httpx.MockTransport(handler)
     real = httpx.AsyncClient
@@ -119,7 +120,7 @@ async def test_hooks_send_new_items_tags_and_bookmarks(lib, tmp_path, engine):
     await _drain()
     assert calls[-1]["items"][0]["source_ref"].startswith("argus:bm:")
     st = await swiss_sync.status(lib)
-    assert st["configured"] and st["on"] and st["url"] == URL and st["last"]["created"] == 1
+    assert st["configured"] and st["on"] and st["url"] == URL and st["last"]["sent"] == 1
 
 
 async def test_failure_is_recorded_not_raised(lib, tmp_path, engine):
@@ -141,7 +142,7 @@ async def test_sync_all_batches_everything(lib, tmp_path, engine, monkeypatch):
     await _add(lib, tmp_path, "u/local.mp4")                                 # no link: stays local
     await lib.add_bookmark(kind="tool", key="t", name="t", url="https://tool.dev", note="", stars=None, asset_id=None)
     out = await swiss_sync.sync_all(lib)                                    # works with the setting off
-    assert out == {"sent": 4, "created": 4, "merged": 0, "repeated": 0, "errors": 0}
+    assert out == {"sent": 4, "created": 2, "merged": 2, "repeated": 0, "errors": 0}
     assert [len(c["items"]) for c in calls] == [2, 2]
 
 
