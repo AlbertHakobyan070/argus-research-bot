@@ -65,10 +65,14 @@ def target() -> tuple[str, str] | None:
 def check_url(url: str) -> None:
     """``SyncError`` unless ``url`` is https, or http to this machine: the
     token must not cross a network in clear text."""
-    parts = urlsplit(url)
-    if parts.scheme == "https" and parts.hostname:
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        raise SyncError(f"SWISS_KNIFE_URL is not a valid URL: {url!r}") from None
+    if parts.scheme == "https" and host:
         return
-    if parts.scheme == "http" and parts.hostname in _LOOPBACK:
+    if parts.scheme == "http" and host in _LOOPBACK:
         return
     raise SyncError(f"SWISS_KNIFE_URL must be an https:// URL (plain http only to localhost), not {url!r}")
 
@@ -154,7 +158,9 @@ async def push(saves: list[dict[str, Any]], *, client: httpx.AsyncClient | None 
     if not saves:
         return totals
     own = client is None
-    client = client or httpx.AsyncClient(timeout=TIMEOUT_S)
+    # plain http is allowed only to this machine: never route it through a proxy from the environment
+    direct = urlsplit(url).scheme == "http"
+    client = client or httpx.AsyncClient(timeout=TIMEOUT_S, trust_env=not direct)
     try:
         for i in range(0, len(saves), BATCH):
             chunk = saves[i:i + BATCH]

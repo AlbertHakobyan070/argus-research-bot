@@ -171,6 +171,8 @@ async def test_https_required_except_localhost(engine, monkeypatch):
     with pytest.raises(swiss_sync.SyncError, match="https"):
         await swiss_sync.push([{"url": "https://a.b"}])
     swiss_sync.check_url("http://127.0.0.1:8088")
+    with pytest.raises(swiss_sync.SyncError, match="not a valid URL"):
+        swiss_sync.check_url("https://[::1")
     swiss_sync.check_url("https://kvm.example.ts.net")
 
 
