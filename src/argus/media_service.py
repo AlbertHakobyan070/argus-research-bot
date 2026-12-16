@@ -40,7 +40,7 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import quote
 
 from . import investigate as finder
-from . import media, media_tags
+from . import media, media_tags, swiss_sync
 from .engines.registry import EngineConfigError
 from .library import AUDIO_EXTS
 from .llm import EngineError
@@ -50,7 +50,7 @@ logger = logging.getLogger("argus.media")
 
 SETTINGS_KEY = "media.settings"
 DEFAULTS: dict[str, Any] = {"mp3_quality": "320", "language": "", "timestamps": False, "auto_tag": True,
-                            "link_hours": 24}
+                            "link_hours": 24, "swiss_sync": False}
 VIDEO_EXTS = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi")
 TEXT_EXTS = (".txt", ".md", ".srt", ".vtt")
 MAX_JOBS = 100
@@ -88,7 +88,7 @@ async def save_settings(lib, patch: dict) -> dict[str, Any]:
             raise ValueError(f"mp3_quality must be one of {', '.join(media.MP3_QUALITIES)}")
         elif key == "language" and not (value == "" or (isinstance(value, str) and _LANG.fullmatch(value))):
             raise ValueError("language must be a 2-3 letter code (en, ru, hy …) or empty for auto-detect")
-        elif key in ("timestamps", "auto_tag") and not isinstance(value, bool):
+        elif key in ("timestamps", "auto_tag", "swiss_sync") and not isinstance(value, bool):
             raise ValueError(f"{key} must be true or false")
         elif key == "link_hours" and not (isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 168):
             raise ValueError("link_hours must be a whole number of hours from 1 to 168")
@@ -361,6 +361,7 @@ async def accept(lib, asset_id: int, *, tags: list, group: str | None) -> dict:
     row = await lib.update_asset_meta(int(asset_id), {"tags": norm, "group": group or None, "review": "done"})
     if row is None:
         raise MediaError(f"no library item {asset_id}")
+    swiss_sync.schedule_asset(lib, row["asset_id"])
     return row
 
 
@@ -403,7 +404,9 @@ def tag_job(lib, asset_id: int, title: str, *, then: Callable[[Job], Awaitable[N
 
 async def maybe_autotag(lib, asset_id: int | None, title: str, *,
                         then: Callable[[Job], Awaitable[None]] | None = None) -> Job | None:
-    """A tag job for a newly saved primary item when ``auto_tag`` is on."""
+    """A tag job for a newly saved primary item when ``auto_tag`` is on.
+    Every new item also goes to Swiss knife when that sync is on."""
+    swiss_sync.schedule_asset(lib, asset_id)
     if asset_id is None or not (await load_settings(lib))["auto_tag"]:
         return None
     return tag_job(lib, asset_id, title, then=then)
@@ -533,6 +536,7 @@ async def set_repos(lib, asset_id: int, keys: list, *, bookmark: list = ()) -> d
     row = await lib.update_asset_meta(a["asset_id"], patch)
     for k in dict.fromkeys(bookmark):
         await _bookmark(lib, pool[k], a["asset_id"])
+    swiss_sync.schedule_asset(lib, a["asset_id"])
     return row
 
 
@@ -550,9 +554,11 @@ async def attach_chosen(lib, asset_id: int, rev: int, *, bookmark: bool = False)
 
 
 async def _bookmark(lib, item: dict, asset_id: int | None) -> dict:
-    return await lib.add_bookmark(kind=item["kind"], key=item["key"], name=item["name"], url=item["url"],
-                                  note=(item.get("said") or "")[:MAX_NOTE], stars=item.get("stars"),
-                                  asset_id=asset_id)
+    b = await lib.add_bookmark(kind=item["kind"], key=item["key"], name=item["name"], url=item["url"],
+                               note=(item.get("said") or "")[:MAX_NOTE], stars=item.get("stars"),
+                               asset_id=asset_id)
+    swiss_sync.schedule_bookmark(lib, b["bookmark_id"] if b else None)
+    return b
 
 
 async def bookmark_from_item(lib, asset_id: int, key: str) -> dict:

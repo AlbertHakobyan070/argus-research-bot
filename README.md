@@ -104,6 +104,17 @@ too):
 `/runs` and the console's run list hide the token's runs; `/runs all` and
 `GET /api/runs?origin=all` show them.
 
+## Swiss knife sync
+
+Argus can send what you save to the [Swiss knife](https://github.com/AlbertHakobyan070/Swiss-knife-kb)
+knowledge base: each new item with a link, its confirmed tags, group and gist,
+the repos and tools you attach, and your bookmarks. Set `SWISS_KNIFE_URL` (the
+engine's base URL) and `SWISS_KNIFE_TOKEN` (its `SK_API_TOKEN`) in `.env`,
+restart, and turn it on with `/swiss on` or **Sync to Swiss knife** in the
+console's Media settings. `/swiss all`, **Sync all now** or
+`python scripts/swiss_sync.py` sends the whole library once. Every save carries
+a stable `argus:` reference, so repeats never duplicate. Off by default.
+
 ## More
 
 - Running, the console and tunnel, migration and troubleshooting: `handoff.md`.

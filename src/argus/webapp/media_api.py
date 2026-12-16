@@ -33,7 +33,7 @@ from urllib.parse import quote
 from aiohttp import web
 from telegram.error import TelegramError
 
-from .. import media, media_service as ms
+from .. import media, media_service as ms, swiss_sync
 from .api import DEPS, ApiError, _bad, _body, _int_query, _ok, _opt
 
 logger = logging.getLogger("argus.webapp")
@@ -360,7 +360,19 @@ async def jobs(request: web.Request) -> web.Response:
 async def get_settings(request: web.Request) -> web.Response:
     _, lib, _ = _ctx(request)
     return _ok({"settings": await ms.load_settings(lib), "mp3_qualities": list(media.MP3_QUALITIES),
-                "ffmpeg": bool(media.resolve_ffmpeg()), "upload_max_mb": _max_upload_bytes() // 1048576})
+                "ffmpeg": bool(media.resolve_ffmpeg()), "upload_max_mb": _max_upload_bytes() // 1048576,
+                "swiss": await swiss_sync.status(lib)})
+
+
+async def swiss_sync_all(request: web.Request) -> web.Response:
+    """Send every item, attached repo and bookmark to Swiss knife now."""
+    _, lib, _ = _ctx(request)
+    try:
+        out = await swiss_sync.sync_all(lib)
+    except swiss_sync.SyncError as e:
+        raise ApiError(502, "swiss_sync", str(e)) from None
+    return _ok({"result": out, "swiss": await swiss_sync.status(lib),
+                "message": swiss_sync.summary(out)})
 
 
 async def put_settings(request: web.Request) -> web.Response:
@@ -585,6 +597,7 @@ def setup(app: web.Application) -> None:
     r.add_get("/api/media/jobs", jobs)
     r.add_get("/api/media/settings", get_settings)
     r.add_put("/api/media/settings", put_settings)
+    r.add_post("/api/media/swiss-sync", swiss_sync_all)
     r.add_post("/api/media/probe", probe)
     r.add_post("/api/media/fetch", fetch)
     r.add_post("/api/media/tag-untagged", tag_untagged)

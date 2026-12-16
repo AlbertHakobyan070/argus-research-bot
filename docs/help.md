@@ -310,6 +310,19 @@ note, the project's own description, the videos that carry it — then
 for a tool, the site's title) or **🗑 Remove**. In the console,
 **Media → Repos** lists them with a search box and an editable note.
 
+### `/swiss [on|off|all]`: sync to Swiss knife
+
+Sends what you save to your Swiss knife knowledge base, so it is searchable
+from Claude and your other projects. Set `SWISS_KNIFE_URL` and
+`SWISS_KNIFE_TOKEN` in `.env` and restart, then turn it on with `/swiss on`
+(or **Sync to Swiss knife** in the console's Media settings).
+
+When on, Argus sends each new item that has a link, again when you accept its
+tags (they go as tags, the group as the collection, the gist as the note),
+every repo or tool you attach, and every bookmark. Files without a link stay
+local. `/swiss` shows the last outcome; `/swiss all` (or **Sync all now**)
+sends the whole library at once. Sending twice never duplicates anything.
+
 ### Transcription engines
 - **YouTube** → caption extraction first (fast, no media download), then
   speech-to-text if the captions fail. The order is configurable.

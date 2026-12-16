@@ -19,7 +19,7 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
-from .. import media_service as ms
+from .. import media_service as ms, swiss_sync
 from ..config import get_settings
 from ..media import (
     detect_platform, download_media, extract_urls, probe_url, quality_format,
@@ -870,6 +870,60 @@ async def quality_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(f"🎚 Download quality set to: {v}")
 
 
+async def _swiss_all(lib, msg) -> None:
+    try:
+        out = await swiss_sync.sync_all(lib)
+    except swiss_sync.SyncError as e:
+        await msg.edit_text(f"⚠️ {e}")
+        return
+    except Exception:
+        logger.exception("swiss sync_all failed")
+        await msg.edit_text("⚠️ The Swiss knife sync failed; see the log.")
+        return
+    await msg.edit_text(f"✅ {swiss_sync.summary(out)}")
+
+
+async def swiss_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """/swiss [on|off|all] — the Swiss knife sync: status, turn it on or off, or send everything now."""
+    s = get_settings()
+    if not _allowed(s, update.effective_user.id):
+        await update.message.reply_text("Unauthorized.")
+        return
+    lib = _get_library(ctx)
+    if lib is None:
+        await update.message.reply_text("⚠️ Library unavailable.")
+        return
+    arg = (ctx.args[0].lower().strip() if ctx.args else "")
+    st = await swiss_sync.status(lib)
+    if arg in ("on", "off"):
+        if arg == "on" and not st["configured"]:
+            await update.message.reply_text("⚠️ Set SWISS_KNIFE_URL and SWISS_KNIFE_TOKEN in .env and restart first.")
+            return
+        await ms.save_settings(lib, {"swiss_sync": arg == "on"})
+        await update.message.reply_text(
+            "🔗 Swiss knife sync is on: new items, accepted tags, attached repos and bookmarks go over."
+            if arg == "on" else "⏸ Swiss knife sync is off.")
+        return
+    if arg == "all":
+        msg = await update.message.reply_text("🔗 Sending the whole library to Swiss knife…")
+        ctx.application.create_task(_swiss_all(lib, msg))     # batches can take a while: don't hold updates
+        return
+    if arg:
+        await update.message.reply_text("Usage: /swiss · /swiss on · /swiss off · /swiss all")
+        return
+    if not st["configured"]:
+        lines = ["Swiss knife sync: not configured.", "Set SWISS_KNIFE_URL and SWISS_KNIFE_TOKEN in .env and restart."]
+    else:
+        lines = [f"Swiss knife sync: {'on' if st['on'] else 'off'} → {st['url']}"]
+        last = st.get("last")
+        if last:
+            lines.append(f"Last ({last.get('what')}, {last.get('at')}): " + (
+                f"failed: {last['error']}" if last.get("error")
+                else f"{last.get('sent', 0)} sent, {last.get('created', 0)} new"))
+        lines.append("/swiss on · /swiss off · /swiss all (send everything now)")
+    await update.message.reply_text("\n".join(lines), disable_web_page_preview=True)
+
+
 _QUALITY_ROWS = (("auto", "max", "min"), ("2160", "1440", "1080"), ("720", "480", "360"))
 
 
@@ -1175,13 +1229,14 @@ async def transcript_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if lib is not None and r.transcript_path:
             try:
                 tp = Path(r.transcript_path)
-                await lib.add_asset(
+                tid = await lib.add_asset(
                     kind="transcript", platform="youtube", source_url=url,
                     title=t_title, path=r.transcript_path,
                     size_bytes=tp.stat().st_size if tp.exists() else 0,
                     duration_s=float(r.duration) if r.duration else None,
                     meta={"backend": "captions", "language": r.language,
                           "format": fmt})
+                swiss_sync.schedule_asset(lib, tid)
             except Exception:
                 logger.exception("transcript asset registration failed")
         delivered += 1
@@ -1255,6 +1310,7 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("find", find_cmd))
     app.add_handler(CommandHandler("fetch", fetch_cmd))
     app.add_handler(CommandHandler("quality", quality_cmd))
+    app.add_handler(CommandHandler("swiss", swiss_cmd))
     app.add_handler(CommandHandler("transcript", transcript_cmd))
     app.add_handler(CommandHandler("transcripts", transcripts_cmd))
     app.add_handler(CommandHandler("media", media_cmd))
