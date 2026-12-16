@@ -75,6 +75,7 @@ export const media = {
   jobs: () => api("/api/media/jobs"),
   settings: () => api("/api/media/settings"),
   saveSettings: (body) => api("/api/media/settings", { method: "PUT", body }),
+  swissSync: () => api("/api/media/swiss-sync", { method: "POST" }),
   probe: (url) => api("/api/media/probe", { method: "POST", body: { url } }),
   fetch: (body) => api("/api/media/fetch", { method: "POST", body }),
   convert: (id, quality) => api(`/api/media/${enc(id)}/convert`, { method: "POST", body: { quality } }),

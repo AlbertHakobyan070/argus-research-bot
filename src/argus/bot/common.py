@@ -35,7 +35,7 @@ HELP_TEXT = """\
   /fetch <url…> — download links (or just paste them)
   /quality [auto|min|max|<h>] — download quality
   /transcript <indices> — captions for /find picks
-  /transcripts · /media · /repos — transcripts, library, bookmarks
+  /transcripts · /media · /repos · /swiss — library, repos, sync
 
 *Runs*
   /runs — list · /status — in flight + console link

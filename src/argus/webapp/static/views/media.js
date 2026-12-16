@@ -402,9 +402,12 @@ async function settings(t) {
           <input class="switch" type="checkbox" name="timestamps" aria-label="Timestamps"${c.timestamps ? " checked" : ""}></div>
         <div class="set-row"><span class="set-l"><b>Suggest tags automatically</b><small>After each download, upload and transcript (uses the cheap model tier).</small></span>
           <input class="switch" type="checkbox" name="auto_tag" aria-label="Suggest tags automatically"${c.auto_tag ? " checked" : ""}></div>
+        <div class="set-row"><span class="set-l"><b>Sync to Swiss knife</b><small>${swissHint(s.swiss)}</small></span>
+          <input class="switch" type="checkbox" name="swiss_sync" aria-label="Sync to Swiss knife"${c.swiss_sync ? " checked" : ""}${s.swiss && s.swiss.configured ? "" : " disabled"}></div>
         <div class="set-row"><label class="set-l" for="hours"><b>Link lifetime</b><small>Hours a download or player link works (1–168).</small></label>
           <input class="input" id="hours" name="link_hours" type="number" min="1" max="168" value="${c.link_hours}"></div>
         <div class="set-panel-f"><span class="hint">ffmpeg: ${s.ffmpeg ? "available" : "missing"} · uploads up to ${s.upload_max_mb} MB</span>
+          ${s.swiss && s.swiss.configured ? `<button class="btn" type="button" id="swiss-all"><i data-icon="upload"></i>Sync all now</button>` : ""}
           <button class="btn btn-a" type="submit"><i data-icon="check"></i>Save</button></div>
       </form></section>`;
   const form = $("#media-settings", t.root);
@@ -413,8 +416,23 @@ async function settings(t) {
     e.preventDefault();
     const body = { video_quality: form.video_quality.value, mp3_quality: form.mp3_quality.value,
                    language: form.language.value.trim().toLowerCase(), timestamps: form.timestamps.checked,
-                   auto_tag: form.auto_tag.checked, link_hours: Number(form.link_hours.value) };
+                   auto_tag: form.auto_tag.checked, link_hours: Number(form.link_hours.value),
+                   swiss_sync: form.swiss_sync.checked };
     const r = await act(submit, t.notice, () => media.saveSettings(body));
     if (r) toast("Media settings saved.", "cost", "Settings");
   });
+  const all = $("#swiss-all", t.root);
+  if (all) all.addEventListener("click", async () => {
+    const r = await act(all, t.notice, () => media.swissSync());
+    if (r) toast(r.message, "cost", "Swiss knife");
+  });
+}
+
+function swissHint(sw) {
+  if (!sw || !sw.configured) return "Set SWISS_KNIFE_URL and SWISS_KNIFE_TOKEN in .env, then restart, to turn this on.";
+  const last = sw.last;
+  const tail = !last ? "Nothing sent yet."
+    : last.error ? `Last try failed: ${esc(last.error)}`
+    : `Last sync ${esc(last.at)}: ${last.sent} sent, ${last.created} new.`;
+  return `New items, accepted tags, attached repos and bookmarks go to ${esc(sw.url)}. ${tail}`;
 }
