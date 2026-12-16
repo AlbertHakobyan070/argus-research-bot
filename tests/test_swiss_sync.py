@@ -174,8 +174,11 @@ async def test_https_required_except_localhost(engine, monkeypatch):
     swiss_sync.check_url("https://kvm.example.ts.net")
 
 
-async def test_a_non_json_answer_is_a_sync_error(monkeypatch):
-    transport = httpx.MockTransport(lambda r: httpx.Response(200, text="<html>login</html>"))
+@pytest.mark.parametrize("answer", [{"text": "<html>login</html>"}, {"json": {}}, {"json": [1]},
+                                    {"text": '{"created": 1e309, "merged_duplicates": 0, "already_had": 0}'},
+                                    {"json": {"created": "1", "merged_duplicates": 0, "already_had": 0}}])
+async def test_anything_but_a_batch_answer_is_a_sync_error(monkeypatch, answer):
+    transport = httpx.MockTransport(lambda r: httpx.Response(200, **answer))
     real = httpx.AsyncClient
     monkeypatch.setattr(swiss_sync.httpx, "AsyncClient", lambda **kw: real(transport=transport, **kw))
     monkeypatch.setenv("SWISS_KNIFE_URL", URL)

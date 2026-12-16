@@ -170,11 +170,16 @@ async def push(saves: list[dict[str, Any]], *, client: httpx.AsyncClient | None 
             try:
                 body = r.json()
                 # the engine's batch answer: created, merged_duplicates, already_had, errors
-                counts = {"created": int(body.get("created") or 0),
-                          "merged": int(body.get("merged_duplicates") or 0),
-                          "repeated": int(body.get("already_had") or 0)}
+                fields = ("created", "merged_duplicates", "already_had")
+                if not isinstance(body, dict) or not all(isinstance(body.get(k), int) and not isinstance(body.get(k), bool)
+                                                         and body[k] >= 0 for k in fields):
+                    raise ValueError("not a batch answer")
+                if not isinstance(body.get("errors", []), list):
+                    raise ValueError("errors is not a list")
+                counts = {"created": body["created"], "merged": body["merged_duplicates"],
+                          "repeated": body["already_had"]}
                 errors = len(body.get("errors") or [])
-            except (ValueError, TypeError, AttributeError):
+            except ValueError:
                 raise SyncError(f"the Swiss knife engine at {url} did not answer with its JSON "
                                 f"(status {r.status_code}); is SWISS_KNIFE_URL the engine?") from None
             totals["sent"] += len(chunk)
