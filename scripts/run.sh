@@ -66,16 +66,16 @@ if command -v powershell.exe >/dev/null 2>&1; then
     exit 1
   fi
 
-  # Pre-flight v3 (2026-10-21): a hard-killed bot leaves its cloudflared
-  # child orphaned on Windows, and the old tunnel keeps serving the console
-  # port. Stop every cloudflared that is
-  #   (a) this repo's binary (tools/bin/cloudflared.exe), whatever its args, or
-  #   (b) the ARGUS_CLOUDFLARED binary the bot would spawn, ONLY when its
-  #       command line ends with the bot's own argv (webapp/tunnel.py
-  #       command(): tunnel --url http://127.0.0.1:<ARGUS_WEBAPP_PORT> --no-autoupdate),
-  # then assert none is left. Paths and argv come from the bot's own code
-  # (.env included). Any other cloudflared — another binary, or the same
-  # shared binary running someone else's tunnel — is never touched.
+  # Pre-flight v3 (2026-10-21, narrowed 2026-12-17): a hard-killed bot
+  # leaves its cloudflared child orphaned on Windows, and the old tunnel keeps
+  # serving the console port. Stop every cloudflared whose binary is this
+  # repo's (tools/bin/cloudflared.exe) or the ARGUS_CLOUDFLARED one the bot
+  # would spawn, AND whose command line ends with the bot's own argv
+  # (webapp/tunnel.py command(): tunnel --url http://127.0.0.1:<ARGUS_WEBAPP_PORT> --no-autoupdate),
+  # then assert none is left. The argv check applies to both binaries: a
+  # Cloudflared Windows service or a named tunnel that happens to run the
+  # repo's binary (tunnel run ...) is never the bot's child and is left alone.
+  # Paths and argv come from the bot's own code (.env included).
   # No pipe here: set -e must see a Python failure, never an empty target.
   CF_TARGETS=$(./venv/Scripts/python.exe -c "import os; from argus.config import _PROJECT_ROOT as r, Settings; from argus.webapp import tunnel; port = int(os.environ.get('ARGUS_WEBAPP_PORT') or Settings.webapp_port); print((r / 'tools' / 'bin' / 'cloudflared.exe').resolve()); print(tunnel.binary().resolve()); print(' '.join(tunnel.command(tunnel.binary(), port)[1:]))")
   CF_TARGETS=${CF_TARGETS//$'\r'/}
@@ -87,7 +87,7 @@ if command -v powershell.exe >/dev/null 2>&1; then
   export ARGUS_PREFLIGHT_CF_REPO ARGUS_PREFLIGHT_CF_BIN ARGUS_PREFLIGHT_CF_ARGS
   # PowerShell, single-quoted so bash leaves it alone; [char]32 is a space.
   # -ErrorAction Stop: a failed WMI query fails loudly, never a count of 0.
-  CF_FILTER='$repo = [System.IO.Path]::GetFullPath($env:ARGUS_PREFLIGHT_CF_REPO); $bin = [System.IO.Path]::GetFullPath($env:ARGUS_PREFLIGHT_CF_BIN); $tail = [string][char]32 + $env:ARGUS_PREFLIGHT_CF_ARGS; $cf = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ExecutablePath -and ((([System.IO.Path]::GetFullPath($_.ExecutablePath)) -ieq $repo) -or ((([System.IO.Path]::GetFullPath($_.ExecutablePath)) -ieq $bin) -and $_.CommandLine -and $_.CommandLine.TrimEnd().EndsWith($tail))) })'
+  CF_FILTER='$repo = [System.IO.Path]::GetFullPath($env:ARGUS_PREFLIGHT_CF_REPO); $bin = [System.IO.Path]::GetFullPath($env:ARGUS_PREFLIGHT_CF_BIN); $tail = [string][char]32 + $env:ARGUS_PREFLIGHT_CF_ARGS; $cf = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $_.ExecutablePath -and $_.CommandLine -and $_.CommandLine.TrimEnd().EndsWith($tail) -and ((([System.IO.Path]::GetFullPath($_.ExecutablePath)) -ieq $repo) -or (([System.IO.Path]::GetFullPath($_.ExecutablePath)) -ieq $bin)) })'
   echo "[run.sh] pre-flight: killing any orphaned cloudflared of this repo…"
   powershell.exe -NoProfile -Command "$CF_FILTER; \$cf | ForEach-Object {
       Write-Output \"  killing cloudflared PID \$(\$_.ProcessId) (\$(\$_.ExecutablePath))\"

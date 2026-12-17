@@ -9,6 +9,8 @@ import os
 import re
 import sys
 import threading
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 from types import SimpleNamespace, TracebackType
 
 from telegram import Update
@@ -19,7 +21,7 @@ from telegram.ext import (
 )
 
 from ..cache_cleanup import cleanup_argus_ytt_cache
-from ..config import _bool_env, get_settings
+from ..config import _PROJECT_ROOT, _bool_env, get_settings
 from ..engines import registry
 from ..engines.registry import EngineConfigError
 from ..graph import async_sqlite_saver_cm, build_graph, quick_answer_graph
@@ -440,6 +442,9 @@ def _configure_logging() -> None:
     """Root logging for main(): the ARGUS_LOG level, one format, the bot token
     redacted from every line of every logger (always), and ARGUS_LOG_HTTP=false
     to stop the httpx/httpcore request lines (their warnings and errors stay).
+    ARGUS_LOG_FILE (off when unset or empty) also writes every line, through the
+    same redaction, to a rotating file (relative paths are under the repo root,
+    e.g. logs/argus.log), so the log outlives the console window.
     An exception that escapes main() or ends a thread is logged too, not left to
     Python's own excepthooks, which print past the formatter.
 
@@ -448,7 +453,10 @@ def _configure_logging() -> None:
     basicConfig adds no second handler, setFormatter replaces the formatter, and
     the hooks are module-level functions, set again and never wrapped."""
     log_http = _bool_env("ARGUS_LOG_HTTP", True)      # a garbage value raises before logging is touched
+    log_file = _log_file_path()
     logging.basicConfig(level=os.environ.get("ARGUS_LOG", "INFO"), format=_LOG_FORMAT)
+    if log_file is not None:
+        _add_log_file(log_file)
     formatter = _RedactingFormatter(_LOG_FORMAT)
     for handler in logging.getLogger().handlers:
         handler.setFormatter(formatter)
@@ -457,6 +465,32 @@ def _configure_logging() -> None:
             logging.getLogger(name).setLevel(logging.WARNING)
     sys.excepthook = _log_uncaught
     threading.excepthook = _log_uncaught_in_thread
+
+
+_LOG_FILE_MAX_BYTES = 5_000_000
+_LOG_FILE_BACKUPS = 3
+
+
+def _log_file_path() -> Path | None:
+    """ARGUS_LOG_FILE as an absolute path (relative ones are under the repo
+    root), or None when it is unset or empty."""
+    raw = os.environ.get("ARGUS_LOG_FILE", "").strip()
+    if not raw:
+        return None
+    path = Path(raw).expanduser()
+    return (path if path.is_absolute() else _PROJECT_ROOT / path).resolve()
+
+
+def _add_log_file(path: Path) -> None:
+    """A rotating file handler on the root for `path`, once: configuring twice
+    must not write every line twice. Its formatter is set by the caller."""
+    root = logging.getLogger()
+    for handler in root.handlers:
+        if isinstance(handler, RotatingFileHandler) and Path(handler.baseFilename) == path:
+            return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    root.addHandler(RotatingFileHandler(path, maxBytes=_LOG_FILE_MAX_BYTES,
+                                        backupCount=_LOG_FILE_BACKUPS, encoding="utf-8"))
 
 
 def main():

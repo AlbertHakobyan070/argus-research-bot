@@ -44,7 +44,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 def _env(monkeypatch):
     # argus.config loaded the real .env into os.environ when it was imported:
     # neither the real token nor a real knob may take part in these tests.
-    for name in ("TELEGRAM_BOT_TOKEN", "ARGUS_LOG", "ARGUS_LOG_HTTP"):
+    for name in ("TELEGRAM_BOT_TOKEN", "ARGUS_LOG", "ARGUS_LOG_HTTP", "ARGUS_LOG_FILE"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -383,3 +383,52 @@ def test_the_shipped_main_never_prints_a_rejected_token_when_it_dies(tmp_path):
     assert "InvalidToken: The token `<redacted>` was rejected by the server." in err
     assert TOKEN not in err and SECRET not in err
     assert TOKEN not in proc.stdout and SECRET not in proc.stdout
+
+
+# ---- ARGUS_LOG_FILE ------------------------------------------------------------------------
+
+
+def _file_handlers():
+    return [h for h in logging.getLogger().handlers if isinstance(h, bot_app.RotatingFileHandler)]
+
+
+def test_no_log_file_unless_asked():
+    with _clean_logging():
+        bot_app._configure_logging()
+        assert _file_handlers() == []
+
+
+def test_the_log_file_gets_every_line_redacted(monkeypatch, tmp_path):
+    log = tmp_path / "sub" / "argus.log"
+    monkeypatch.setenv("ARGUS_LOG_FILE", str(log))
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", TOKEN)
+    with _clean_logging():
+        bot_app._configure_logging()
+        _post_through_httpx()
+        logging.getLogger("argus.bot").info("bare %s and url %s", TOKEN, URL)
+        for handler in _file_handlers():
+            handler.flush()
+        text = log.read_text(encoding="utf-8")
+    assert SECRET not in text
+    assert "HTTP Request: POST https://api.telegram.org/bot<redacted>/getUpdates" in text
+    assert "bare <redacted> and url https://api.telegram.org/bot<redacted>/getUpdates" in text
+
+
+def test_configuring_twice_adds_one_log_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("ARGUS_LOG_FILE", str(tmp_path / "argus.log"))
+    with _clean_logging():
+        bot_app._configure_logging()
+        bot_app._configure_logging()
+        assert len(_file_handlers()) == 1
+        assert len(logging.getLogger().handlers) == 2      # the console and the file
+
+
+def test_a_relative_log_file_is_under_the_repo_root(monkeypatch):
+    monkeypatch.setenv("ARGUS_LOG_FILE", "logs/argus.log")
+    assert bot_app._log_file_path() == (bot_app._PROJECT_ROOT / "logs" / "argus.log").resolve()
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_an_empty_log_file_value_is_off(monkeypatch, value):
+    monkeypatch.setenv("ARGUS_LOG_FILE", value)
+    assert bot_app._log_file_path() is None

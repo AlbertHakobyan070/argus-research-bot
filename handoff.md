@@ -381,12 +381,13 @@ The pre-flight kills any existing `argus.bot` poller **and any orphaned
 cloudflared of this bot**, asserts none is left, then execs the new bot. A
 bot that was hard-killed leaves its cloudflared child behind (seen on
 Windows: the old tunnel kept serving the console port), which is why. "Of
-this bot" means either this repo's binary (`tools/bin/cloudflared(.exe)`,
-whatever its arguments), or the `ARGUS_CLOUDFLARED` binary **only when it runs
-the bot's own command line** (`tunnel --url http://127.0.0.1:<ARGUS_WEBAPP_PORT>
---no-autoupdate`). So a shared `ARGUS_CLOUDFLARED` (say, Homebrew's) running
-your other tunnels is left alone; only a quick tunnel to the console's own
-port on that binary would be taken for the bot's. Any other cloudflared is
+this bot" means this repo's binary (`tools/bin/cloudflared(.exe)`) or the
+`ARGUS_CLOUDFLARED` binary, **only when it runs the bot's own command line**
+(`tunnel --url http://127.0.0.1:<ARGUS_WEBAPP_PORT> --no-autoupdate`). So a
+Cloudflared Windows service or named tunnel (`tunnel run …`), even one that
+uses the repo's binary, and a shared `ARGUS_CLOUDFLARED` (say, Homebrew's)
+running your other tunnels are left alone; only a quick tunnel to the
+console's own port would be taken for the bot's. Any other cloudflared is
 never touched. A failed process query (WMI on Windows) stops the script
 instead of reading as "none left". If the script refuses to start it tells
 you what is still alive.
@@ -521,7 +522,9 @@ Logging: `ARGUS_LOG` sets the level. The bot token is redacted from every log
 line, always (the httpx request lines read `bot<redacted>`). A crash that
 escapes `main()`, or ends a thread, is logged at CRITICAL with its traceback
 through the same redaction, not printed bare. `ARGUS_LOG_HTTP=false` also stops
-the httpx/httpcore request lines; their warnings and errors still show. With it
+the httpx/httpcore request lines; their warnings and errors still show. `ARGUS_LOG_FILE=logs/argus.log` also writes every
+line, redacted the same way, to a rotating file (5 MB, three backups), so the
+log survives a closed console window. With it
 off, the httpx `409 Conflict` request line is gone, but a second poller still
 logs the bot's own warning `Telegram 409 Conflict — another bot instance is
 polling this token` on every retry, so the `409 Conflict` row under
