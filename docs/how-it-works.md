@@ -79,8 +79,10 @@ that finds, rewrites, masks and shortens them.
   way. With the `ocr` install group, the displayed formulas of a PDF are read from
   the page's picture (`engines/formula_reader.py`): a small image-to-LaTeX model
   on the CPU, in a process of its own, for up to a minute per PDF. A reading is
-  kept only when it prints the letters, digits and signs that the PDF has at that
-  place. It is then part of the source's text, for the quote check as well.
+  kept only when it prints the letters and digits that the PDF has at that place,
+  and every sign the PDF has a name or one of TeX's codes for; if not, the row
+  gets two more looks. It is then part of the source's text, for the quote check
+  as well.
 - **Into the notes.** A source's formulas have places of their own in its note,
   beside its claims, and pass the same quote check; one that a model hands back
   without some of its steps becomes the page's own. Of a long document the digest
@@ -99,9 +101,10 @@ that finds, rewrites, masks and shortens them.
   the formulas in `report.pdf`. Whatever fails there is said, and the files go out
   as they are.
 
-Not covered: in a PDF, a formula inside a line of text, a scanned page, and maths
-fonts under names of the publisher's own; on a web page, MathML without its LaTeX;
-and a page that refuses the fetcher (Exa's text stays).
+Not covered: in a PDF, a formula inside a line of text or in rows too long for the
+model, a scanned page, and maths fonts under names of the publisher's own; on a
+web page, MathML without its LaTeX; and a page that refuses the fetcher (Exa's
+text stays).
 
 ## Run configuration
 

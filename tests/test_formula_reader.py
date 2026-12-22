@@ -13,26 +13,41 @@ from argus.engines import fetchers, formula_reader
 
 pytest.importorskip("pypdfium2")
 
-# name → base font, and the names its PDF gives to some codes ("NS": signs with names, "SY": without)
-_FONTS = {"T": ("Times-Roman", ""), "MI": ("CMMI10", "15 /epsilon1 96 /lscript"), "SY": ("CMSY10", ""), "EX": ("CMEX10", ""),
+# name → base font, and the names its PDF gives to some codes ("NS": signs with names, "SY": without); one name
+# for all codes makes an embedded font, whose glyphs are all one box: PDFium knows no "G0"
+_FONTS = {"T": ("Times-Roman", ""), "MI": ("CMMI10", "15 /epsilon1 96 /lscript"), "SY": ("CMSY10", ""), "EX": ("CMEX10", ""), "AM": ("MSAM10", ""),
+          "CM": ("CMMI8", "/G0"), "LM": ("LMMathItalic10-Bold", "/G0"), "BX": ("CMBX10", "/G0"), "GS": ("CMSY10", "/G0"),
           "NS": ("CMSY8", "0 /minus 20 /lessequal 24 /similar 33 /arrowright 50 /element 59 /uni21DD")}
 _PROSE = "The estimator solves the moment condition below and it converges at the usual rate"
 
 
-def _pdf(*pages: list[tuple]) -> bytes:
-    """A PDF of pages, each a list of runs ``(font, size, x, y, text)`` and thin rules ``(x, y, width)``."""
-    first = len(_FONTS) + 3                                     # the catalogue, the page tree, the fonts
+def _pdf(*pages: list[tuple], bars: str = "path", form: str = "") -> bytes:
+    """A PDF of pages, each a list of runs ``(font, size, x, y, text)`` and thin rules ``(x, y, width)``,
+    which are paths or images; with ``form`` (a matrix) each page is one form under it."""
+    first = len(_FONTS) + 4                                     # the catalogue, the page tree, the fonts, the box
+    forms: list[str] = []
     objects = ["<< /Type /Catalog /Pages 2 0 R >>",
                f"<< /Type /Pages /Count {len(pages)} /Kids [{' '.join(f'{first + 2 * n} 0 R' for n in range(len(pages)))}] >>"]
+    box = "500 0 0 0 500 700 d1 0 0 500 700 re f"
     objects += [f"<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding << /Type /Encoding /Differences [{names}] >> >>"
-                for name, names in _FONTS.values()]
+                if names[:1] != "/" else
+                f"<< /Type /Font /Subtype /Type3 /BaseFont /{name} /FontBBox [0 0 500 700] /FontMatrix [0.001 0 0 0.001 0 0] /Resources << >>"
+                f" /CharProcs << {names} {first - 1} 0 R >> /Encoding << /Type /Encoding /Differences [0 {f'{names} ' * 40}] >>"
+                f" /FirstChar 0 /LastChar 39 /Widths [{'500 ' * 40}] >>" for name, names in _FONTS.values()]
+    objects.append(f"<< /Length {len(box)} >>\nstream\n{box}\nendstream")
     fonts = " ".join(f"/{key} {k + 3} 0 R" for k, key in enumerate(_FONTS))
-    for page in pages:
-        ops = "\n".join(f"{x[0]} {x[1]} {x[2]} 0.5 re f" if len(x) == 3 else
+    bar = {"path": "{} {} {} 0.5 re f", "image": "q {2} 0 0 0.5 {0} {1} cm BI /W 1 /H 1 /IM true ID @ EI Q"}[bars]
+    for n, page in enumerate(pages):
+        ops = "\n".join(bar.format(*x) if len(x) == 3 else
                         f"BT /{x[0]} {x[1]} Tf {x[2]} {x[3]} Td ({x[4]}) Tj ET" for x in page)
-        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << {fonts} >> >> "
-                       f"/Contents {len(objects) + 2} 0 R >>")
+        inner = f"/Font << {fonts} >>"
+        if form:
+            forms.append(f"<< /Type /XObject /Subtype /Form /BBox [0 0 600 800] /Resources << {inner} >> /Length {len(ops)} >>\n"
+                         f"stream\n{ops}\nendstream")
+            inner, ops = f"/XObject << /F {first + 2 * len(pages) + n} 0 R >>", f"q {form} cm /F Do Q"
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << {inner} >> /Contents {len(objects) + 2} 0 R >>")
         objects.append(f"<< /Length {len(ops)} >>\nstream\n{ops}\nendstream")
+    objects += forms
     out, places = "%PDF-1.4\n", []
     for n, obj in enumerate(objects, 1):
         places.append(len(out))
@@ -52,17 +67,17 @@ def _row(y: float, left: str = "Y", right: str = "DU", x: float = 200) -> list[t
 
 
 class _Fake:
-    """A model: its answers in the order its pictures come, and the pictures it was shown."""
+    """A model: its answers in the order its pictures come, the last one for all further ones, and the pictures it was shown."""
 
     def __init__(self):
         self.answers, self.pictures = [], []
 
     def read(self, picture):
         self.pictures.append(picture)
-        return self.answers.pop(0)
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
-    def formulas(self, *pages: list[tuple]) -> dict[int, list[str]]:
-        return formula_reader._formulas(_pdf(*pages), len(pages), lambda: self)[0]
+    def formulas(self, *pages: list[tuple], **drawn: str) -> dict[int, list[str]]:
+        return formula_reader._formulas(_pdf(*pages, **drawn), len(pages), lambda: self)[0]
 
 
 @pytest.fixture
@@ -101,6 +116,16 @@ def test_a_reading_with_other_letters_than_the_page_is_dropped(model, reading):
     assert model.formulas([*_text(700, 3), *_row(645), *_text(615, 3)]) == {}
 
 
+def test_a_reading_that_the_page_contradicts_gets_two_more_looks(model):
+    page = [*_text(700, 3), *_row(645), *_text(615, 3)]
+    model.answers = ["Y = D V", "Y = D", "Y = D U"]
+    assert model.formulas(page) == {0: ["Y=DU"]}
+    first, half, close = (picture.size for picture in model.pictures)
+    assert abs(first[0] - 2 * half[0]) <= 2 and close[0] == first[0] - 12, "half the size, then cut closer"
+    model.answers, model.pictures = ["Y = D V"], []
+    assert model.formulas(page) == {} and len(model.pictures) == 3
+
+
 @pytest.mark.parametrize("sign, reading, kept", [
     (r"\024", r"Y \leqslant D U", True), (r"\024", r"Y \geq D U", False), (r"\024", "Y D U", False),        # ≤
     (r";", r"Y \leadsto D U", True), (r";", r"Y \sim D U", False),                                          # ⇝
@@ -108,11 +133,49 @@ def test_a_reading_with_other_letters_than_the_page_is_dropped(model, reading):
     (r"\000!", r"Y \xrightarrow { } D U", True),                                # an arrow is drawn with a minus sign
 ])
 def test_a_reading_with_another_sign_than_the_page_names_is_dropped(model, sign, reading, kept):
-    def page(font):
-        return [*_text(700, 3), (font, 10, 200, 645, f"Y{sign}DU"), ("T", 10, 228, 645, "= 0"), *_text(615, 3)]
-    model.answers = [f"{reading} = 0"] * 2
-    assert bool(model.formulas(page("NS"))) is kept
-    assert model.formulas(page("SY")), "a sign without a name is not compared"
+    model.answers = [f"{reading} = 0"]
+    page = [*_text(700, 3), ("NS", 10, 200, 645, f"Y{sign}DU"), ("T", 10, 228, 645, "= 0"), *_text(615, 3)]
+    assert bool(model.formulas(page)) is kept
+
+
+@pytest.mark.parametrize("font, code, reading, kept", [
+    ("GS", r"\024", r"\leq", True), ("GS", r"\024", "<", False), ("SY", r"\241", "-", True), ("SY", r"\241", "+", False),
+    ("SY", "!", r"\to", True), ("SY", "!", r"\sim", False), ("SY", "2", r"\in", True), ("SY", "2", "2", False),
+    ("AM", "6", r"\leqslant", True), ("AM", "6", "<", False), ("AM", "w", r"\backsimeq", True), ("AM", "w", r"\succeq", False),
+    ("GS", r"\000", "+", True), ("SY", ";", "+", True),         # any sign may have the code 0; ∅ is not compared
+    ("MI", ":", ".", True), ("T", ":", ":", True), ("T", ":", ",", False), ("T", ":", r"\colon", True),
+])
+def test_a_sign_may_have_only_its_fonts_code(model, font, code, reading, kept):
+    model.answers = [f"Y {reading} D U = 0"]
+    page = [*_text(700, 3), ("MI", 10, 200, 645, "Y"), (font, 10, 210, 645, code), ("MI", 10, 220, 645, "DU"), ("T", 10, 238, 645, "= 0"), *_text(615, 3)]
+    assert bool(model.formulas(page)) is kept
+
+
+def test_a_relation_with_only_its_fonts_code_makes_a_formula(model):
+    model.answers = [r"Y \leq D U"]
+    page = [*_text(700, 3), ("MI", 10, 200, 645, "Y"), ("GS", 10, 210, 645, r"\024"), ("MI", 10, 220, 645, "DU"), *_text(615, 3)]
+    assert model.formulas(page) == {0: [r"Y\leq DU"]}
+
+
+def test_a_definitions_sign_is_a_colon_and_an_equals_sign(model):
+    model.answers = [r"Y \coloneqq D U"]
+    page = [*_text(700, 3), ("MI", 10, 200, 645, "Y"), ("T", 10, 210, 645, ":="), ("MI", 10, 222, 645, "DU"), *_text(615, 3)]
+    assert model.formulas(page) == {0: [r"Y\coloneqq DU"]}
+
+
+@pytest.mark.parametrize("font, code, reading, kept", [
+    ("CM", r"\022", r"\theta", True), ("CM", r"\022", r"\boldsymbol { \Theta }", False), ("CM", r"\022", r"\phi", False),
+    ("CM", r"\036", r"\varphi", True), ("CM", r"\014", r"\beta", True),         # two codes that Python takes for a space
+    ("CM", "!", r"\omega", True), ("LM", r"\017", r"\epsilon", True), ("LM", r"\017", r"\delta", False),
+    ("BX", r"\010", r"\mathbf { \Phi }", True), ("T", r"\010", r"\Phi", False),
+    ("CM", r"\000", r"\theta", True), ("CM", r"\000", r"\phi", True),           # no name, no code: some Greek letter, no more is known
+    ("CM", r"\000", "a", False), ("CM", r"\000", "", False), ("CM", r"\000", r"\theta \theta", False),
+])
+def test_a_greek_letter_may_have_only_its_fonts_code(model, font, code, reading, kept):
+    model.answers = [f"Y {reading} = D U"]
+    page = [*_text(700, 3), ("MI", 10, 200, 645, "Y"), (font, 10, 208, 645, code), ("T", 10, 216, 645, "="), ("MI", 10, 226, 645, "DU"), *_text(615, 3)]
+    assert bool(model.formulas(page)) is kept
+    assert formula_reader._prints("✓", "CMMI10") == "?", "what a Mac's PDF has for θ"
 
 
 def test_a_reading_that_is_no_whole_latex_is_dropped(model):
@@ -128,6 +191,11 @@ def test_rows_under_each_other_are_one_formula_read_row_by_row(model):
     assert model.formulas(page) == {}
 
 
+def test_a_formula_with_a_row_too_long_for_the_model_is_not_read(model):
+    page = [*_text(700, 3), *_row(645), *_row(632, "X", "DU" * 62, x=100), *_text(600, 3)]
+    assert formula_reader._formulas(_pdf(page), 1, lambda: model) == ({}, 1, 0) and not model.pictures
+
+
 def test_a_formulas_number_is_no_part_of_it(model):
     model.answers = ["Y = D U"]
     page = [*_text(700, 3), *_row(645), ("T", 10, 480, 645, r"\(12\)"), *_text(615, 3)]
@@ -135,9 +203,29 @@ def test_a_formulas_number_is_no_part_of_it(model):
     assert model.pictures[0].size[0] < 250
 
 
+def test_a_formulas_number_under_it_is_no_row_of_it(model):
+    model.answers = ["Y = D U D U D U D U"]
+    page = [*_text(700, 3), *_row(645, "Y", "DUDUDUDU"), ("T", 10, 268, 634.5, r"\(12\)"), *_text(605, 3)]
+    assert model.formulas(page) == {0: ["Y=DUDUDUDU"]}
+
+
+def test_a_brace_under_a_formula_belongs_to_it(model):
+    model.answers = [r"Y = \underbrace { D U } _ { \mathrm { g a i n } }"]
+    page = [*_text(700, 3), *_row(645), ("EX", 10, 218, 635.5, "|{z}"), ("T", 7, 219, 626, "gain"), *_text(595, 3)]
+    assert model.formulas(page) == {0: [r"Y=\underbrace{DU}_{\mathrm{gain}}"]}
+    assert model.pictures[0].size[1] > 70, "the formula with its brace and label"
+
+
+@pytest.mark.parametrize("drawn", [{}, {"bars": "image"}, {"form": "1 0 0 1 9 -70"}, {"form": "0.9 0 0 0.9 9 40", "bars": "image"}])
+def test_a_fraction_keeps_the_number_over_its_bar(model, drawn):
+    model.answers = [r"Y = \frac { 1 } { D U D U D U D U }"]                 # far from all other glyphs, over a wide denominator
+    page = [*_text(705, 3), *_row(645, "Y", ""), ("T", 10, 247, 651.5, "1"), (219, 647.5, 60), ("MI", 10, 221, 637, "DUDUDUDU"), *_text(605, 3)]
+    assert model.formulas(page, **drawn) == {0: [r"Y=\frac{1}{DUDUDUDU}"]}
+
+
 def test_a_fraction_keeps_the_number_under_its_bar(model):
     model.answers = [r"Y = \frac { D U } { 2 }"]
-    page = [*_text(700, 3), *_row(645, "Y", ""), ("MI", 10, 221, 652, "DU"), (219, 647.5, 18), ("T", 10, 225, 637, "2"), *_text(610, 3)]
+    page = [*_text(705, 3), *_row(645, "Y", ""), ("MI", 10, 221, 652, "DU"), (219, 647.5, 18), ("T", 10, 225, 637, "2"), *_text(605, 3)]
     assert model.formulas(page) == {0: [r"Y=\frac{DU}{2}"]}
 
 
@@ -184,6 +272,7 @@ def test_the_time_for_one_pdf_is_limited(model, monkeypatch):
     (r"\begin{aligned} { a } & { { } = b } \\ { } & { { } = c } \\ \end{aligned}", r"\begin{aligned}{a}&{{}=b}\\{}&{{}=c}\\\end{aligned}"),
     (r"\left[ D \right| X \right]", "[D|X]"),
     (r"\left( a \right)", r"\left(a\right)"),
+    (r"\; = \; \; \! \mathbb { E } \! \! \! \Bigg[ a \qquad \qquad \quad \log \! p", r"=\;\mathbb{E}\Bigg[a\qquad\log p"),
 ])
 def test_the_models_latex_is_written_as_a_person_would(raw, written):
     assert formula_reader._tidy(raw) == written
