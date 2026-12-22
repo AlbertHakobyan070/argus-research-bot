@@ -31,6 +31,7 @@ dependencies = [
 dev = [
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
+    "pypdfium2>=5.16,<6",            # tests/test_formula_reader.py reads PDFs written by hand
 ]
 asr = [
     "faster-whisper>=1.1",
@@ -47,6 +48,13 @@ web = [
 # Word, PowerPoint and Excel pages, through MarkItDown (PDFs stay on pypdf).
 convert = [
     "markitdown[docx,pptx,xlsx]>=0.1.9,<0.2",
+]
+# A PDF's displayed formulas as LaTeX (engines/formula_reader.py): an image-to-LaTeX model on the
+# CPU, about 120 MB from Hugging Face on the first use.
+ocr = [
+    "pypdfium2>=5.16,<6",
+    "onnxruntime>=1.27,<2",
+    "tokenizers>=0.23,<1",
 ]
 
 [build-system]

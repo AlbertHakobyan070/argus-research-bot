@@ -67,6 +67,36 @@ that v4 builds on.
   the report's degradation notes and, past a threshold, a "⚠ Degraded run"
   banner.
 
+## Formulas
+
+A formula is LaTeX from the source to the reader, in the form Obsidian reads:
+`$x$` inside a line, `$$x$$` on a line of its own. `formulas.py` is the one place
+that finds, rewrites, masks and shortens them.
+
+- **From the page.** The native fetcher keeps the LaTeX a web page has (MathJax,
+  KaTeX, MathML with its LaTeX, arXiv's and Wikipedia's formulas). Where Exa's
+  text has a page's formulas as loose letters, the page is read once more that
+  way. With the `ocr` install group, the displayed formulas of a PDF are read from
+  the page's picture (`engines/formula_reader.py`): a small image-to-LaTeX model
+  on the CPU, in a process of its own, for up to a minute per PDF. A reading is
+  kept only when it prints the letters, digits and signs that the PDF has at that
+  place. It is then part of the source's text, for the quote check as well.
+- **Into the report.** Digest, writers and judge work with whole formulas in
+  LaTeX. `autoformat` gives every other spelling the one form (`\(x\)`, `\[x\]`,
+  a `math` fence, an `align` environment, a formula without delimiters) before
+  the report is written; code, links and amounts of money stay as they are.
+- **To the reader.** The PDF draws them as vector outlines (`pdf_formulas.py`),
+  the console with KaTeX, the chat as Telegram's own formulas, in the commands
+  that both of its engines know (`bot/rich.py`). What a renderer refuses stays
+  readable as its LaTeX.
+- **Older reports.** Asking for a finished report's files (`/report`, or **Send to
+  chat** in the console) first brings its `report.md` to the same form and draws
+  the formulas in `report.pdf`.
+
+Not covered: in a PDF, a formula inside a line of text, a scanned page, and maths
+fonts under names of the publisher's own; on a web page, MathML without its LaTeX;
+and a page that refuses the fetcher (Exa's text stays).
+
 ## Run configuration
 
 Each run carries a `RunConfig` (`graph/run_config.py`): length, depth preset

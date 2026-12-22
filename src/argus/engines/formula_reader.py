@@ -1,0 +1,485 @@
+r"""Displayed formulas of a PDF as LaTeX (the ``ocr`` install group).
+
+A PDF holds no formulas, only glyphs at places: its text has a fraction as two numbers and
+an index as one more letter. So a displayed formula is read from the page's picture:
+
+- ``_displays`` finds it by the page's own glyphs, without a model: rows set mostly in fonts
+  that hold nothing but maths, apart from the lines of the text;
+- ``_Model``, an image-to-LaTeX model (``MODEL``: MIT licence, about 120 MB, downloaded on the
+  first use), reads each row's picture on the CPU;
+- a reading counts only when it prints what the PDF has at that place (``_same``): the same
+  letters and digits, and every sign that the PDF names. A row that differs drops its whole
+  formula, which would miss a step.
+
+A sign that the PDF has only under a code of its font is not compared, nor is the layout
+(what is an index of what). A formula inside a line of text stays as the text extraction
+gives it. A maths font is known by its name (TeX's, and every "Math" one), so a publisher's
+own font with another name hides its formulas, and a scanned page has no glyphs to go by.
+
+``read`` is the one entry. It runs this file as a process of its own, so a PDF that crashes
+PDFium or never ends costs its formulas and not the bot; the file imports nothing of Argus.
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import logging
+import os
+import re
+import statistics
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+from collections import Counter, defaultdict
+from collections.abc import Callable
+from typing import Any, NamedTuple
+
+logger = logging.getLogger("argus.engines")
+
+MODEL = "breezedeus/pix2text-mfr-1.5"
+_REVISION = "1cef9f0bdcd6a4c63df7de1311fb0894593340cc"
+_SECONDS = 60                   # for one PDF, the model's loading not counted; its process is ended after three times that
+_TOKENS = 256                   # of one row: beyond that the model goes round in circles
+_GLYPHS = 20_000                # a page with more is a drawing, not a page of text
+_RULES = 500                    # thin rules looked at on one page
+_PIXELS = 2000                  # a picture's longer side at most, whatever size the PDF gives its page
+_LOCK = threading.Lock()        # one PDF at a time: a model fills half the CPU
+
+# --- the page's glyphs ----------------------------------------------------------------------------------------------
+
+_MATHS = re.compile(r"CM(?:MI|SY|EX|BSY|MIB)|MS[AB]M|EU[FSR][MB]|rsfs|Math|MT(?:MI|SY|EX)|(?:tx|px|newtx|newpx)(?:mi|sy|ex|bmi|bsy)"
+                    r"|New[PT]XMI|stmary|esint|bbold|dsrom", re.I)
+_BIG = re.compile(r"EX|esint", re.I)                            # sums and tall brackets, under any letter
+_SYMBOLS = re.compile(r"SY|MS[AB]M|stmary", re.I)               # signs under any ASCII code, but its capitals are letters
+_CODES = {"\x0f": ("MI", "ε"), "`": ("MI", "l"), "6": ("SY", "\u0338"), ",": ("MSAM", "≜")}     # ϵ, ℓ, the bar of ≠, by font
+_NAMES = frozenset("log exp max min arg argmax argmin sup inf lim limsup liminf sin cos tan tanh det dim ker var cov corr diag sign "
+                   "sgn rank span prob for and all where otherwise else with subject softmax sigmoid mod gcd such that".split())
+_BULLETS = "•▶►★■◦‣▪●"
+
+
+class _Glyph(NamedTuple):
+    """One sign, its box and its baseline in points."""
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    maths: bool | None          # in a font that holds only maths; None: a fraction's bar
+    ch: str = ""
+    prints: str = ""            # what it counts for against ``_printed``
+    base: float | None = None
+    size: float = 0.0
+    prose: bool = False         # a letter of a word
+
+
+# the signs that are compared, and the commands that print them
+_SIGNS = {"-": "", "+": "", "=": "doteq coloneq coloneqq", "<": "lt", ">": "gt", "≤": "le leq leqslant", "≥": "ge geq geqslant",
+          "≲": "lesssim", "≳": "gtrsim", "∼": "sim", "≈": "approx", "≃": "simeq", "≍": "asymp", "∝": "propto", "≡": "equiv",
+          "∈": "in", "⊂": "subset", "⊆": "subseteq", "∪": "cup", "∩": "cap", "\u0338": "not", "→": "to rightarrow xrightarrow mapsto",
+          "⇝": "leadsto rightsquigarrow", "⇒": "Rightarrow", "⇐": "Leftarrow", "|": "mid vert lvert rvert",
+          "∥": "| Vert lVert rVert parallel", "∂": "partial", "∇": "nabla", "∞": "infty", "×": "times", "±": "pm", "⊥": "perp bot"}
+_SPELLED = str.maketrans({"−": "-", "⩽": "≤", "⩾": "≥", "❀": "⇝", "‖": "∥", "∣": "|", "⟂": "⊥", "≜": "Δ=", "∆": "Δ", "△": "Δ", "⊺": "T"})
+
+
+def _plain(text: str) -> str:
+    """The letters, digits and ``_SIGNS`` of ``text``, each in one form: 𝔼 and 𝐸 are E, ≠ is
+    = and its bar, a transpose's sign is the T it is read as."""
+    text = unicodedata.normalize("NFKD", text).translate(_SPELLED)
+    return "".join(c for c in text if c in _SIGNS or unicodedata.category(c) in ("Lu", "Ll", "Nd"))
+
+
+def _prints(ch: str, font: str) -> str:
+    """What a glyph counts for: nothing when its font has signs under the codes of other characters."""
+    in_font, char = _CODES.get(ch, (None, ""))
+    if in_font and re.search(in_font, font, re.I):
+        return _plain(char)
+    if _BIG.search(font) or (_SYMBOLS.search(font) and ch.isascii() and not (ch.isupper() or ch == "|")):
+        return ""
+    return _plain(ch)
+
+
+def _glyphs(page) -> list[_Glyph]:
+    """Every sign of the page and every rule that has signs right above and below it."""
+    import pypdfium2.raw as pdfium
+    text = page.get_textpage()
+    count = pdfium.FPDFText_CountChars(text)
+    if count > _GLYPHS:
+        return []
+    box, matrix = [ctypes.c_double() for _ in range(6)], pdfium.FS_MATRIX()
+    name, flags = ctypes.create_string_buffer(128), ctypes.c_int()
+    out: list[_Glyph] = []
+    word: list[int] = []                                        # places in ``out``
+    half = ""
+
+    def close() -> None:
+        if len(word) >= 3 and "".join(out[i].ch for i in word).lower() not in _NAMES:
+            for i in word:
+                out[i] = out[i]._replace(prose=True)
+        word.clear()
+
+    for i in range(count):
+        ch = chr(pdfium.FPDFText_GetUnicode(text, i))
+        if "\ud800" <= ch <= "\udbff":                          # a letter beyond U+FFFF comes in two halves
+            half = ch
+            continue
+        if "\udc00" <= ch <= "\udfff":
+            ch = (half + ch).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+        if ch.isspace() or ch in _BULLETS or pdfium.FPDFText_IsGenerated(text, i):
+            close()
+            continue
+        x0, x1, y0, y1, x, base = box
+        pdfium.FPDFText_GetCharBox(text, i, *map(ctypes.byref, (x0, x1, y0, y1)))
+        pdfium.FPDFText_GetCharOrigin(text, i, *map(ctypes.byref, (x, base)))
+        pdfium.FPDFText_GetMatrix(text, i, ctypes.byref(matrix))
+        length = pdfium.FPDFText_GetFontInfo(text, i, name, len(name), ctypes.byref(flags))
+        font = name.raw[:length].decode("utf-8", "replace").strip("\0").split("+")[-1] if length <= len(name) else ""
+        maths = bool(_MATHS.search(font))
+        if ch in "([":                                          # "Bernoulli(": a function's name, no word
+            word.clear()
+        if maths or not ch.isalpha():
+            close()
+        out.append(_Glyph(x0.value, y0.value, x1.value, y1.value, maths, ch, _prints(ch, font) if maths else _plain(ch), base.value,
+                          pdfium.FPDFText_GetFontSize(text, i) * abs(matrix.d or matrix.c)))
+        if not maths and ch.isalpha():
+            word.append(len(out) - 1)
+    close()
+
+    signs, rules = list(out), 0
+    for item in page.get_objects(filter=[pdfium.FPDF_PAGEOBJ_TEXT, pdfium.FPDF_PAGEOBJ_PATH], max_depth=1, textpage=text):
+        x0, y0, x1, y1 = item.get_bounds()
+        if item.type == pdfium.FPDF_PAGEOBJ_TEXT:
+            if x1 > x0 and y1 > y0 and not item.extract().strip():      # a tall bracket without a character of its own
+                out.append(_Glyph(x0, y0, x1, y1, True))
+        elif y1 - y0 < 2 < x1 - x0 and rules < _RULES:
+            rules += 1
+            near = [g for g in signs if g.x0 < x1 and g.x1 > x0]
+            above = [g.maths for g in near if 0 < g.y0 - y0 + 1 < 1.2 * g.size]
+            below = [g.maths for g in near if 0 < y1 - g.y1 + 1 < 1.2 * g.size]
+            if above and below and any(above + below):
+                out.append(_Glyph(x0, y0, x1, y1, None))
+    return out
+
+
+# --- finding the displayed formulas -----------------------------------------------------------------------------------
+
+_RELATION = re.compile("[=≤≥⩽⩾≲≳<>∼≈∝→⇝≡∈≠⇒⇔≜↦←↔]")
+_LABEL = re.compile(r"\((?:[A-Za-z]|[ivx]+|[A-Z]{0,4}[\d.]+[a-z]?)\)[.:]?")
+
+
+class _Line(NamedTuple):
+    x0: float
+    x1: float
+    base: float
+
+
+class _Group:
+    """Glyphs that belong together: a line of the text, a row of a formula."""
+
+    def __init__(self, own: list[_Glyph]):
+        self.own = own
+        self.x0, self.x1 = min(g.x0 for g in own), max(g.x1 for g in own)
+        self.y0, self.y1 = min(g.y0 for g in own), max(g.y1 for g in own)
+        signs = [g for g in own if g.maths is not None]
+        size = sorted(g.size for g in signs)[int(0.9 * len(signs))]
+        self.full = [g for g in signs if g.size > 0.88 * size]          # no indices, no label under a brace
+        self.text = "".join(g.ch for g in signs)
+        self.maths = sum(bool(g.maths) for g in signs)
+        self.prose = sum(g.prose for g in self.full)
+
+    def worded(self) -> bool:
+        """Does it begin with a word, as a line of the text does?"""
+        return next((g.prose for g in sorted(self.full, key=lambda g: g.x0) if g.prose or g.maths), False)
+
+    def lines(self, prose: float = 0.0) -> list[_Line]:
+        """Its lines, by the baselines of its full-size glyphs (a tall bracket hangs from its line)."""
+        rows = defaultdict(list)
+        for g in self.full:
+            if g.base is not None and g.y1 - g.y0 < 1.25 * g.size:
+                rows[round(g.base)].append(g)
+        return [_Line(min(g.x0 for g in row), max(g.x1 for g in row), base) for base, row in rows.items()
+                if len(row) > 2 and sum(g.prose for g in row) >= prose * len(row)]
+
+
+def _groups(glyphs: list[_Glyph], dx: float, dy: float) -> list[_Group]:
+    """The glyphs joined with their neighbours within ``dx`` beside and ``dy`` above each other."""
+    up = list(range(len(glyphs)))
+
+    def root(i: int) -> int:
+        while up[i] != i:
+            up[i] = i = up[up[i]]
+        return i
+
+    order = sorted(range(len(glyphs)), key=lambda i: glyphs[i].x0)
+    for k, i in enumerate(order):
+        a = glyphs[i]
+        for j in order[k + 1:]:
+            b = glyphs[j]
+            if b.x0 > a.x1 + dx:
+                break
+            if max(a.y0, b.y0) - min(a.y1, b.y1) <= dy:
+                up[root(i)] = root(j)
+    out = defaultdict(list)
+    for i, g in enumerate(glyphs):
+        out[root(i)].append(g)
+    return [_Group(own) for own in out.values() if any(g.maths is not None for g in own)]
+
+
+def _rows(block: _Group) -> list[_Group]:
+    """A block's rows: lines set so tight that they are one group are parted where no glyph crosses."""
+    bands: list[list[_Glyph]] = []
+    for g in sorted(block.own, key=lambda g: -g.y1):
+        if bands and g.y1 >= min(x.y0 for x in bands[-1]):
+            bands[-1].append(g)
+        else:
+            bands.append([g])
+    size = max(g.size for g in block.full)
+    rows = [list(band) for band in bands if sum(g.size > 0.88 * size for g in band) > 2]
+    if len(rows) < 2:
+        return [block]
+    edges = [(min(g.y0 for g in row), max(g.y1 for g in row)) for row in rows]
+    for band in bands:                                          # a sum's limits, a label: with the nearer row
+        if band not in rows:
+            low, high = min(g.y0 for g in band), max(g.y1 for g in band)
+            rows[min(range(len(edges)), key=lambda i: min(abs(edges[i][0] - high), abs(low - edges[i][1])))] += band
+    return [_Group(row) for row in rows]
+
+
+def _unlabelled(row: _Group, em: float) -> _Group:
+    """The row without its number at the right end or its "(ii)" at the left."""
+    own = sorted(row.own, key=lambda g: g.x0)
+    for step in (1, -1):
+        seen = own[::step]
+        for k in range(3, min(len(seen), 12)):
+            part = sorted(seen[:k], key=lambda g: g.x0)
+            space = seen[k].x0 - part[-1].x1 if step == 1 else part[0].x0 - seen[k].x1
+            if space > 0.3 * em and not any(g.maths for g in part) and _LABEL.fullmatch("".join(g.ch for g in part)):
+                own = [g for g in own if g not in part]
+                break
+    return _Group(own)
+
+
+def _displays(glyphs: list[_Glyph]) -> list[list[_Group]]:
+    """The displayed formulas of a page, each as its rows. The distances are measured on PDFs of
+    several publishers, in ems of the page's text and in its line spacing."""
+    letters = [g for g in glyphs if g.prose]
+    if len(letters) < 50 or sum(bool(g.maths) for g in glyphs) < 3:
+        return []
+    em = statistics.mode(round(g.size, 1) for g in letters)
+    groups = _groups(glyphs, 1.1 * em, 0.45 * em)
+    rows = [g for g in groups if g.maths >= 3 and g.prose <= (0.3 if g.worded() else 0.5) * len(g.full)]
+    lines = [line for g in groups if g not in rows for line in g.lines(prose=0.3)]
+
+    def gap(x0: float, x1: float, base: float) -> float:
+        """From this baseline to the nearest text line's, above or below."""
+        return min((d for d in (abs(o.base - base) for o in lines if o.x0 < x1 and o.x1 > x0) if d > 0.6 * em), default=float("inf"))
+
+    pitches = [d for d in (gap(*o) for o in lines if o.x1 - o.x0 > 10 * em) if d < 2.2 * em]
+    pitch = statistics.median(pitches) if pitches else 1.2 * em
+
+    def in_text(g: _Group) -> bool:
+        """Is this row a line of the text: in its line spacing, not set in from both sides?"""
+        own = g.lines() or [_Line(g.x0, g.x1, g.y0)]
+        beside = [o for o in lines if o.x0 < g.x1 and o.x1 > g.x0 and min(abs(o.base - mine.base) for mine in own) < 3 * pitch]
+        if beside and g.x0 - min(o.x0 for o in beside) > 2.5 * em and max(o.x1 for o in beside) - g.x1 > 2.5 * em:
+            return False
+        return min(gap(g.x0, g.x1, o.base) for o in own) <= 1.35 * pitch
+
+    while text := [g for g in rows if in_text(g)]:              # a line found makes its neighbour one, too
+        rows = [g for g in rows if g not in text]
+        lines += [line for g in text for line in g.lines()]
+
+    # the pieces of one row, with the words between them; a text line above or below that
+    # crosses the space tells it from the space between two columns
+    whole: list[_Group] = []
+    for g in sorted(rows, key=lambda g: g.x0):
+        left = next((m for m in whole if g.x0 - m.x1 < 7 * em and min(m.y1, g.y1) - max(m.y0, g.y0) > 0.4 * min(m.y1 - m.y0, g.y1 - g.y0)
+                     and any(o.x0 < m.x1 and o.x1 > g.x0 and abs(o.base - g.y0) < 6 * pitch for o in lines)), None)
+        if left:
+            between = [x for x in glyphs if left.x1 <= x.x0 and x.x1 <= g.x0 and max(left.y0, g.y0) < (x.y0 + x.y1) / 2 < min(left.y1, g.y1)]
+            whole[whole.index(left)] = _Group(left.own + between + g.own)
+        else:
+            whole.append(g)
+    whole = [_unlabelled(row, em) for block in whole for row in _rows(block)]
+
+    # rows under each other are one formula, a short last one ("= 0,") with them
+    short = [g for g in groups if g not in rows and g.maths and not g.prose and len(g.full) < 12]
+    formulas: list[list[_Group]] = []
+    for g in sorted(whole + short, key=lambda g: -g.y1):
+        above = next((f for f in formulas if min(f[-1].x1, g.x1) > max(f[-1].x0, g.x0) and -0.5 * em <= f[-1].y0 - g.y1 <= 1.2 * em), None)
+        if above:
+            above.append(g)
+        elif g in whole:
+            formulas.append([g])
+    return [f for f in formulas if any(_RELATION.search(g.text) or sum(bool(x.maths) and x.ch.isalpha() for x in g.own) >= 6 for g in f)]
+
+
+# --- reading one row --------------------------------------------------------------------------------------------------
+
+def _picture(page, row: _Group, glyphs: list[_Glyph]):
+    """The row alone, black on white: other glyphs in its box are painted over."""
+    from PIL import ImageDraw
+    left, bottom, right, top = page.get_bbox()
+    x0, y0, x1, y1 = max(left, row.x0 - 3), max(bottom, row.y0 - 3), min(right, row.x1 + 3), min(top, row.y1 + 3)
+    scale = min(3.0, _PIXELS / max(x1 - x0, y1 - y0, 1))
+    image = page.render(scale=scale, crop=(x0 - left, y0 - bottom, right - x1, top - y1)).to_pil().convert("RGB")
+    draw = ImageDraw.Draw(image)
+    for g in set(glyphs) - set(row.own):
+        if g.x0 < x1 and g.x1 > x0 and g.y0 < y1 and g.y1 > y0:
+            draw.rectangle([(g.x0 - x0) * scale, (y1 - g.y1) * scale, (g.x1 - x0) * scale, (y1 - g.y0) * scale], fill="white")
+    return image
+
+
+class _Model:
+    """The image-to-LaTeX model: a picture of one row → its LaTeX, a space between any two signs."""
+
+    def __init__(self, encoder: str, decoder: str, tokenizer: str) -> None:
+        import onnxruntime
+        from tokenizers import Tokenizer
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = max(1, (os.cpu_count() or 2) // 2)
+        self._encoder, self._decoder = (onnxruntime.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+                                        for path in (encoder, decoder))
+        self._tokenizer = Tokenizer.from_file(tokenizer)
+        self._seen: list[int] = []
+
+    def read(self, picture) -> str:
+        """Greedy decoding. A formula repeats itself and its neighbours, so what followed the last
+        signs before is guessed and checked in one step: the same LaTeX in a third of the time."""
+        import numpy as np
+        pixels = np.asarray(picture.resize((384, 384), 3), dtype=np.float32) / 127.5 - 1        # 3: bicubic
+        hidden = self._encoder.run(None, {"pixel_values": pixels.transpose(2, 0, 1)[None]})[0]
+        start, end = 1, 2
+        ids = [start]
+        while len(ids) < _TOKENS and ids[-1] != end:
+            guess = self._guess(self._seen + ids)
+            logits = self._decoder.run(None, {"input_ids": np.array([ids + guess], dtype=np.int64), "encoder_hidden_states": hidden})[0][0]
+            best = logits[len(ids) - 1:].argmax(-1).tolist()
+            right = next((k for k, (a, b) in enumerate(zip(guess, best)) if a != b or a == end), len(guess))
+            ids += best[:right + 1]
+        self._seen += ids
+        return self._tokenizer.decode(ids[1:], skip_special_tokens=True)
+
+    @staticmethod
+    def _guess(ids: list[int]) -> list[int]:
+        for k in (3, 2, 1):
+            tail = ids[-k:]
+            at = next((i for i in range(len(ids) - k - 1, -1, -1) if ids[i:i + k] == tail), None)
+            if at is not None:
+                return ids[at + k:at + k + 10]
+        return []
+
+
+# --- its LaTeX --------------------------------------------------------------------------------------------------------
+
+_FUNCTIONS = ("arccos arcsin arctan arg cos cosh cot coth csc deg det dim exp gcd hom inf ker lg lim liminf limsup ln log max min "
+              "Pr sec sin sinh sup tan tanh").split()
+# what a command prints; the long arrows and some relations are drawn as two signs
+_PRINTED = {name: name for name in _FUNCTIONS} | {name: sign for sign, names in _SIGNS.items() for name in names.split()} | {
+    "ell": "l", "Re": "R", "Im": "I", "hbar": "ħ", "intercal": "T", "triangle": "Δ", "triangleq": "Δ=", "neq": "≠", "ne": "≠", "notin": "∉", "cong": "∼=",
+    "models": "|=", "longrightarrow": "-→", "longmapsto": "-→", "Longrightarrow": "=⇒", "implies": "=⇒", "Longleftrightarrow": "⇐⇒", "iff": "⇐⇒"}
+for _name in ("alpha beta gamma delta epsilon zeta eta theta iota kappa lamda mu nu xi pi rho sigma tau upsilon phi chi psi omega").split():
+    _letter, _command = unicodedata.lookup(f"GREEK SMALL LETTER {_name}"), _name.replace("lamda", "lambda")
+    _PRINTED |= {_command: _letter, f"var{_command}": _letter, _command.capitalize(): _letter.upper()}
+
+
+def _printed(tex: str) -> Counter:
+    """The letters, digits and signs a formula prints, counted."""
+    tex = re.sub(r"\\(?:begin|end)\{[^{}]*\}(?:\{[lcr|]*\})?", " ", tex)
+    return Counter(_plain(re.sub(r"\\([A-Za-z]+|.)", lambda m: _PRINTED.get(m[1], ""), tex)))
+
+
+def _same(tex: str, row: _Group) -> bool:
+    """Does ``tex`` print the row's letters and digits, and at least the signs the PDF names there?"""
+    page, read = Counter("".join(g.prints for g in row.own)), _printed(tex)
+    if page["→"]:
+        del page["-"]                                           # an arrow over a word is drawn with minus signs
+    return all(read[c] == n if c.isalnum() else read[c] >= n for c, n in page.items()) and all(c in page for c in read if c.isalnum())
+
+
+def _whole(tex: str) -> bool:
+    """Does every brace that opens close?"""
+    depth = 0
+    for sign in re.findall(r"\\.|[{}]", tex):
+        depth += (sign == "{") - (sign == "}")
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def _bare(tex: str) -> str:
+    """``tex`` without braces around all of it."""
+    tex = tex.strip()
+    while re.fullmatch(r"\{.*\}", tex) and _whole(tex[1:-1]):
+        tex = tex[1:-1].strip()
+    return re.sub(r"^\{\s*\}", "", tex)
+
+
+def _tidy(tex: str) -> str:
+    """The model's LaTeX as a person writes it: no space between signs, no table around one line."""
+    one = re.fullmatch(r"\\begin\{(aligned|array)\}(?:\s*\{[lcr| ]*\})?(.*?)(?:\\\\\s*)?\\end\{\1\}", tex.strip())
+    if one and not re.search(r"\\\\|\\begin", one[2]):
+        tex = " ".join(_bare(cell) for cell in one[2].split("&"))
+    out = ""
+    for sign in re.findall(r"\\[A-Za-z]+\*?|\\.|\S", tex):
+        apart = sign[0].isalpha() and re.search(r"\\[A-Za-z]+$", out) or sign == "[" and out.endswith("\\\\")
+        out += " " * bool(apart) + sign
+    out = re.sub(rf"\\operatorname\*?\{{({'|'.join(_FUNCTIONS)})\}}(?=([A-Za-z])?)", lambda m: f"\\{m[1]}{' ' * bool(m[2])}", out)
+    if len(re.findall(r"\\left(?![A-Za-z])", out)) != len(re.findall(r"\\right(?![A-Za-z])", out)):
+        out = re.sub(r"\\(?:left|right)(?![A-Za-z])\.?", "", out)
+    return _bare(out)
+
+
+# --- one PDF ----------------------------------------------------------------------------------------------------------
+
+def _formulas(body: bytes, pages: int, load: Callable[[], Any]) -> tuple[dict[int, list[str]], int, int]:
+    """The formulas of the first ``pages`` pages by page (from 0), how many were dropped, and
+    the page (from 1) where the time was over, or 0. ``load`` is called for the first one found."""
+    import pypdfium2
+    out: dict[int, list[str]] = {}
+    dropped, model, start = 0, None, time.monotonic()
+    pdf = pypdfium2.PdfDocument(body)
+    for n in range(min(pages, len(pdf))):
+        page = pdf[n]
+        glyphs = [] if page.get_rotation() else _glyphs(page)
+        for rows in _displays(glyphs):
+            if time.monotonic() - start >= _SECONDS:
+                return out, dropped, n + 1
+            if model is None:
+                loading = time.monotonic()
+                model = load()
+                start += time.monotonic() - loading
+            written = []
+            for row in rows:
+                tex = _tidy(model.read(_picture(page, row, glyphs)))
+                if not (_whole(tex) and _same(tex, row)):
+                    dropped += 1
+                    break
+                written.append(tex)
+            else:
+                out.setdefault(n, []).append(
+                    written[0] if len(written) == 1 else r"\begin{aligned} " + r" \\ ".join(f"&{tex}" for tex in written) + r" \end{aligned}")
+    return out, dropped, 0
+
+
+def _files() -> list[str]:
+    """The model's files, out of the Hugging Face cache: the first call downloads them."""
+    from huggingface_hub import hf_hub_download
+    return [hf_hub_download(MODEL, name, revision=_REVISION) for name in ("encoder_model.onnx", "decoder_model.onnx", "tokenizer.json")]
+
+
+def read(body: bytes, pages: int) -> dict[int, list[str]]:
+    """The displayed formulas of the first ``pages`` pages, by page (from 0): LaTeX without delimiters."""
+    with _LOCK:
+        done = subprocess.run([sys.executable, "-I", __file__, str(pages), *_files()], input=body, capture_output=True, timeout=3 * _SECONDS)
+    if done.returncode:
+        raise RuntimeError(f"exit {done.returncode}: {(done.stderr.decode('utf-8', 'replace').strip().splitlines() or ['no message'])[-1]}")
+    out, dropped, stopped = json.loads(done.stdout)
+    if stopped:
+        logger.warning("%s: %d s were over at page %d of %d, the formulas after it are not read", MODEL, _SECONDS, stopped, pages)
+    logger.info("%s: %d formulas read, %d dropped (they print something else than the page)", MODEL, sum(map(len, out.values())), dropped)
+    return {int(n): formulas for n, formulas in out.items()}
+
+
+if __name__ == "__main__":      # the process ``read`` starts: a PDF on stdin
+    print(json.dumps(_formulas(sys.stdin.buffer.read(), int(sys.argv[1]), lambda: _Model(*sys.argv[2:]))))

@@ -8,9 +8,10 @@ Rungs, in ``FetchConfig.chain`` order, first success wins:
                    has the LaTeX;
 - ``native``       httpx + trafilatura / pypdf, by URL class: arXiv → ar5iv HTML,
                    else arXiv's own, else the PDF; a GitHub repo → its raw README;
-                   a PDF → pypdf; anything else → ``trafilatura.extract(html,
-                   include_links=False, favor_recall=True)`` with every formula as
-                   LaTeX (``_with_latex``);
+                   a PDF → pypdf, each page's displayed formulas after it as LaTeX
+                   (``formula_reader``, the ``ocr`` install group); anything else →
+                   ``trafilatura.extract(html, include_links=False,
+                   favor_recall=True)`` with every formula as LaTeX (``_with_latex``);
 - ``exa_contents`` ``POST https://api.exa.ai/contents`` (the page taken from the
                    ledger's cap — or only counted, for a pinned source — and
                    ``costDollars`` added to it);
@@ -88,6 +89,7 @@ import importlib.metadata
 import importlib.util
 import ipaddress
 import json
+import logging
 import math
 import os
 import re
@@ -111,12 +113,15 @@ import trafilatura
 from .. import tools
 from ..formulas import in_cell
 from ..tools import crawl_url, snatch_url
+from . import formula_reader
 from .registry import EngineConfigError
 from .urls import canonical_url
 
 if TYPE_CHECKING:
     from ..graph.run_config import FetchConfig
     from .ledger import SpendLedger
+
+logger = logging.getLogger("argus.engines")
 
 INTEL_RUNGS = frozenset({"intel_snatch", "intel_crawl", "intel_stealth"})
 _RUNGS = frozenset({"exa_text", "native", "exa_contents", "scrapling", "jina", "browser"}) | INTEL_RUNGS
@@ -147,7 +152,8 @@ INTEL_AVAILABLE = intel_available(tools.INTEL_STACK_DIR, tools.INTEL_PYTHON_BIN)
 SCRAPLING_AVAILABLE = _installed("scrapling", "curl_cffi", "browserforge")
 BROWSER_AVAILABLE = _installed("playwright")
 MARKITDOWN_AVAILABLE = _installed("markitdown")
-INSTALL = {"web": 'uv pip install -e ".[web]"', "convert": 'uv pip install -e ".[convert]"',
+OCR_AVAILABLE = _installed("pypdfium2", "onnxruntime", "tokenizers")
+INSTALL = {"web": 'uv pip install -e ".[web]"', "convert": 'uv pip install -e ".[convert]"', "ocr": 'uv pip install -e ".[ocr]"',
            "chromium": "python -m playwright install chromium"}
 
 
@@ -436,7 +442,8 @@ def _is_pdf(url: str, ctype: str, body: bytes) -> bool:
 
 
 def _pdf_text(body: bytes, limit: int) -> str:
-    """The PDF's text, page by page, until ``limit`` chars (all that is kept on disk)."""
+    """The PDF's text, page by page, until ``limit`` chars (all that is kept on disk), each
+    page's displayed formulas after it as LaTeX when the ``ocr`` install group is there."""
     pages, total = [], 0
     try:
         for page in pypdf.PdfReader(BytesIO(body)).pages:
@@ -446,9 +453,16 @@ def _pdf_text(body: bytes, limit: int) -> str:
                 break
     except Exception as e:      # a third-party parser on untrusted bytes: what it raises is this rung's failure
         raise _RungError(f"pdf: {type(e).__name__}: {e}") from e
+    if OCR_AVAILABLE:
+        try:
+            for n, formulas in formula_reader.read(body, len(pages)).items():
+                pages[n] += "\n\n" + "\n\n".join([_READ_FROM_PAGE, *(f"\\[{tex}\\]" for tex in formulas)])
+        except Exception as e:  # the same bytes in other parsers, and a model to download: the text is there without them
+            logger.warning("a PDF's formulas were not read: %s: %s", type(e).__name__, e)
     return "\n\n".join(pages).strip()
 
 
+_READ_FROM_PAGE = "(The displayed formulas of the page above, read from its picture:)"
 _MATHS_MARKUP = re.compile(rb"<math[\s>]|math/tex|\blatex\b|\$\$|\\\[|\\begin\{", re.I)
 _DRAWN = {"katex", "katex-display", "mwe-math-element"}         # a <span> around a formula's MathML and its rendering
 _LOOKS = re.compile(r"\\(?:displaystyle|tiny|scriptsize|footnotesize|small|normalsize|large)(?![A-Za-z])\s*"
@@ -615,8 +629,8 @@ _AR5IV_HOSTS = ("ar5iv.labs.arxiv.org", "ar5iv.org")
 
 
 def _arxiv(client: httpx.Client, paper: str, cfg: FetchConfig) -> tuple[str, str]:
-    """ar5iv's HTML rendering, else arXiv's own (ar5iv lags the new papers), else the PDF
-    through pypdf, which has no formulas."""
+    """ar5iv's HTML rendering, else arXiv's own (ar5iv lags the new papers), else the PDF,
+    whose formulas are only what ``formula_reader`` can read of them."""
     try:
         final, body, _ctype = _get(client, f"https://ar5iv.labs.arxiv.org/html/{paper}", cfg)
         if urlsplit(final).hostname not in _AR5IV_HOSTS:
@@ -1148,7 +1162,9 @@ def status() -> list[dict]:
     rows = [("exa_text", True, "the text a search hit or one of your links already carries (no request)")]
     office = (f"Word, PowerPoint, Excel via MarkItDown {_version('markitdown')}" if MARKITDOWN_AVAILABLE
               else f"Word, PowerPoint, Excel need the convert group — {INSTALL['convert']}")
-    rows.append(("native", True, f"httpx + trafilatura, PDFs via pypdf; {office}"))
+    formulas = ("and their displayed formulas from the page's picture" if OCR_AVAILABLE
+                else f"their formulas as LaTeX need the ocr group — {INSTALL['ocr']}")
+    rows.append(("native", True, f"httpx + trafilatura, PDFs via pypdf, {formulas}; {office}"))
     rows.append(("exa_contents", bool(os.environ.get("EXA_API_KEY", "").strip()),
                  "Exa /contents, from the run's page budget" if os.environ.get("EXA_API_KEY", "").strip()
                  else "needs EXA_API_KEY"))

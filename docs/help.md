@@ -370,6 +370,9 @@ named to you with the reasons, and `/append`ing it again queues it again.
   pass (ingests exactly your sources, no new searches); otherwise it runs a
   fresh search pass to deepen the report. Either way it ends at a new preview.
 
+Appended local files are cited as `file:///…` sources and pinned through
+ranking, so your own materials always make it into the report.
+
 ### `/report <run-id>`
 Sends a run's report again: the message, `report.md` and `report.pdf`. A report
 from before Argus drew formulas is brought up to date first: in `report.md` its
@@ -377,9 +380,6 @@ formulas are rewritten as `$…$` and `$$…$$` (nothing else changes, so your o
 edits stay), and `report.pdf` is rendered again with the formulas drawn. The
 console's **Send to chat** does the same. If the PDF is open in a program that
 locks it, Argus says so and changes nothing: close it and ask again.
-
-Appended local files are cited as `file:///…` sources and pinned through
-ranking, so your own materials always make it into the report.
 
 ### `/cancel [run-id|all]`
 Stop a run. A run that is working **finishes its current step**, saves its
@@ -424,6 +424,10 @@ page does the same, one change at a time, and lists the fetchers.
   `python -m playwright install chromium` for the browser's Chromium.
 - `uv pip install -e ".[convert]"` — Word, PowerPoint and Excel pages, through
   MarkItDown.
+- `uv pip install -e ".[ocr]"` — the displayed formulas of PDFs as LaTeX: a
+  PDF's text has them only as loose letters, so a small model reads them from
+  the page's picture (CPU only, up to a minute per PDF). The first PDF downloads
+  the model, about 120 MB.
 - Jina Reader needs nothing; keyless it is rate-limited, so Argus spaces its
   requests — a `JINA_API_KEY` in `.env` lifts that.
 
