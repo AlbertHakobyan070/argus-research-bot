@@ -543,6 +543,7 @@ Return ONLY JSON:
 """
 _PROMPT_CHARS = 12_000          # a digest prompt's length, at most
 _RELATION = re.compile("(?<= )(?:[<>≤≥≠=]|equiv|simeq|propto)(?= )")       # between a formula's steps, among its ``_words``
+_IN_PDF = {r"\int": " Z ", r"\sum": " X ", r"\prod": " Y "}      # TeX's font has these signs under the codes of the letters
 
 
 def _head_and_middle(text: str, head: int, mid: int) -> str:
@@ -615,7 +616,8 @@ def _own_formula(formula: str, text: str) -> str:
         return {*_RELATION.split(words := _words(tex)), *_RELATION.findall(words)}
 
     def own(part: str) -> str:
-        if quote_verified(part, plain):
+        if quote_verified(part, plain) or quote_verified(
+                re.sub(r"\\(?:int|sum|prod)(?![A-Za-z])", lambda m: _IN_PDF[m[0]], part), plain):
             return part
         wanted = steps(part)
         return next((c for c in chains if wanted <= steps(c) | steps(unlabelled(c))), "")

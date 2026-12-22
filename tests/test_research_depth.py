@@ -402,6 +402,12 @@ which the next part reads as
 
 $$G(q) = \underbrace{E_q[\log p(y)]}_{\text{fit}} - \underbrace{K(q \| p)}_{\text{penalty}}$$
 
+and, from the text of a PDF,
+
+*pθ*(x) = Z
+
+*pθ*(x*|*z)*p*(z)dz*.* (1)
+
 """
 
 
@@ -414,6 +420,8 @@ $$G(q) = \underbrace{E_q[\log p(y)]}_{\text{fit}} - \underbrace{K(q \| p)}_{\tex
     (r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(0, I)",
      r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(0, I)"),
     (r"G(q) = E_q[\log p(y)] - K(q \| p)", r"G(q) = E_q[\log p(y)] - K(q \| p)"),                      # without the labels
+    (r"p_{\theta}(x) = \int p_{\theta}(x|z)p(z)\,dz", r"p_{\theta}(x) = \int p_{\theta}(x|z)p(z)\,dz"),   # "Z" is the integral
+    (r"p_{\theta}(x) = \sum p_{\theta}(x|z)p(z)\,dz", ""),
     (r"\log P(X) \leq F", ""), (r"F \leq E_q[\log \frac{P(X,Z)}{q(Z)}]", ""),                           # another sign
     (r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(1, I)", ""),                    # one of the two is not there
     (r"G(q) = E_q[\log p(y)] - \underbrace{K(q \| p)}_{\text{reward}}", ""),                            # a label of its own
