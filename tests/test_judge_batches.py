@@ -2,8 +2,9 @@
 
 The grounding judge runs in batches of at most ``panel.judge_batch_size``
 findings, grouped by section; each batch prompt carries exactly the notes
-its findings cite (at most 3 claims each, quotes in full up to 250 chars)
-and stays within a 24 000-char budget — an oversized batch is halved.
+its findings cite (of each the two claims nearest to every finding, at
+least 3, quotes in full up to 250 chars) and stays within a 24 000-char
+budget — an oversized batch is halved.
 ``judged/total`` is recorded; a batch that is skipped, fails or returns
 unparseable JSON leaves its findings unjudged — never passed — and the
 report says so in the "⚠ Not fact-checked" banner.
@@ -95,6 +96,25 @@ def test_every_finding_judged_once_with_its_own_notes(monkeypatch):
     pv = out["panel_verdict"]
     assert (pv["judged"], pv["total"]) == (23, 23)
     assert pv["flagged_finding_ids"] == ["f3", "f20"] and pv["skipped_judges"] == []
+
+
+def test_the_judge_sees_the_claims_each_finding_rests_on(monkeypatch):
+    """Three claims of a source match the batch better, but a sentence judged without its own claim is cut
+    (a real report lost the ELBO that way): its formula is in LaTeX, the claim's in plain characters."""
+    texts = ["The encoder network outputs the mean and the variance of a Gaussian posterior over the latent space",
+             "The decoder network outputs the mean of a Gaussian over the data for each point of the latent space",
+             "The latent space of a plain autoencoder has gaps, since the network puts no structure on the latent space",
+             "Training maximizes log p_θ(x) ≥ E_qφ(z|x)[log p_θ(x|z)] − KL(q_φ(z|x)∥p(z)), by Jensen's inequality",
+             "The bound is tight when both posteriors match"]
+    sentences = texts[:3] + [r"The objective is $\mathbb{E}_{q_\phi(z|x)}[\log p_\theta(x|z)] - D_{KL}(q_\phi(z|x) \,\|\, p(z))$, "
+                             "which is tight when the posteriors match"]
+    findings = [{"id": f"f{k}", "claim": s, "citation_urls": [], "section": "Alpha", "source_ids": [1],
+                 "sentence": f"{s} [1].", "status": "kept"} for k, s in enumerate(sentences)]
+    seen = fake_llm(monkeypatch, _judge())
+    panel_node(_state(findings, [_note(1, [(t, f"quote {k}") for k, t in enumerate(texts)])]))
+    (_, prompt, *_), = seen
+    shown = prompt[prompt.index("CITED SOURCES:"):]
+    assert [k for k, t in enumerate(texts) if t in shown] == [0, 1, 2, 3, 4]
 
 
 def test_an_oversized_batch_is_halved_until_it_fits(monkeypatch):

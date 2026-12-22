@@ -4,13 +4,14 @@ coverage judge, the precision scan and a deterministic merge that writes
 
 - **grounding** (``panel.grounding``, ``skip_item``): batches of at most
   ``judge_batch_size`` findings grouped by section, each prompt holding
-  exactly the batch's cited notes — at most 3 claims per note, chosen by
-  word overlap with the batch, quotes up to 250 chars — within 24 000 chars
-  (system + human); a batch over that is halved until it fits, and a single
-  finding still over it is skipped. Batches run on a pool of 3. A batch that
-  is skipped, fails or returns unparseable JSON — an id that, normalised
-  (``[f3]``, ``F3``, ``3``, a ``finding_id`` key), names no finding of the
-  batch included — leaves its findings **unjudged** (``judged < total``),
+  exactly the batch's cited notes — of each the two claims nearest to every
+  finding that cites it (by word overlap) and at least 3, quotes up to 250
+  chars — within 24 000 chars (system + human); a batch over that is halved
+  until it fits, and a single finding still over it is skipped. Batches run
+  on a pool of 3. A batch that is skipped, fails or returns unparseable
+  JSON — an id that, normalised (``[f3]``, ``F3``, ``3``, a ``finding_id``
+  key), names no finding of the batch included — leaves its findings
+  **unjudged** (``judged < total``),
   never passed. When the judge served a model of a writer's family, the
   batches are rerun once on an engine of the binding from another family
   (``panel.diversity_rerun``); the rerun's verdict counts when it judged as
@@ -40,7 +41,7 @@ from langgraph.runtime import Runtime
 
 from .. import llm
 from ..engines.registry import family
-from ..formulas import clip
+from ..formulas import clip, fold
 from . import precision, run_config
 from .assemble import ANALYSIS_SECTION
 from .jsonx import parse_json_obj
@@ -157,7 +158,25 @@ def gap_signal(state, rc: run_config.RunConfig, missing_sub_qs) -> list[int]:
 # ---------------------------------------------------------------------------
 
 def _words(text: str) -> set[str]:
-    return {w for w in re.findall(r"\w+", (text or "").lower()) if len(w) >= 3}
+    """The words of three letters or more, a formula's letters by name (LaTeX or Unicode alike)."""
+    return {w for w in re.findall(r"\w+", fold(text or "").lower()) if len(w) >= 3}
+
+
+def _shown(claims: list[dict], findings: list[set[str]]) -> list[dict]:
+    """The claims of a cited note that the judge sees, by word overlap: the two nearest to
+    each of the ``findings`` citing it, for a finding judged without the claim it rests on is
+    cut; then the nearest to all of them, up to ``_CLAIMS_PER_NOTE``."""
+    said = [_words(f"{c.get('text')} {c.get('quote')}") for c in claims]
+
+    def nearest(words: set[str]) -> list[int]:
+        return sorted(range(len(claims)), key=lambda k: -len(words & said[k]))
+
+    shown = {k for words in findings for k in nearest(words)[:2]}
+    for k in nearest(set().union(*findings)):
+        if len(shown) >= _CLAIMS_PER_NOTE:
+            break
+        shown.add(k)
+    return [claims[k] for k in sorted(shown)]
 
 
 def _batch_prompt(batch: list[dict], notes: dict[int, dict]) -> str:
@@ -166,18 +185,15 @@ def _batch_prompt(batch: list[dict], notes: dict[int, dict]) -> str:
         ids = "".join(f"[{i}]" for i in f.get("source_ids") or [])
         text = " ".join((f.get("sentence") or f.get("claim") or "").split())
         lines.append(f"[{f.get('id')}] (section: {f.get('section') or 'Report'} · cites {ids or 'nothing'}) {text}")
-    words = set().union(*(_words(f.get("sentence") or f.get("claim") or "") for f in batch))
     lines += ["", "CITED SOURCES:"]
     for i in sorted({i for f in batch for i in f.get("source_ids") or []}):
         n = notes.get(i)
         if n is None:
             continue
-        claims = [c for c in n.get("claims") or [] if c.get("quote_verified") is not False]
-        best = sorted(range(len(claims)),
-                      key=lambda k: -len(words & _words(f"{claims[k].get('text')} {claims[k].get('quote')}")))
         lines.append(f"[{i}] {n.get('title') or '(untitled)'} — {n.get('source_url')}")
-        for k in sorted(best[:_CLAIMS_PER_NOTE]):
-            c = claims[k]
+        for c in _shown([c for c in n.get("claims") or [] if c.get("quote_verified") is not False],
+                        [_words(f.get("sentence") or f.get("claim") or "") for f in batch
+                         if i in (f.get("source_ids") or [])]):
             lines.append(f"   • {c.get('text')}")
             if c.get("quote"):
                 lines.append(f'     quote: "{clip(str(c["quote"]), _QUOTE_CHARS)}"')

@@ -81,10 +81,15 @@ that finds, rewrites, masks and shortens them.
   on the CPU, in a process of its own, for up to a minute per PDF. A reading is
   kept only when it prints the letters, digits and signs that the PDF has at that
   place. It is then part of the source's text, for the quote check as well.
-- **Into the report.** Digest, writers and judge work with whole formulas in
-  LaTeX. `autoformat` gives every other spelling the one form (`\(x\)`, `\[x\]`,
-  a `math` fence, an `align` environment, a formula without delimiters) before
-  the report is written; code, links and amounts of money stay as they are.
+- **Into the notes.** A source's formulas have places of their own in its note,
+  beside its claims, and pass the same quote check; one that a model hands back
+  without some of its steps becomes the page's own. Of a long document the digest
+  reads parts: its prompt also lists the displayed formulas of what it leaves out.
+- **Into the report.** Writers and judge work with whole formulas in LaTeX, and
+  the judge sees the claims nearest to each sentence it checks. `autoformat` gives
+  every other spelling the one form (`\(x\)`, `\[x\]`, a `math` fence, an `align`
+  environment, a formula without delimiters) before the report is written; code,
+  links and amounts of money stay as they are.
 - **To the reader.** The PDF draws them as vector outlines (`pdf_formulas.py`),
   the console with KaTeX, the chat as Telegram's own formulas, in the commands
   that both of its engines know (`bot/rich.py`). What a renderer refuses stays
