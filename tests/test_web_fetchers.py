@@ -777,7 +777,7 @@ async def test_read_answers_from_the_page_without_exa_and_attaches_the_text(read
 async def test_a_page_with_formulas_is_answered_and_attached_with_its_formulas(reader, tmp_path, monkeypatch):
     monkeypatch.setattr(read.tempfile, "gettempdir", lambda: str(tmp_path))
     reader.found, reader.sources = _found()
-    reader.found[0]["title"] = reader.sources[0]["title"] = r"On $\ell_2$ and a_b"
+    reader.found[0]["title"] = reader.sources[0]["title"] = r"On $\ell_2$ and my_norm"
     reader.sources[0]["text"] = r"The norm is \[\lVert x\rVert_2 = \sqrt{x_1^2}\] here."
     asked = []
     monkeypatch.setattr(read.llm, "complete", lambda role, messages, **kw: asked.append(messages[0].content)
@@ -785,7 +785,7 @@ async def test_a_page_with_formulas_is_answered_and_attached_with_its_formulas(r
     bot = _bot()
     await read.read_request(bot, 7, "https://example.com/post")
     ((html, _),) = reader.rich
-    assert r"<strong>On <tg-math>\ell_2</tg-math> and a_b</strong>" in html and r"</b> On <tg-math>\ell_2</tg-math>" in html
+    assert r"<strong>On <tg-math>\ell_2</tg-math> and my_norm</strong>" in html and r"</b> On <tg-math>\ell_2</tg-math>" in html
     assert "It is <tg-math>x_1 * y_1</tg-math> <b>[1]</b>." in html and "in LaTeX: $…$" in asked[0]
     text = bot.send_document.await_args.kwargs["document"].decode("utf-8").replace("\r\n", "\n")
     assert "The norm is\n\n$$\\lVert x\\rVert_2 = \\sqrt{x_1^2}$$\n\nhere." in text
@@ -793,7 +793,7 @@ async def test_a_page_with_formulas_is_answered_and_attached_with_its_formulas(r
     monkeypatch.setattr(read.tgx, "send_rich", AsyncMock(side_effect=BadRequest("no rich messages")))
     await read.read_request(bot, 7, "https://example.com/post")
     answer = _texts(bot)[-1]
-    assert r"**On $\ell\_2$ and a\_b**" in answer and r"It is $x\_1 \* y\_1$ [1]." in answer
+    assert r"**On $\ell\_2$ and my\_norm**" in answer and r"It is $x\_1 \* y\_1$ [1]." in answer
 
 
 async def test_a_link_that_could_not_be_read_offers_the_browser(reader, monkeypatch):
