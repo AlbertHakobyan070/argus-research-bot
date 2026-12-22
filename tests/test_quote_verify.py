@@ -218,6 +218,36 @@ def test_a_legitimate_quote_verifies(label, quote):
     assert quote_verified(quote, PROSE_IDX) is True, label
 
 
+# A formula has two spellings, LaTeX and Unicode: a page's formula verifies in either, never another formula.
+FORMULAS = QuoteIndex(
+    r"We compare $\sqrt{n}\left(\hat{\theta}_{n,j}-\theta_{0}\right)$ with $1/\sqrt{n}$ and take $\varepsilon \leq 1$. "
+    r"The variance is \(\sigma^{2}=\frac{\mathbb{E}[m(W,\eta_{0})]}{n^{-1/2}} \tag{2.10}\) where m is the moment. "
+    r"Under the bound $\displaystyle \delta_{\mu}^{\mathrm{appr}}\cdot\delta_{\pi}^{\mathrm{appr}}$ inference holds. "
+    "In print, θ0 = β₀ and x̄ converge as n → ∞, the encoder is Eθ(⋅) and 𝔼[𝑋] ≥ 0 over 5 µm. "
+    r"It holds when $k_{i}\in\{0,1\}$, $C=0$.")
+
+
+@pytest.mark.parametrize("quote", [
+    r"We compare $\sqrt{n}\left(\hat{\theta}_{n,j}-\theta_{0}\right)$ with",
+    "We compare √n(θ̂_{n,j} − θ₀) with 1/√n and take ε ≤ 1.",
+    "The variance is σ² = E[m(W, η₀)] / n⁻¹/² where m is the moment.",
+    "Under the bound δ_μ^appr·δ_π^appr inference holds.",
+    r"In print, $\theta_0 = \beta_{0}$ and $\bar{x}$ converge as $n \to \infty$, the encoder is $E_\theta(\cdot)$",
+    r"$\mathbb{E}[X] \geq 0$ over 5 μm",
+    "when k_i ∈ {0,1}, C = 0", "when k_{i} in {0,1}, C=0",
+])
+def test_a_formula_verifies_in_either_spelling(quote):
+    assert quote_verified(quote, FORMULAS) is True
+
+
+@pytest.mark.parametrize("quote", [
+    "We compare n(θ̂_{n,j} − θ₀) with", "We compare √n(θ_{n,j} − θ₀) with", "We compare √n(θ̂_{n,j} − θ₁) with",
+    "with 1/n and take", "take ε ≥ 1", "The variance is σ = E[m(W, η₀)]", "/ n¹/² where m", r"$\theta_0 = \eta_{0}$ and",
+    "the encoder is Eφ(⋅)"])
+def test_another_formula_never_verifies(quote):
+    assert quote_verified(quote, FORMULAS) is False
+
+
 NEGATORS = ["not", "never", "cannot", "can't", "don't", "doesn't", "isn't", "aren't", "wasn't", "weren't", "won't",
             "wouldn't", "shouldn't", "couldn't", "without",
             # WP-B closeout: the rest of the n't contractions (spec §2.8)

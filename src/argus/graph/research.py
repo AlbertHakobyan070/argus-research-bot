@@ -54,6 +54,7 @@ from ..engines import fetchers
 from ..engines.ledger import SpendLedger
 from ..engines.search import run_wave
 from ..engines.urls import canonical_url, domain
+from ..formulas import autoformat, clip, fold
 from ..tools import normalize_to_markdown
 from . import run_config
 from .credibility import (CREDIBILITY_FLOOR, authority_prior, credibility_score, note_authority,
@@ -448,12 +449,13 @@ _MAX_SEGMENTS = 8            # a quote with more ellipsis segments never verifie
 
 
 def _words(text: str) -> str:
-    """``text`` normalised — ``<=`` ``>=`` ``!=`` as ``≤`` ``≥`` ``≠`` (first, so a
+    """``text`` normalised — a formula's letters and signs by their LaTeX names
+    (``formulas.fold``), ``<=`` ``>=`` ``!=`` as ``≤`` ``≥`` ``≠`` (before the markers, so a
     ``>=`` opening a line is no blockquote marker), markdown links and images
     (their text), footnote markers, blockquote and ordered-list markers at line
     starts, quote marks, dashes, case — as its tokens (``_TOKEN``), one space before
     each and after the last. A ``>`` anywhere else stays a symbol token."""
-    text = _MD_LINK.sub(r"\1", _FOOTNOTE.sub("", text.replace("<=", "≤").replace(">=", "≥").replace("!=", "≠")))
+    text = _MD_LINK.sub(r"\1", _FOOTNOTE.sub("", fold(text).replace("<=", "≤").replace(">=", "≥").replace("!=", "≠")))
     text = _LIST_MARKER.sub("", _BLOCKQUOTE.sub("", text))    # blockquote markers first: "> 1. x" is a list item
     return " " + "".join(t + " " for t in _TOKEN.findall(text.translate(_QUOTE_FOLD).lower()))
 
@@ -549,25 +551,17 @@ def _digest_chunks(text: str, research) -> list[str]:
     return [_head_and_middle(text[i * size:(i + 1) * size], head, mid) for i in range(k)]
 
 
-def _word_cut(text: str, limit: int) -> str:
-    """``text`` cut to at most ``limit`` chars at the last whitespace at or before
-    ``limit`` (a single token longer than ``limit`` keeps the hard cut), so a quote
-    shortened here never ends in a word fragment, which ``quote_verified`` rejects."""
-    if len(text) <= limit:
-        return text
-    cut = next((i for i in range(limit, 0, -1) if text[i].isspace()), 0)
-    return text[:cut].rstrip() or text[:limit]
-
-
 def _digest_reply(text: str) -> dict:
-    """The validate hook: the reply's JSON, normalised (raises on no JSON)."""
+    """The validate hook: the reply's JSON, normalised (raises on no JSON). A claim's
+    formulas are written ``$…$``; its quote stays as the page has it. Both are cut
+    between words: a quote ending in a word fragment never verifies."""
     data = parse_json_obj(text, require_any=("relevance", "claims"))
     claims = []
     for c in (data.get("claims") or [])[:5]:
         if not isinstance(c, dict) or not str(c.get("text") or "").strip():
             continue
         conf = c.get("confidence") if c.get("confidence") in ("high", "medium", "low") else "medium"
-        claims.append({"text": str(c["text"])[:500], "quote": _word_cut(str(c.get("quote") or ""), 250),
+        claims.append({"text": clip(autoformat(str(c["text"])), 500), "quote": clip(str(c.get("quote") or ""), 250),
                        "confidence": conf})
     try:
         relevance = max(0, min(5, int(data.get("relevance", 0))))
