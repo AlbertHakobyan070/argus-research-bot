@@ -229,13 +229,14 @@ def report_builder_node(state: ArgusState) -> dict:
     try:
         # the human-readable topic (not the slug): PDF metadata only — the
         # body's own "# {topic}" line is the one visible title.
-        markdown_to_pdf(md_text, str(pdf_path), title=state["user_request"])
+        pdf_problems = markdown_to_pdf(md_text, str(pdf_path), title=state["user_request"])
         pdf = str(pdf_path)
     except Exception as e:      # ReportLab has no fallback: recorded, and report.md still ships
         logger.warning("PDF render failed: %s", e, exc_info=True)
-        new_errors.append(f"[r{rnd}] pdf: {type(e).__name__}: {e}")
+        pdf_problems, pdf = [f"{type(e).__name__}: {e}"], None
+    if pdf_problems:
+        new_errors += [f"[r{rnd}] pdf: {p}" for p in pdf_problems]
         md_path.write_text(render(), encoding="utf-8")
-        pdf = None
 
     errors = [*(state.get("errors") or []), *new_errors]
     spend = state.get("search_spend") or {}

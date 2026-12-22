@@ -452,7 +452,7 @@ def _pdf_text(body: bytes, limit: int) -> str:
 _MATHS_MARKUP = re.compile(rb"<math[\s>]|math/tex|\blatex\b|\$\$|\\\[|\\begin\{", re.I)
 _DRAWN = {"katex", "katex-display", "mwe-math-element"}         # a <span> around a formula's MathML and its rendering
 _LOOKS = re.compile(r"\\(?:displaystyle|tiny|scriptsize|footnotesize|small|normalsize|large)(?![A-Za-z])\s*"
-                    r"|\\color\s*(?:\[\w+\])?\s*\{[^{}]*\}")
+                    r"|\\color\s*(?:\[\w+\])?\s*\{[^{}]*\}|\\vskip\s*-?[\d.]+pt")
 
 
 def _classes(el) -> set[str]:

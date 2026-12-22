@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from argus.formulas import autoformat, clip, mask, unmask
+from argus.graph.research import QuoteIndex, quote_verified
 
 
 def fmt(md: str) -> str:
@@ -193,3 +194,17 @@ def test_a_text_holding_the_placeholder_characters_is_no_crash():
 ])
 def test_clip_never_cuts_inside_a_formula(text, limit, want):
     assert clip(text, limit) == want
+
+
+@pytest.mark.parametrize("written, spelled", [
+    (r"\E_{q}[\log p(x)] - \KL(q \| p)", r"\mathbb{E}_{q}[\log p(x)] - \operatorname{KL}(q \| p)"),
+    (r"x \in \RR^d, \Var(x) = \EE[x^2]", r"x \in \mathbb{R}^d, \operatorname{Var}(x) = \mathbb{E}[x^2]"),
+    (r"\mathbbm{1}(j \notin q) + \mathds{E}[Y]", r"\mathbb{1}(j \notin q) + \mathbb{E}[Y]"),
+    (r"\Phi(\symbfit{o}) = W \mbox{ for } o", r"\Phi(\boldsymbol{o}) = W \text{ for } o"),
+    (r"\Rightarrow \Exp \Zeta", r"\Rightarrow \Exp \Zeta"),                     # another command's first letters
+])
+def test_a_papers_private_shorthand_is_spelled_out(written, spelled):
+    assert autoformat(f"So ${written}$ holds.") == f"So ${spelled}$ holds."
+    # the page says it one way and the note the other: the quote is still found
+    page, quote = (f"The paper then argues that {x} holds for every sample." for x in (written, spelled))
+    assert quote_verified(quote, QuoteIndex(page)) and quote_verified(page, QuoteIndex(quote))

@@ -184,7 +184,16 @@ def unmask(text: str, found: list[Formula], write: Callable[[Formula], str] = la
 _ENV_NAMES = {"equation": "", "displaymath": "", "align": "aligned", "flalign": "aligned", "eqnarray": "aligned",
               "split": "aligned", "gather": "gathered", "multline": "gathered"}
 _NUMBERED = re.compile(rf"\\(begin|end)\{{({'|'.join(_ENV_NAMES)})\*?\}}")
+# shorthands papers define for themselves, and fonts not every renderer has
+_SPELLED_OUT = ({n: rf"\mathbb{{{n[0]}}}" for n in "E EE R RR N NN Z ZZ Q QQ C CC PP".split()}
+                | {n: rf"\operatorname{{{n}}}" for n in "Var Cov Corr KL tr diag sign softmax".split()}
+                | {"mathbbm": r"\mathbb", "mathds": r"\mathbb", "symbf": r"\boldsymbol", "symbfit": r"\boldsymbol",
+                   "mbox": r"\text", "textsc": r"\text", "indep": r"\perp"})
 _CITES_IN = re.compile(r"(.*?\S)(?:\\[,;: ]|\\q?quad(?![A-Za-z])|~|\s)+((?:\[\d{1,3}\]\s*)+)")
+
+
+def _spell_out(tex: str) -> str:
+    return re.sub(r"\\([A-Za-z]+)", lambda m: _SPELLED_OUT.get(m[1], m[0]), tex)
 
 
 def _clean(body: str) -> tuple[str, str]:
@@ -199,6 +208,7 @@ def _clean(body: str) -> tuple[str, str]:
         tex = re.sub(r"(?<!\\)\\\\(?=[A-Za-z]{2}|\|)", r"\\", tex)
     tex = re.sub(r"(?<!\\)\\([\[\]])", r"\1", tex)                  # brackets escaped as in prose
     tex = re.sub(r"\\label\{[^{}]*\}|\\(?:nonumber|notag)(?![A-Za-z])", "", tex)
+    tex = _spell_out(tex)
     tex = _NUMBERED.sub(lambda m: f"\\{m[1]}{{{name}}}" if (name := _ENV_NAMES[m[2]]) else "", tex)
     tex = re.sub(r"^\\displaystyle(?![A-Za-z])\s*", "", " ".join(tex.split())).rstrip("\\ ")     # "\$" would escape
     cites = ""
@@ -328,7 +338,7 @@ def _spelled(m: re.Match) -> str:
 def fold(text: str) -> str:
     """``text`` with its formulas in one spelling, whether typed in LaTeX or in Unicode:
     letters and signs by their LaTeX names, layout commands and equation numbers out."""
-    text = re.sub(r"\\(?:tag\*?|label|begin|end)\{[^{}]*\}", " ", text)
+    text = re.sub(r"\\(?:tag\*?|label|begin|end)\{[^{}]*\}", " ", _spell_out(text))
     text = re.sub(r"\\([A-Za-z]+)", lambda m: " " if _LAYOUT.fullmatch(m[1]) else f" {_ALIASES.get(m[1], m[1])} ", text)
     text = re.sub(rf"(\w)([{''.join(_MARKS)}])", lambda m: f" {_MARKS[m[2]]} {m[1]}", text)
     text = _SCRIPTS.sub(lambda m: f" {unicodedata.normalize('NFKC', m[0])} ", text)

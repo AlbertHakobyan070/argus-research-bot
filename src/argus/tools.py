@@ -32,6 +32,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .formulas import PLACEHOLDER, autoformat, mask
+
 logger = logging.getLogger("argus.tools")
 
 # Optional dependency: DDGS is a free, no-key web search backend. The package
@@ -333,14 +335,16 @@ def normalize_to_markdown(source: str, *, md_only: bool = True,
                            title=title, duration_s=duration)
 
 
-def markdown_to_pdf(md_text: str, pdf_path: str, *, title: str = "") -> None:
+def markdown_to_pdf(md_text: str, pdf_path: str, *, title: str = "") -> list[str]:
     """Render markdown -> PDF with ReportLab Platypus (no browser).
 
     ReportLab is the only renderer. A failure is raised to the caller;
     there is no Chromium / intel-stack fallback. ``report_builder_node``
-    catches it and records ``pdf: <exc>`` in the run's errors.
+    catches it and records ``pdf: <exc>`` in the run's errors, as it does
+    what comes back: the formulas the finished PDF could not draw as they
+    are meant, one line per kind of problem.
     """
-    _render_pdf_reportlab(md_text, pdf_path, title=title)
+    return _render_pdf_reportlab(md_text, pdf_path, title=title)
 
 
 # ---------------------------------------------------------------------------
@@ -423,7 +427,7 @@ def _strip_emoji(text: str) -> str:
     return _EMOJI_RE.sub("", text or "")
 
 
-def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
+def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[str]:
     """Old-money editorial PDF via ReportLab (no browser).
 
     Design: warm ivory page, a single hairline frame, one serif type
@@ -446,6 +450,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.lib.enums import TA_LEFT
+    from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.platypus import (
         BaseDocTemplate, PageTemplate, Frame, Paragraph, Spacer,
         Preformatted, Table, TableStyle, HRFlowable, Flowable,
@@ -550,6 +555,51 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
         # after the [n] styling, so an escaped "\[3\]" is no citation
         return s.replace("\\[", "[").replace("\\]", "]")
 
+    # ---- formulas ----------------------------------------------------------
+    # Placeholders from here on: no rule below reads LaTeX. (A source PDF's text can hold
+    # private-use characters of its own; no font here has a glyph for them.)
+    masked, found = mask(autoformat(re.sub("[\ue000-\ue002]", "", md_text or "")))
+    if found:
+        from . import pdf_formulas
+    alone = re.compile(rf"\s*{PLACEHOLDER.pattern}\s*((?:\[\d{{1,3}}\]\s*)*)")
+    undrawn: dict[str, str] = {}            # a problem -> the first formula that has it
+
+    def draw_formula(k: int, style, room: float):
+        """Formula ``k`` no wider than ``room``; its LaTeX in the code face if the engine refuses it."""
+        try:
+            drawn = pdf_formulas.Drawn(found[k], style, room)
+            problems = drawn.problems
+        except ValueError as e:
+            drawn, problems = f'<font name="Courier">{esc(found[k].tex)}</font>', [str(e)]
+        for problem in problems:
+            undrawn.setdefault(problem, found[k].tex)
+        return drawn
+
+    def prose(html: str, style, room: float = content_width, **kwargs):
+        """A paragraph, with its formulas drawn in it."""
+        if not PLACEHOLDER.search(html):
+            return Paragraph(html, style, **kwargs)
+        return pdf_formulas.paragraph(html, style, lambda k: draw_formula(k, style, room), **kwargs)
+
+    def equation(k: int, cites: str):
+        """A displayed formula on a line of its own, its citations at the right edge."""
+        beside = stringWidth(cites, fonts["body_bold"], body.fontSize) + 10 if cites else 0
+        drawn = draw_formula(k, body, content_width - beside)
+        if isinstance(drawn, str):
+            return Paragraph(f"{drawn} {md_inline_to_rl(cites)}", body)
+        return pdf_formulas.Equation(drawn, cites, fonts["body_bold"], ACCENT)
+
+    def cell_room(grid: list[list[str]]) -> float:
+        """How wide a formula in the table may be: what the columns without one leave, and they
+        keep their longest word and 60 % of an equal share."""
+        columns, pad = max(map(len, grid)), 14
+        share = content_width / columns
+        with_formula = {k for row in grid for k, cell in enumerate(row) if PLACEHOLDER.search(cell)}
+        taken = sum(max([0.6 * share, *(Paragraph(md_inline_to_rl(row[k]), body).minWidth() + pad
+                                        for row in grid if k < len(row))])
+                    for k in range(columns) if k not in with_formula)
+        return max((content_width - taken) / max(1, len(with_formula)), share, 2 * pad) - pad
+
     class _OrnamentalRule(Flowable):
         """A slender hairline-gap-hairline rule with a small centred
         diamond mark -- a chapter-break flourish in place of a flat solid
@@ -590,7 +640,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
         used for the quality summary, warnings, and blockquotes. Replaces
         the old per-line paragraph rendering, which fragmented a single
         callout into loose disconnected lines."""
-        para = Paragraph("<br/>\n".join(lines_html), card_text)
+        para = prose("<br/>\n".join(lines_html), card_text, content_width - 28)
         tbl = Table([[para]], colWidths=[content_width - 6])
         tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), fill),
@@ -667,15 +717,14 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
     def flush_table() -> list:
         if not table_buf:
             return []
-        rows = []
-        for row in table_buf:
-            cells = [c.strip() for c in row.strip().strip("|").split("|")]
-            rows.append([Paragraph(md_inline_to_rl(c), body) for c in cells])
-        if len(rows) >= 2 and all(
+        grid = [[c.strip() for c in row.strip().strip("|").split("|")] for row in table_buf]
+        if len(grid) >= 2 and all(
             set(c.replace("|", "").replace(":", "").replace("-", "").strip()) == set()
             for c in table_buf[1]
         ):
-            rows.pop(1)
+            grid.pop(1)
+        room = cell_room(grid) if found else 0
+        rows = [[prose(md_inline_to_rl(c), body, room) for c in row] for row in grid]
         tbl = Table(rows, hAlign="LEFT", colWidths=None)
         tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), ACCENT),
@@ -689,6 +738,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
             ("RIGHTPADDING", (0, 0), (-1, -1), 7),
             ("GRID", (0, 0), (-1, -1), 0.4, GOLD_SOFT),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [PAPER, PAPER_EDGE]),
+            *([("VALIGN", (0, 0), (-1, -1), "MIDDLE")] if any(map(PLACEHOLDER.search, table_buf)) else []),
         ]))
         return [tbl, Spacer(1, 8)]
 
@@ -719,7 +769,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
         return _card(html_lines, border=GOLD_SOFT, accent=GOLD,
                     fill=PAPER_EDGE)
 
-    for raw in (md_text or "").splitlines():
+    for raw in masked.splitlines():
         line = _strip_emoji(raw.rstrip())
         if in_table and not line.lstrip().startswith("|"):
             flow.extend(flush_table())
@@ -747,32 +797,34 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
         if not line.strip():
             flow.append(Spacer(1, 4))
             continue
-        if line.startswith("# "):
+        if (m := alone.fullmatch(line)) and found[int(m[1])].display:
+            flow.append(equation(int(m[1]), "".join(m[2].split())))
+        elif line.startswith("# "):
             text = line[2:].strip()
             if not seen_h1:
                 flow.append(Paragraph(_track(esc("ARGUS RESEARCH DOSSIER")),
                                       kicker))
-                flow.append(Paragraph(esc(text), h1))
+                flow.append(prose(esc(text), h1))
                 flow.append(Spacer(1, 8))
                 flow.append(_OrnamentalRule(content_width))
                 flow.append(Spacer(1, 6))
                 seen_h1 = True
             else:
-                flow.append(Paragraph(esc(text), h1))
+                flow.append(prose(esc(text), h1))
                 flow.append(Spacer(1, 6))
                 flow.append(HRFlowable(width="100%", thickness=0.8,
                                        color=GOLD, spaceBefore=2,
                                        spaceAfter=8))
         elif line.startswith("## "):
             flow.append(Spacer(1, 3))
-            flow.append(Paragraph(esc(line[3:].strip()), h2))
+            flow.append(prose(esc(line[3:].strip()), h2))
             flow.append(HRFlowable(width="100%", thickness=0.6,
                                    color=GOLD_SOFT, spaceBefore=1,
                                    spaceAfter=7, hAlign="LEFT"))
         elif line.startswith("### "):
-            flow.append(Paragraph(esc(line[4:].strip()), h3))
+            flow.append(prose(esc(line[4:].strip()), h3))
         elif line.startswith("#### "):
-            flow.append(Paragraph(esc(line[5:].strip()), h4))
+            flow.append(prose(esc(line[5:].strip()), h4))
         elif _is_quote_line(line):
             in_quote = True
             raw_marker = _quote_marker(line)
@@ -780,18 +832,18 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
             quote_buf.append((raw_marker, html))
         elif line.lstrip().startswith("- "):
             text = md_inline_to_rl(line.lstrip("- ").strip())
-            flow.append(Paragraph(text, bullet, bulletText="•"))
+            flow.append(prose(text, bullet, content_width - bullet.leftIndent, bulletText="•"))
         elif line.lstrip()[:2].isdigit() and line.lstrip()[2:4] == ". ":
             text = md_inline_to_rl(line.strip())
-            flow.append(Paragraph(text, bullet, bulletText="•"))
+            flow.append(prose(text, bullet, content_width - bullet.leftIndent, bulletText="•"))
         elif line.strip() == "---":
             flow.append(HRFlowable(width="55%", thickness=0.6,
                                    color=GOLD_SOFT, spaceBefore=10,
                                    spaceAfter=10, hAlign="CENTER"))
         elif line.startswith("_") and line.endswith("_") and len(line) > 1:
-            flow.append(Paragraph(md_inline_to_rl(line.strip("_")), meta))
+            flow.append(prose(md_inline_to_rl(line.strip("_")), meta))
         else:
-            flow.append(Paragraph(md_inline_to_rl(line), body))
+            flow.append(prose(md_inline_to_rl(line), body))
 
     if in_table:
         flow.extend(flush_table())
@@ -800,7 +852,8 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
     if in_code and code_buf:
         flow.extend(_code_card("\n".join(code_buf)))
 
-    doc.build(flow)
+    doc.build(flow, **({"canvasmaker": pdf_formulas.FormulaCanvas} if found else {}))
+    return [f"formula `{tex[:80].replace('`', chr(39))}`: {problem}" for problem, tex in undrawn.items()]
 
 
 # ---------------------------------------------------------------------------

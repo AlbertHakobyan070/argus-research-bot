@@ -1,0 +1,214 @@
+"""LaTeX formulas in the PDF report, drawn as vector outlines (``mathra``: no browser, no TeX).
+
+``Drawn`` is one formula at a text size. ``paragraph`` sets formulas in a paragraph's line,
+on its baseline, and lets it wrap around them; ``Equation`` is a displayed formula on a line
+of its own, its citations at the right edge. Over each lies its LaTeX as invisible text: a
+search finds it and a copy takes it.
+
+Imported by ``tools._render_pdf_reportlab`` only for a report that has formulas.
+"""
+from __future__ import annotations
+
+import re
+import xml.etree.ElementTree as ET
+from collections.abc import Callable
+from itertools import groupby
+
+import mathra
+from reportlab.lib.colors import toColor
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfgen.canvas import FILL_NON_ZERO, Canvas
+from reportlab.platypus import Flowable, Paragraph
+
+from .formulas import PLACEHOLDER, Formula
+
+_SVG = "{http://www.w3.org/2000/svg}"
+_TALLEST = 600                                  # points: less than a page's text column, whatever the formula
+_NUMBER = re.compile(r"-?[\d.]+(?:e-?\d+)?")
+_BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"      # ReportLab reads an <img>'s source
+# a formula with what must not part from it at the end of a line: "(" before, "th," after
+_IN_LINE = re.compile(rf"([(\[“‘\"']*){PLACEHOLDER.pattern}([\w)\]”’\"'.,;:!?%/-]*)")
+
+
+def _numbers(text: str) -> list[float]:
+    return [float(n) for n in _NUMBER.findall(text)]
+
+
+class Drawn:
+    """``formula`` at the text size and colour of ``style``, broken at its relations or
+    scaled down where it would be wider than ``room``. ``problems``: what the engine could
+    not draw as LaTeX means it. An input it refuses is a ``ValueError``."""
+
+    def __init__(self, formula: Formula, style: ParagraphStyle, room: float):
+        self.formula, self.style = formula, style
+        result = mathra.render(formula.tex, display=formula.display, max_width=room / style.fontSize)
+        self.problems = [w["description"] for w in result["warnings"]]
+        try:
+            root = ET.fromstring(result["svg"])
+        except ET.ParseError as e:              # a control character in the LaTeX
+            raise ValueError(f"unreadable drawing: {e}") from e
+        self.left, top, width, height = _numbers(root.get("viewBox"))
+        self.scale = min(style.fontSize / 1000, room / max(width, 1), _TALLEST / max(height, 1))
+        self.width, self.height = max(width, 1) * self.scale, height * self.scale
+        self.descent = (top + height) * self.scale
+        self.before = self.after = ""           # punctuation in the line with it (``paragraph``)
+        self._glyphs = {p.get("id"): p.get("d") for p in root.iter(_SVG + "path")}
+        self._parts = [part for part in root.find(_SVG + "g").iter() if part.tag != _SVG + "g"]      # a <g> per line
+
+    def outlines(self, canvas: Canvas, x: float, baseline: float) -> None:
+        """The formula itself, its left edge at ``x``."""
+        canvas.saveState()
+        canvas.translate(x - self.left * self.scale, baseline)
+        canvas.scale(self.scale, self.scale)
+        for fill, parts in groupby(self._parts, lambda part: part.get("fill")):
+            colour = toColor(fill, self.style.textColor) if fill else self.style.textColor
+            canvas.setFillColor(colour)
+            path = canvas.beginPath()
+            for part in parts:
+                if part.tag == _SVG + "use":
+                    self._glyph(path, part)
+                elif part.tag == _SVG + "rect":
+                    path.rect(*(float(part.get(k)) for k in ("x", "y", "width", "height")))
+                elif part.tag == _SVG + "line":                 # \cancel
+                    canvas.setStrokeColor(colour)
+                    canvas.setLineWidth(float(part.get("stroke-width")))
+                    canvas.line(*(float(part.get(k)) for k in ("x1", "y1", "x2", "y2")))
+            canvas.drawPath(path, stroke=0, fill=1, fillMode=FILL_NON_ZERO)
+        canvas.restoreState()
+
+    def _glyph(self, path, use) -> None:
+        dx, dy, scale = float(use.get("x") or 0), float(use.get("y") or 0), 1.0
+        if move := use.get("transform"):                        # "translate(x y) scale(s)"
+            dx, dy, scale = (_numbers(move) + [1.0])[:3]
+        for command, points in re.findall(r"([MLCZ])([^MLCZ]*)", self._glyphs[use.get("href")[1:]]):
+            at = [dx + n * scale if k % 2 == 0 else dy + n * scale for k, n in enumerate(_numbers(points))]
+            {"M": path.moveTo, "L": path.lineTo, "C": path.curveTo, "Z": path.close}[command](*at)
+
+    def latex(self, text_object) -> None:
+        """Its LaTeX where it stands, invisible and as wide as it is."""
+        mark = "$$" if self.formula.display else "$"
+        source, size = f"{mark}{self.formula.tex}{mark}", self.style.fontSize
+        text_object.setTextRenderMode(3)
+        text_object.setHorizScale(100 * self.width / stringWidth(source, self.style.fontName, size))
+        text_object.textOut(source)
+        text_object.setHorizScale(100)
+        text_object.setTextRenderMode(0)
+
+    # --- in a paragraph's line: what ReportLab takes for an inline image ---
+
+    def box(self) -> str:
+        """The ``<img>`` that keeps its place in the line; a tall one keeps off the lines around it."""
+        around = 0.12 * self.style.fontSize if self.height > 1.25 * self.style.fontSize else 0.0
+        width = self.width + sum(stringWidth(s, self.style.fontName, self.style.fontSize) for s in (self.before, self.after))
+        return (f'<img src="{_BLANK}" width="{width:.4f}" height="{self.height + 2 * around:.4f}" '
+                f'valign="{-self.descent - around:.4f}"/>')
+
+    def in_line(self, canvas: Canvas, text_object, x: float, bottom: float, height: float) -> None:
+        """Drawn into the paragraph whose ``text_object`` stands at ``x``."""
+        style = self.style
+        baseline = bottom + (height - self.height) / 2 + self.descent
+        text_object._setFont(style.fontName, style.fontSize)    # as Paragraph sets it: it keeps the leading
+        text_object.XtraState.textColor = style.textColor
+        text_object.setFillColor(style.textColor)
+        text_object.textOut(self.before)
+        self.outlines(canvas, x + stringWidth(self.before, style.fontName, style.fontSize), baseline)
+        self.latex(text_object)
+        text_object.textOut(self.after)
+
+
+class FormulaCanvas(Canvas):
+    """Draws a ``Drawn`` where a paragraph has an inline image."""
+
+    def beginText(self, *args, **kwargs):
+        self._text_object = super().beginText(*args, **kwargs)
+        return self._text_object
+
+    def drawImage(self, image, x, y, width=None, height=None, *args, **kwargs):
+        if isinstance(image, Drawn):
+            return image.in_line(self, self._text_object, x, y, height)
+        return super().drawImage(image, x, y, width, height, *args, **kwargs)
+
+
+class _Paragraph(Paragraph):
+    """One with formulas in it, as high as its lines are when drawn. ReportLab measures lines
+    with images shorter than it stacks them, and puts the first baseline one font size below
+    the top whatever stands in that line: tall formulas would reach into the neighbours."""
+    _lower = 0.0
+
+    def wrap(self, width, height):
+        width, self.height = super().wrap(width, height)
+        self._lower = 0.0
+        if self.blPara.kind == 1:                               # 0: the part of a split without a formula
+            size, leading, lines = self.style.fontSize, self.style.leading, self.blPara.lines
+            above = [max(leading * 5 / 6, line.ascent) for line in lines]       # as reportlab's _putFragLine does
+            below = [max(leading / 6, -line.descent) for line in lines]
+            self._lower = max(0.0, lines[0].ascent - size)
+            self.height = size + self._lower + sum(above[1:]) + sum(below[:-1]) + max(below[-1], leading - size)
+        return width, self.height
+
+    def split(self, width, height):
+        room = height
+        while parts := super().split(width, room):              # by its own measure: less room until the first part fits
+            over = parts[0].wrap(width, height)[1] - height
+            if over < 1e-6:
+                break
+            room -= max(over, 1)
+        return parts
+
+    def draw(self):
+        self.canv.translate(0, -self._lower)
+        super().draw()
+
+    def minWidth(self):
+        only = self.frags[0] if len(self.frags) == 1 else None
+        return only.cbDefn.width if hasattr(only, "cbDefn") else super().minWidth()
+
+
+def paragraph(html: str, style: ParagraphStyle, draw: Callable[[int], Drawn | str], **kwargs) -> Paragraph:
+    """A paragraph of ReportLab markup with formula placeholders (``formulas.mask``).
+    ``draw`` gives the formula of an index, or markup to stand for it."""
+    boxes: list[Drawn] = []
+
+    def box(m: re.Match) -> str:
+        drawn = draw(int(m[2]))
+        if isinstance(drawn, str):
+            return m[1] + drawn + m[3]
+        drawn.before, drawn.after = m[1], m[3]
+        boxes.append(drawn)
+        return drawn.box()
+
+    out = _Paragraph(_IN_LINE.sub(box, html), ParagraphStyle(style.name, parent=style, autoLeading="max"), **kwargs)
+    for image, drawn in zip([f.cbDefn for f in out.frags if hasattr(f, "cbDefn")], boxes, strict=True):
+        image.image = drawn
+    return out
+
+
+class Equation(Flowable):
+    """A displayed formula, centred, its citations at the right edge as an equation's number."""
+    _AROUND = 4
+    spaceAfter = 5
+
+    def __init__(self, drawn: Drawn, cites: str, cite_font: str, cite_colour):
+        super().__init__()
+        self.drawn, self.cites, self.cite_font, self.cite_colour = drawn, cites, cite_font, cite_colour
+
+    def wrap(self, width, height):
+        self.width, self.height = width, self.drawn.height + 2 * self._AROUND
+        return self.width, self.height
+
+    def draw(self):
+        drawn, canvas, size = self.drawn, self.canv, self.drawn.style.fontSize
+        free = self.width - stringWidth(self.cites, self.cite_font, size) - drawn.width
+        x, baseline = max(0, min((self.width - drawn.width) / 2, free)), self._AROUND + drawn.descent
+        drawn.outlines(canvas, x, baseline)
+        source = canvas.beginText(x, baseline)
+        source.setFont(drawn.style.fontName, size)
+        drawn.latex(source)
+        canvas.drawText(source)
+        canvas.setFont(self.cite_font, size)
+        canvas.setFillColor(self.cite_colour)
+        canvas.drawRightString(self.width, baseline, self.cites)
+
+
+__all__ = ["Drawn", "Equation", "FormulaCanvas", "paragraph"]

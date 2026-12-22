@@ -26,6 +26,7 @@ behave correctly in isolation.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pypdf
@@ -271,3 +272,125 @@ def test_the_pdf_prints_escaped_brackets_as_report_md_renders_them(tmp_path, mon
     assert "the pair as ([42, 42]), not a checkpoint" in text and "\\" not in text
     assert 'A reason quoting [3] is no citation <font color="#6E2A34"><b>[2]</b></font>.' in marks, (
         "unescaped after the [n] styling: an escaped [3] is no citation")
+
+
+# ---------------------------------------------------------------------------
+# Formulas: drawn as vector outlines in the text's line, their LaTeX under them
+# ---------------------------------------------------------------------------
+
+ELBO = r"\log p_\theta(x) \ge \mathbb{E}_{q}\left[\log \frac{p_\theta(x, z)}{q_\phi(z \mid x)}\right]"
+
+
+def _read(md: str, out) -> tuple[str, list]:
+    problems = markdown_to_pdf(md, str(out), title="Formulas")
+    text = "\n".join(page.extract_text() for page in pypdf.PdfReader(out).pages)
+    return " ".join(text.split()), problems
+
+
+def test_formulas_are_drawn_and_their_latex_stays_searchable(tmp_path):
+    md = ("# The bound $O(n)$\n\n## Loss $L_\\beta$\n\nThe decoder $p_\\theta(x \\mid z)$ (and $q_\\phi$), as in [1].\n\n"
+          f"$${ELBO}$$ [1][2]\n\n"
+          "- A bullet with $\\beta > 1$.\n\n> **Note:** a card with $\\sigma^2$.\n\n"
+          "| symbol | meaning |\n|---|---|\n| $\\lvert x\\rvert$ | size |\n| $\\hat\\beta$ | $\\frac{a}{b}$ |\n")
+    text, problems = _read(md, tmp_path / "r.pdf")
+    assert problems == []
+    assert r"The decoder $p_\theta(x \mid z)$ (and $q_\phi$), as in [1]." in text, "in reading order, punctuation in place"
+    assert f"$${ELBO}$$" in text and "[1][2]" in text
+    for formula in (r"$O(n)$", r"$L_\beta$", r"$\beta > 1$", r"$\sigma^2$", r"$\lvert x\rvert$", r"$\hat\beta$", r"$\frac{a}{b}$"):
+        assert formula in text, formula
+
+
+def _drawings(md: str, tmp_path, monkeypatch) -> list:
+    """Every formula drawn: (x, y, width, height, LaTeX) of its box, y up from the first page's foot,
+    each further page below the one before."""
+    from argus import pdf_formulas
+    boxes, outlines = [], pdf_formulas.Drawn.outlines
+
+    def spy(self, canvas, x, baseline):
+        x0, y0 = canvas.absolutePosition(x, baseline - self.descent)
+        boxes.append((x0, y0 - PAGE_HEIGHT * (canvas.getPageNumber() - 1), self.width, self.height, self.formula.tex))
+        return outlines(self, canvas, x, baseline)
+
+    monkeypatch.setattr(pdf_formulas.Drawn, "outlines", spy)
+    markdown_to_pdf(md, str(tmp_path / "r.pdf"), title="t")
+    return boxes
+
+
+MARGIN, PAGE_WIDTH, PAGE_HEIGHT = 56.69, 595.28, 841.89         # 20 mm on A4
+
+
+def test_no_formula_leaves_the_text_column(tmp_path, monkeypatch):
+    wide = " + ".join(rf"\frac{{\partial L_{{{k}}}}}{{\partial \theta_{{{k}}}}}" for k in range(40))
+    unbreakable = r"\underbrace{" + "x" * 300 + "}_{n}"
+    tall = r"\begin{pmatrix}" + r" \\ ".join(["a & b"] * 90) + r"\end{pmatrix}"
+    md = (f"Inline ${wide}$ here.\n\n$${wide} = 0$$ [1][2][3]\n\n$${unbreakable}$$ [4]\n\n$${tall}$$\n\n"
+          f"| a | b | c |\n|---|---|---|\n| ${wide}$ | ${unbreakable}$ | short |\n\n- Item ${unbreakable}$ [5].\n")
+    boxes = _drawings(md, tmp_path, monkeypatch)
+    assert len(boxes) == 7
+    for x, y, width, height, tex in boxes:
+        assert x >= MARGIN - 0.5 and x + width <= PAGE_WIDTH - MARGIN + 0.5, (x, width, tex[:40])
+        assert MARGIN - 0.5 <= y % PAGE_HEIGHT and y % PAGE_HEIGHT + height <= PAGE_HEIGHT - MARGIN + 0.5, (y, height, tex[:40])
+
+
+def test_lines_of_tall_formulas_keep_apart_over_page_breaks(tmp_path, monkeypatch):
+    kinds = [r"\underbrace{x}_{\frac{a}{b}}", r"\frac{\frac{a}{b}}{c}", r"\underbrace{x}_{\frac{a}{b}}", r"x^{2^{2^{2}}}"]
+    md = "\n\n".join(f"Paragraph {n}. " + " ".join(f"some words, then ${kinds[n % 4]}$ again" for _ in range(3 + n % 23))
+                     for n in range(60))
+    boxes = _drawings(md, tmp_path, monkeypatch)
+    assert len(boxes) == sum(3 + n % 23 for n in range(60)) and boxes[-1][1] < -5 * PAGE_HEIGHT, "over several pages"
+    for (x, y, width, height, tex), (x2, y2, width2, height2, tex2) in zip(boxes, boxes[1:]):
+        beside = x + width <= x2                                # in the same line, or wholly below
+        assert beside or y2 + height2 <= y + 0.01, (tex, tex2, y, y2 + height2)
+    for x, y, width, height, tex in boxes:
+        assert MARGIN - 0.5 <= y % PAGE_HEIGHT and y % PAGE_HEIGHT + height <= PAGE_HEIGHT - MARGIN + 0.5, (y, height, tex)
+
+
+def test_a_formula_broken_over_lines_keeps_every_symbol(tmp_path):
+    def curves(times: int) -> int:
+        markdown_to_pdf("$$" + r"\alpha + \beta = " * times + "0$$\n", str(tmp_path / "r.pdf"), title="t")
+        [page] = pypdf.PdfReader(tmp_path / "r.pdf").pages
+        return len(re.findall(rb" c\b", page.get_contents().get_data()))
+
+    once, twice, broken = curves(1), curves(2), curves(40)
+    assert twice > once > 0 and broken - once == 39 * (twice - once)
+
+
+def test_a_displayed_formula_is_centred_and_a_tall_one_keeps_off_its_neighbours(tmp_path, monkeypatch):
+    md = f"First line.\n\n$${ELBO}$$ [1]\n\n$\\sum_{{i=1}}^n \\frac{{\\frac{{a}}{{b}}}}{{c}}$ opens this paragraph.\n"
+    (x, y, width, height, _), (_, below, _, tall, _) = _drawings(md, tmp_path, monkeypatch)
+    assert abs((x + width / 2) - PAGE_WIDTH / 2) < 1
+    assert below + tall < y, "the next paragraph's first line starts below the displayed formula"
+
+
+def test_a_formula_that_cannot_be_drawn_shows_its_source_and_is_reported(tmp_path):
+    deep = "{" * 90 + "x" + "}" * 90
+    md = f"Good $x^2$, unknown $a \\nosuchcommand b$, deep ${deep}^2$.\n\n$$\\scalebox{{x}}{{y}}$$ [7]\n\nThe end.\n"
+    text, problems = _read(md, tmp_path / "r.pdf")
+    assert "$x^2$" in text and "$a \\nosuchcommand b$" in text and "The end." in text
+    assert "\\scalebox{x}{y}" in text and "[7]" in text and "{{{" in text
+    assert len(problems) == 3 and all(p.startswith("formula ") and "`" in p for p in problems), problems
+    assert "nosuchcommand" in problems[0] and "scalebox" in problems[2]
+
+
+def test_a_report_without_formulas_needs_no_formula_engine(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setitem(sys.modules, "mathra", None)            # an import of it raises
+    monkeypatch.delitem(sys.modules, "argus.pdf_formulas", raising=False)
+    monkeypatch.delattr("argus.pdf_formulas", raising=False)
+    assert markdown_to_pdf(_SAMPLE_MD, str(tmp_path / "plain.pdf"), title="Plain") == []
+    with pytest.raises(ImportError):
+        markdown_to_pdf("So $x^2$ holds.\n", str(tmp_path / "maths.pdf"), title="Maths")
+
+
+def test_report_builder_records_a_formula_the_pdf_could_not_draw(tmp_path, monkeypatch):
+    import types
+
+    from argus import config as config_mod
+    from argus.graph import nodes as nodes_mod
+    monkeypatch.setattr(config_mod, "get_settings", lambda: types.SimpleNamespace(reports_root=tmp_path))
+    out = nodes_mod.report_builder_node({"user_request": "formula probe", "length": "short", "run_config": make_run_config("short"),
+                                         "draft_md": "# probe\n\nSo $a \\nosuchcommand b$ and $x^2$ hold.\n"})
+    assert Path(out["report_paths"]["pdf"]).exists(), "the PDF ships all the same"
+    [error] = out["errors"]
+    assert error.startswith("[r1] pdf: formula ") and "nosuchcommand" in error
+    assert error in Path(out["report_paths"]["md"]).read_text(encoding="utf-8"), "and the report says so"
