@@ -5,8 +5,8 @@ an index as one more letter. So a displayed formula is read from the page's pict
 
 - ``_displays`` finds it by the page's own glyphs, without a model: rows set mostly in fonts
   that hold nothing but maths, apart from the lines of the text;
-- ``_Model``, an image-to-LaTeX model (``MODEL``: MIT licence, about 120 MB, downloaded on the
-  first use), reads each row's picture on the CPU;
+- ``_Model``, an image-to-LaTeX model (``MODEL``: MIT licence, about 120 MB, downloaded for the
+  first formula), reads each row's picture on the CPU;
 - a reading counts only when it prints what the PDF has at that place (``_same``): the same
   letters and digits, and every sign that the PDF names. A row that differs drops its whole
   formula, which would miss a step.
@@ -46,6 +46,7 @@ _GLYPHS = 20_000                # a page with more is a drawing, not a page of t
 _RULES = 500                    # thin rules looked at on one page
 _PIXELS = 2000                  # a picture's longer side at most, whatever size the PDF gives its page
 _LOCK = threading.Lock()        # one PDF at a time: a model fills half the CPU
+_NO_MODEL = 3                   # the process's exit code: there is a formula to read, and no model yet
 
 # --- the page's glyphs ----------------------------------------------------------------------------------------------
 
@@ -326,7 +327,8 @@ def _picture(page, row: _Group, glyphs: list[_Glyph]):
     draw = ImageDraw.Draw(image)
     for g in set(glyphs) - set(row.own):
         if g.x0 < x1 and g.x1 > x0 and g.y0 < y1 and g.y1 > y0:
-            draw.rectangle([(g.x0 - x0) * scale, (y1 - g.y1) * scale, (g.x1 - x0) * scale, (y1 - g.y0) * scale], fill="white")
+            draw.rectangle([(g.x0 - x0) * scale - 1, (y1 - g.y1) * scale - 1,       # PDFium cuts at the next whole pixel
+                            (g.x1 - x0) * scale, (y1 - g.y0) * scale], fill="white")
     return image
 
 
@@ -462,16 +464,31 @@ def _formulas(body: bytes, pages: int, load: Callable[[], Any]) -> tuple[dict[in
     return out, dropped, 0
 
 
-def _files() -> list[str]:
-    """The model's files, out of the Hugging Face cache: the first call downloads them."""
+def _files(**how: bool) -> list[str]:
+    """The model's files in the Hugging Face cache; the first call downloads them."""
     from huggingface_hub import hf_hub_download
-    return [hf_hub_download(MODEL, name, revision=_REVISION) for name in ("encoder_model.onnx", "decoder_model.onnx", "tokenizer.json")]
+    return [hf_hub_download(MODEL, name, revision=_REVISION, **how) for name in ("encoder_model.onnx", "decoder_model.onnx", "tokenizer.json")]
+
+
+def _load() -> _Model:
+    """The model, for the process ``read`` starts, which ends here when its files are not there."""
+    from huggingface_hub.errors import LocalEntryNotFoundError
+    try:
+        return _Model(*_files(local_files_only=True))
+    except LocalEntryNotFoundError:
+        sys.exit(_NO_MODEL)
 
 
 def read(body: bytes, pages: int) -> dict[int, list[str]]:
     """The displayed formulas of the first ``pages`` pages, by page (from 0): LaTeX without delimiters."""
+    def process() -> subprocess.CompletedProcess[bytes]:
+        return subprocess.run([sys.executable, "-I", __file__, str(pages)], input=body, capture_output=True, timeout=3 * _SECONDS)
+
     with _LOCK:
-        done = subprocess.run([sys.executable, "-I", __file__, str(pages), *_files()], input=body, capture_output=True, timeout=3 * _SECONDS)
+        done = process()
+        if done.returncode == _NO_MODEL:
+            _files()                                            # here, where no time limit cuts the download short
+            done = process()
     if done.returncode:
         raise RuntimeError(f"exit {done.returncode}: {(done.stderr.decode('utf-8', 'replace').strip().splitlines() or ['no message'])[-1]}")
     out, dropped, stopped = json.loads(done.stdout)
@@ -482,4 +499,4 @@ def read(body: bytes, pages: int) -> dict[int, list[str]]:
 
 
 if __name__ == "__main__":      # the process ``read`` starts: a PDF on stdin
-    print(json.dumps(_formulas(sys.stdin.buffer.read(), int(sys.argv[1]), lambda: _Model(*sys.argv[2:]))))
+    print(json.dumps(_formulas(sys.stdin.buffer.read(), int(sys.argv[1]), _load)))

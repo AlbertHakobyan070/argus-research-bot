@@ -13,6 +13,9 @@ def _no_quota_latch():
 
 
 @pytest.fixture(autouse=True)
-def _no_formula_reader(monkeypatch):
-    """No test reads a PDF's formulas unless it asks for it: with the ``ocr`` group installed that downloads a model."""
-    monkeypatch.setattr(fetchers, "OCR_AVAILABLE", False)
+def _no_formula_reader():
+    """No test reads a PDF's formulas unless it asks for it: with the ``ocr`` group installed that downloads a model.
+    (Its own patcher: a test's ``monkeypatch`` must be undone before that test's own fixtures look.)"""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(fetchers, "OCR_AVAILABLE", False)
+        yield

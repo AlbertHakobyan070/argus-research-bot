@@ -880,6 +880,8 @@ L(\theta) = \frac{1}{n}\sum_{i=1}^n (x_i - f(x_i))^2
 $$
 </div><div class="math notranslate nohighlight">
 \[\begin{split}a &= b\end{split}\]</div>"""
+TWO = r"""<p>The pair <span class="katex"><math alttext="a_1"><mi>a</mi></math> and <math alttext="b_2"><mi>b</mi></math></span>
+is known for every input.</p>"""
 WORDPRESS = r"""<p>Then <img src="https://s0.wp.com/latex.php?latex=x" alt="{\int_0^1 f}" class="latex" /> is finite for every function.</p>"""
 
 
@@ -890,8 +892,9 @@ WORDPRESS = r"""<p>Then <img src="https://s0.wp.com/latex.php?latex=x" alt="{\in
     (KATEX, [r"The rate is \(n^{-1/2}\) under the assumptions", r"\[s = \sum_i x_i\]"]),
     (MATHJAX, [r"The step is \(\theta_{t+1}\) in every round, and \[\eta \leq 1\] holds."]),
     (BLOCKS, [r"$$ L(\theta) = \frac{1}{n}\sum_{i=1}^n (x_i - f(x_i))^2 $$", r"\[\begin{split}a &= b\end{split}\]"]),
+    (TWO, [r"The pair \(a_1\) and \(b_2\) is known"]),
     (WORDPRESS, [r"Then \({\int_0^1 f}\) is finite"]),
-], ids=["wikipedia", "latexml", "katex", "mathjax", "bare blocks", "wordpress"])
+], ids=["wikipedia", "latexml", "katex", "mathjax", "bare blocks", "two in one span", "wordpress"])
 def test_a_pages_formulas_stay_latex(net, html, wanted):
     text = " ".join(_native(net, _maths_page(html)).split())
     for formula in wanted:

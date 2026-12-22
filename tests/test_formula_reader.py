@@ -159,11 +159,13 @@ def test_letters_and_signs_are_the_same_in_any_spelling(tex, page):
     assert formula_reader._printed(tex) == Counter(formula_reader._plain(page))
 
 
-def test_another_rows_glyphs_are_not_in_the_picture(model):
-    model.answers = ["Y = D U"]
-    page = [*_text(700, 3), *_row(645), ("T", 10, 215, 638, "x"), *_text(610, 3)]
-    model.formulas(page)
-    assert len(model.pictures) == 1
+def test_the_next_rows_glyphs_are_not_in_a_rows_picture(model):
+    model.answers = ["Y = D U", "X = A B"]
+    model.formulas([*_text(700, 3), *_row(645), *_row(636, "X", "AB"), *_text(605, 3)])
+    first, second = (picture.convert("L") for picture in model.pictures)
+    margin = 8                                                  # pixels: 3 points at the picture's scale, all but one
+    assert first.crop((0, first.height - margin, first.width, first.height)).getextrema()[0] > 250
+    assert second.crop((0, 0, second.width, margin)).getextrema()[0] > 250
 
 
 def test_the_time_for_one_pdf_is_limited(model, monkeypatch):
@@ -190,12 +192,24 @@ def test_the_models_latex_is_written_as_a_person_would(raw, written):
 # --- its own process ------------------------------------------------------------------------------------------------
 
 @pytest.fixture
-def no_model(monkeypatch):
-    monkeypatch.setattr(formula_reader, "_files", lambda: ["no-encoder", "no-decoder", "no-tokenizer"])
+def no_model(monkeypatch, tmp_path):
+    """A computer that has never read a formula and is offline."""
+    monkeypatch.setenv("HF_HOME", str(tmp_path))
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
 
 
 def test_a_pdf_without_formulas_needs_no_model(no_model):
     assert formula_reader.read(_pdf(_text(700, 5)), 1) == {}
+
+
+def test_the_first_formula_downloads_the_model(monkeypatch, no_model):
+    pytest.importorskip("huggingface_hub")
+    downloads = []
+    monkeypatch.setattr(formula_reader, "_files", lambda: downloads.append("asked"))
+    with pytest.raises(RuntimeError, match=f"exit {formula_reader._NO_MODEL}"):         # it still is not there
+        formula_reader.read(_pdf([*_text(700, 3), *_row(645), *_text(615, 3)]), 1)
+    assert downloads == ["asked"]
 
 
 def test_a_process_that_fails_says_why(no_model):

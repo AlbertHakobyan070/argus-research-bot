@@ -50,7 +50,7 @@ convert = [
     "markitdown[docx,pptx,xlsx]>=0.1.9,<0.2",
 ]
 # A PDF's displayed formulas as LaTeX (engines/formula_reader.py): an image-to-LaTeX model on the
-# CPU, about 120 MB from Hugging Face on the first use.
+# CPU, about 120 MB from Hugging Face for the first formula.
 ocr = [
     "pypdfium2>=5.16,<6",
     "onnxruntime>=1.27,<2",

@@ -531,10 +531,11 @@ def _with_latex(html: bytes):
             table.addprevious(paragraph)
             paragraph.text = f"\\[{tex}\\]"
             table.drop_tree()
-    for math in list(tree.iter("math")):
+    drawings = [(math, [a for a in math.iterancestors("span") if _classes(a) & _DRAWN and len(a.findall(".//math")) == 1])
+                for math in tree.iter("math")]                  # what holds two formulas is no drawing of either
+    for math, drawn in drawings:
         if not (tex := _tex(math)):
             continue
-        drawn = [a for a in math.iterancestors("span") if _classes(a) & _DRAWN]
         whole = drawn[-1] if drawn else math
         put(whole, tex, math.get("display") == "block" or "katex-display" in _classes(whole))
     for script in tree.xpath('//script[starts-with(@type, "math/tex")]'):
