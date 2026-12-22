@@ -257,6 +257,14 @@ def test_native_arxiv_reads_ar5iv_then_the_pdf(net):
     assert res.ok and "pauses a graph at a node" in _text(res), "ar5iv HTML is preferred when it exists"
 
 
+def test_native_arxiv_reads_arxivs_own_html_before_the_pdf(net):
+    net.routes["https://ar5iv.labs.arxiv.org/html/2612.29448"] = httpx.Response(404)       # a new paper: not there yet
+    net.routes["https://arxiv.org/html/2612.29448"] = httpx.Response(200, html=ARTICLE)
+    res = _fetch({"url": "http://arxiv.org/abs/2612.29448v1", "kind": "paper"})
+    assert res.ok and "pauses a graph at a node" in _text(res)
+    assert net.hosts() == ["ar5iv.labs.arxiv.org", "arxiv.org"], "the PDF is not asked for"
+
+
 def test_native_github_repo_reads_the_raw_readme(net):
     net.routes["https://raw.githubusercontent.com/o/r/HEAD/README.md"] = httpx.Response(
         200, text="# r\n\nThe README explains how the library resumes a paused graph. " * 10)
@@ -828,3 +836,100 @@ def test_a_malformed_own_endpoint_is_one_config_error(net, monkeypatch, env, url
         research._parallel_fetch([{"url": "https://docs.example.org/a"}, {"url": "https://docs.example.org/b"}],
                                  cfg=FetchConfig(), ledger=SpendLedger({}), exa_on=False)
     assert net.requests == []
+
+
+# ---------------------------------------------------------------------------
+# formulas: a page's LaTeX survives the text extraction
+# ---------------------------------------------------------------------------
+
+def _maths_page(*blocks: str) -> str:
+    """An article long enough that trafilatura reads its elements, not the whole page's text."""
+    prose = "<p>" + "The encoder maps an input to its code and the decoder maps the code back again. " * 4 + "</p>"
+    return ARTICLE.replace("</article>", prose * 3 + "".join(blocks) + prose * 3 + "</article>")
+
+
+def _native(net, html: str) -> str:
+    net.routes["https://maths.example/p"] = httpx.Response(200, html=html)
+    res = _fetch({"url": "https://maths.example/p"})
+    assert (res.ok, res.fetcher) == (True, "native")
+    return _text(res)
+
+
+WIKIPEDIA = """<p>The bound is <math class="mwe-math-element mwe-math-element-inline" typeof="mw:Extension/math"
+ data-mw='{"name":"math","attrs":{},"body":{"extsrc":"L_{\\\\theta}(x) \\\\leq \\\\ln p(x)"}}'><mrow><mi>L</mi><mi>x</mi></mrow></math>
+ for every input. The loss reads</p><p><math class="mwe-math-element mwe-math-element-block" display="block"
+ data-mw='{"name":"math","attrs":{"display":"block"},"body":{"extsrc":"\\\\frac{a}{b}"}}'><mfrac><mi>a</mi><mi>b</mi></mfrac></math></p>"""
+LATEXML = r"""<div class="ltx_para"><p>The objective is</p>
+<table class="ltx_equation ltx_eqn_table"><tbody><tr class="ltx_equation ltx_eqn_row"><td class="ltx_eqn_cell ltx_eqn_center_padleft"></td>
+<td class="ltx_eqn_cell ltx_align_center"><math alttext="\displaystyle J(\theta)=\mathbb{E}[q(z|x)]%
+\cdot{\color[rgb]{1,0,0}A}" display="block"><mi>J</mi></math></td><td class="ltx_eqn_cell ltx_eqn_eqno">
+<span class="ltx_tag ltx_tag_equation">(5)</span></td></tr></tbody></table>
+<table class="ltx_equationgroup ltx_eqn_align ltx_eqn_table"><tbody><tr><td><math alttext="\displaystyle a" display="inline"><mi>a</mi></math></td>
+<td><math alttext="\displaystyle=b" display="inline"><mi>b</mi></math></td></tr><tr><td></td>
+<td><math alttext="\displaystyle=c" display="inline"><mi>c</mi></math></td></tr></tbody></table>
+<table class="ltx_tabular"><tbody><tr><th>norm</th><th>value</th></tr><tr><td><math alttext="|x|" display="inline"><mi>x</mi></math></td><td>one</td></tr></tbody></table></div>"""
+KATEX = r"""<p>The rate is <span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>n</mi></mrow>
+<annotation encoding="application/x-tex">n^{-1/2}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">n−1/2</span></span>
+under the assumptions, and</p><span class="katex-display"><span class="katex"><span class="katex-mathml"><math><semantics><mrow><mi>s</mi></mrow>
+<annotation encoding="application/x-tex">s = \sum_i x_i</annotation></semantics></math></span><span class="katex-html" aria-hidden="true">s=∑xi</span></span></span>"""
+MATHJAX = r"""<p>The step is <span class="MathJax_Preview"></span><span class="MathJax" id="M-1-Frame">θt+1</span><script type="math/tex" id="M-1">\theta_{t+1}</script>
+in every round, and <script type="math/tex; mode=display">\eta \leq 1</script> holds.</p>"""
+BLOCKS = r"""<p>The reconstruction loss is</p><div>
+$$
+L(\theta) = \frac{1}{n}\sum_{i=1}^n (x_i - f(x_i))^2
+$$
+</div><div class="math notranslate nohighlight">
+\[\begin{split}a &= b\end{split}\]</div>"""
+WORDPRESS = r"""<p>Then <img src="https://s0.wp.com/latex.php?latex=x" alt="{\int_0^1 f}" class="latex" /> is finite for every function.</p>"""
+
+
+@pytest.mark.parametrize("html, wanted", [
+    (WIKIPEDIA, [r"The bound is \(L_{\theta}(x) \leq \ln p(x)\) for every input", r"\[\frac{a}{b}\]"]),
+    (LATEXML, [r"\[J(\theta)=\mathbb{E}[q(z|x)] \cdot{A} \tag{5}\]", r"\[\begin{aligned} a & =b \\  & =c \end{aligned}\]",
+               r"\(\vert x\vert\)"]),
+    (KATEX, [r"The rate is \(n^{-1/2}\) under the assumptions", r"\[s = \sum_i x_i\]"]),
+    (MATHJAX, [r"The step is \(\theta_{t+1}\) in every round, and \[\eta \leq 1\] holds."]),
+    (BLOCKS, [r"$$ L(\theta) = \frac{1}{n}\sum_{i=1}^n (x_i - f(x_i))^2 $$", r"\[\begin{split}a &= b\end{split}\]"]),
+    (WORDPRESS, [r"Then \({\int_0^1 f}\) is finite"]),
+], ids=["wikipedia", "latexml", "katex", "mathjax", "bare blocks", "wordpress"])
+def test_a_pages_formulas_stay_latex(net, html, wanted):
+    text = " ".join(_native(net, _maths_page(html)).split())
+    for formula in wanted:
+        assert " ".join(formula.split()) in text, text
+    for rendered in ("n−1/2", "s=∑xi", "θt+1", "displaystyle", "color"):
+        assert rendered not in text, "a formula's rendering is no text of its own"
+    assert "pauses a graph at a node" in text and "Navigation menu boilerplate" not in text
+
+
+def test_a_page_without_formulas_is_read_as_before(net):
+    import trafilatura
+    plain = trafilatura.extract(ARTICLE.encode(), url="https://maths.example/p", include_links=False, favor_recall=True)
+    assert _native(net, ARTICLE) == plain.strip()
+
+
+FLAT = "The bias of θ̂ is ∑ᵢ ∂ψ(Wᵢ; θ₀, η₀) ≤ δ² and the score ψ satisfies ∂η E[ψ] ≈ 0 for all η ∈ T. " * 12
+
+
+def test_a_hit_whose_formulas_came_flattened_is_read_from_its_page(net):
+    hit = {"url": "https://maths.example/p", "title": "P", "text": FLAT}
+    net.routes["https://maths.example/p"] = httpx.Response(200, html=_maths_page(LATEXML, WIKIPEDIA))
+    res = _fetch(hit, exa=True)
+    assert (res.fetcher, _rungs(res)) == ("native", ["exa_text", "native"]) and r"\frac{a}{b}" in _text(res)
+    assert res.rungs_tried[0]["error"] == "its formulas came without their LaTeX"
+
+
+@pytest.mark.parametrize("page", [httpx.Response(403), httpx.Response(200, html=ARTICLE),
+                                  httpx.Response(200, html=ARTICLE.replace("</article>", LATEXML + WIKIPEDIA + "</article>"))],
+                         ids=["walled", "no LaTeX either", "a stub"])
+def test_the_hits_text_stays_when_its_page_is_no_better(net, page):
+    net.routes["https://maths.example/p"] = page
+    res = _fetch({"url": "https://maths.example/p", "title": "P", "text": FLAT * 3}, exa=True)
+    assert (res.ok, res.fetcher, res.title) == (True, "exa_text", "P") and _text(res) == (FLAT * 3).strip()
+    assert [t["rung"] for t in res.rungs_tried] == ["exa_text", "native", "exa_text"] and res.rungs_tried[-1]["error"] == ""
+    assert len(net.requests) == 1, "no paid or slow rung is asked for it"
+
+
+def test_a_flattened_hit_at_a_private_address_keeps_its_text(net):
+    net.dns["maths.example"] = ["10.0.0.7"]
+    res = _fetch({"url": "https://maths.example/p", "title": "P", "text": FLAT}, exa=True)
+    assert (res.ok, res.fetcher) == (True, "exa_text") and net.requests == []

@@ -11,6 +11,7 @@ _ARXIV_HOSTS = {"arxiv.org", "export.arxiv.org", "ar5iv.org", "ar5iv.labs.arxiv.
 _ARXIV_ID = r"(\d{4}\.\d{4,5}|[a-z][a-z.\-]*/\d{7})"
 _ARXIV_PAGE = re.compile(rf"/(?:abs|pdf|html)/{_ARXIV_ID}")          # any version / .pdf suffix after it
 _HF_PAPER = re.compile(r"/papers/(\d{4}\.\d{4,5})")
+_ARXIV_DOI = re.compile(rf"/10\.48550/arxiv\.{_ARXIV_ID}", re.I)
 # Second-level suffixes under which the registrable domain keeps three labels.
 # ponytail: a small hand list, not the Public Suffix List; add a suffix when a run shows one.
 _SECOND_LEVEL = frozenset({
@@ -29,8 +30,8 @@ def canonical_url(url: str) -> str:
     """Lowercase host without ``www.``; no default port, trailing slash,
     ``#fragment`` or tracking parameter (``utm_*``, ``ref``, ``fbclid``,
     ``gclid``); ``http`` → ``https``; ``export.arxiv.org`` → ``arxiv.org``;
-    arXiv ``abs|pdf|html`` (any version) and ar5iv pages and Hugging Face
-    paper pages → ``https://arxiv.org/abs/<id>``; ``tab`` dropped on
+    arXiv ``abs|pdf|html`` (any version) and ar5iv pages, Hugging Face paper
+    pages and arXiv's DOIs → ``https://arxiv.org/abs/<id>``; ``tab`` dropped on
     github.com only (repo pages carry ``?tab=readme-ov-file``); IPv6 hosts keep
     their brackets. Anything that is not http(s) — ``file:///`` appends — is
     returned as given. A malformed http(s) URL (a bad port, an unclosed
@@ -41,7 +42,8 @@ def canonical_url(url: str) -> str:
         return raw
     port = parts.port                           # ValueError: a bad port
     host = _host(parts)
-    page = _HF_PAPER if host == "huggingface.co" else _ARXIV_PAGE if host in _ARXIV_HOSTS else None
+    page = (_HF_PAPER if host == "huggingface.co" else _ARXIV_DOI if host == "doi.org" else
+            _ARXIV_PAGE if host in _ARXIV_HOSTS else None)
     m = page.match(parts.path) if page else None
     if m:
         return f"https://arxiv.org/abs/{m.group(1)}"

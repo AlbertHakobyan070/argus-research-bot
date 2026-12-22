@@ -26,6 +26,8 @@ from argus.engines.urls import canonical_url, domain, registrable_domain
     ("https://ar5iv.labs.arxiv.org/html/2401.12345", "https://arxiv.org/abs/2401.12345"),
     ("https://ar5iv.org/abs/2401.12345v2", "https://arxiv.org/abs/2401.12345"),
     ("https://huggingface.co/papers/2401.12345", "https://arxiv.org/abs/2401.12345"),
+    ("https://doi.org/10.48550/arXiv.2401.12345", "https://arxiv.org/abs/2401.12345"),    # arXiv's own DOI
+    ("https://doi.org/10.1093/ectj/utx001", "https://doi.org/10.1093/ectj/utx001"),
     ("https://huggingface.co/meta-llama/Llama-3", "https://huggingface.co/meta-llama/Llama-3"),
     ("https://github.com/langchain-ai/langgraph?tab=readme-ov-file",
      "https://github.com/langchain-ai/langgraph"),                               # github.com only

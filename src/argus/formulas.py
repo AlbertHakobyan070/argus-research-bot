@@ -207,6 +207,11 @@ def _clean(body: str) -> tuple[str, str]:
     return re.sub(r"(?<!\\)\[\s*(\d{1,3})(?=\s*(?:[\],;]|[–—-]\s*\d))", r"[{\1}", tex), cites      # else a citation
 
 
+def in_cell(tex: str) -> str:
+    """``tex`` for a table cell, which a "|" would end."""
+    return re.sub(r"\|", r"\\vert ", re.sub(r"\\\|", r"\\Vert ", tex)).strip()
+
+
 _CITES = r"(?:\[\d{1,3}\][ \t]*)+"
 _ALONE = re.compile(rf"^([ \t]*){_INLINE}([0-9]{{1,6}}){_END}[ \t]*({_CITES})?[.,;:]?[ \t]*$", re.M)
 _BLOCK = re.compile(rf"[ \t]*({_DISPLAY}[0-9]{{1,6}}{_END}(?:[.,;:]?[ \t]*{_CITES})?)(?:[.,;:]+(?=\s|$))?[ \t]*")
@@ -234,8 +239,8 @@ def _written(md: str) -> str:
             if int(m[1]) >= len(found):                             # the text's own private-use characters
                 return m[0]
             tex, display = found[int(m[1])].tex, m[0][0] == _DISPLAY
-            if row:                                                 # a "|" would end the table cell
-                tex = re.sub(r"\|", r"\\vert ", re.sub(r"\\\|", r"\\Vert ", tex)).strip()
+            if row:
+                tex = in_cell(tex)
             if display:
                 return f"$${tex}$$"
             tex = re.sub(r"\s*\\tag\*?\{[^{}]*\}", "", tex)          # only a displayed formula takes a number
@@ -330,4 +335,4 @@ def fold(text: str) -> str:
     return _LETTERS.sub(_spelled, text)
 
 
-__all__ = ["Formula", "PLACEHOLDER", "autoformat", "clip", "fold", "mask", "unmask"]
+__all__ = ["Formula", "PLACEHOLDER", "autoformat", "clip", "fold", "in_cell", "mask", "unmask"]
