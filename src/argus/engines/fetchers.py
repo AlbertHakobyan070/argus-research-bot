@@ -127,6 +127,7 @@ INTEL_RUNGS = frozenset({"intel_snatch", "intel_crawl", "intel_stealth"})
 _RUNGS = frozenset({"exa_text", "native", "exa_contents", "scrapling", "jina", "browser"}) | INTEL_RUNGS
 _MIN_CHARS = 200            # less text than this is a failed rung (the digest skips it anyway)
 _EXA_TEXT_MIN = 300
+_PAPER_MIN = 2_000          # arXiv's HTML of a paper handed in as a PDF is a line that points to it
 _MAX_REDIRECTS = 5
 _EXA_CONTENTS = "https://api.exa.ai/contents"
 _UA = "Mozilla/5.0 (compatible; Argus research)"
@@ -641,7 +642,10 @@ def _arxiv(client: httpx.Client, paper: str, cfg: FetchConfig) -> tuple[str, str
         ar5iv_error = e
     try:
         final, body, _ctype = _get(client, f"https://arxiv.org/html/{paper}", cfg)
-        return _html_text(body, final)
+        text, title = _html_text(body, final)
+        if len(text) < _PAPER_MIN:
+            raise _RungError(f"only {len(text)} chars of text")
+        return text, title
     except _RungError as e:
         html_error = e
     try:
@@ -1207,15 +1211,16 @@ def _store(rung: str, url: str, text: str, cfg: FetchConfig) -> tuple[str, str]:
     return str(path), text
 
 
-_TYPED = re.compile("[∑∏∫√∂∇∞≤≥≈≠∈∉⊂∀∃∼∝⊥∥‖ℝℕℤ𝔼ℙα-ωΑ-Ω\u0302\u0303\u0304ˆ˜\U0001d400-\U0001d7ff]")
+_TYPED = re.compile("[∑∏∫√∂∇∞≤≥≈≠∈∉⊂∀∃∼∝⊥∥‖ℝℕℤ𝔼ℙα-ωΑ-Ω\u0302\u0303\u0304ˆ˜\U0001d400-\U0001d7ff"
+                    "⇤⇠⇣⌘◆✓\uf8ff]")                             # ∗, ∼, brackets and θ, as many a PDF made on a Mac has them
 _LATEX = re.compile(r"\\(?:[dt]?frac|sum|int|prod|sqrt|hat|bar|tilde|math[a-z]+|left|partial|nabla|log|text|operatorname"
                     r"|cdot|leq?|geq?|in|sim|alpha|beta|gamma|delta|epsilon|theta|lambda|mu|pi|rho|sigma|phi|psi|omega)"
                     r"(?![A-Za-z])")
 
 
 def _flattened(text: str) -> bool:
-    """Were its formulas typed out letter by letter (``θ̂ = ∑ᵢ ψᵢ``), their fractions and
-    indices gone?"""
+    """Were its formulas typed out letter by letter (``θ̂ = ∑ᵢ ψᵢ``, ``p✓(x)``), their
+    fractions and indices gone?"""
     return len(_TYPED.findall(text)) >= 15 and len(_LATEX.findall(text)) < 5
 
 

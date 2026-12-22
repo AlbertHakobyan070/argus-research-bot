@@ -259,10 +259,22 @@ def test_native_arxiv_reads_ar5iv_then_the_pdf(net):
 
 def test_native_arxiv_reads_arxivs_own_html_before_the_pdf(net):
     net.routes["https://ar5iv.labs.arxiv.org/html/2612.29448"] = httpx.Response(404)       # a new paper: not there yet
-    net.routes["https://arxiv.org/html/2612.29448"] = httpx.Response(200, html=ARTICLE)
+    net.routes["https://arxiv.org/html/2612.29448"] = httpx.Response(200, html=ARTICLE.replace("</article>", "<p>A paper's text is long.</p>" * 100 + "</article>"))
     res = _fetch({"url": "http://arxiv.org/abs/2612.29448v1", "kind": "paper"})
     assert res.ok and "pauses a graph at a node" in _text(res)
     assert net.hosts() == ["ar5iv.labs.arxiv.org", "arxiv.org"], "the PDF is not asked for"
+
+
+def test_native_arxiv_reads_the_pdf_of_a_paper_handed_in_as_one(net):
+    """Its HTML is the site's own words around a pointer to the PDF."""
+    around = "Content selection saved. Describe the issue below. Report an issue with this rendering of the paper. "
+    net.routes["https://ar5iv.labs.arxiv.org/html/1606.04934"] = httpx.Response(404)
+    net.routes["https://arxiv.org/html/1606.04934"] = httpx.Response(
+        200, html=f"<html><body><article><p>{around * 4}</p><p>See pages 1-last of main.pdf</p></article></body></html>")
+    net.routes["https://arxiv.org/pdf/1606.04934"] = httpx.Response(
+        200, headers={"content-type": "application/pdf"}, content=_pdf("Inverse autoregressive flow scales well to high-dimensional latent spaces. " * 6))
+    res = _fetch({"url": "http://arxiv.org/abs/1606.04934v2", "kind": "paper"})
+    assert res.ok and "Inverse autoregressive flow scales well" in _text(res)
 
 
 def test_native_github_repo_reads_the_raw_readme(net):
@@ -912,9 +924,12 @@ def test_a_page_without_formulas_is_read_as_before(net):
 
 FLAT = "The bias of θ̂ is ∑ᵢ ∂ψ(Wᵢ; θ₀, η₀) ≤ δ² and the score ψ satisfies ∂η E[ψ] ≈ 0 for all η ∈ T. " * 12
 
+MAC = "The gap is log p✓(x) L[q⇤] for the best q⇤ of its family, where z ⇠ q⇤(z|x) and x is one point of the data. " * 12
 
-def test_a_hit_whose_formulas_came_flattened_is_read_from_its_page(net):
-    hit = {"url": "https://maths.example/p", "title": "P", "text": FLAT}
+
+@pytest.mark.parametrize("flat", [FLAT, MAC], ids=["typed out", "with the signs a Mac's PDF has for them"])
+def test_a_hit_whose_formulas_came_flattened_is_read_from_its_page(net, flat):
+    hit = {"url": "https://maths.example/p", "title": "P", "text": flat}
     net.routes["https://maths.example/p"] = httpx.Response(200, html=_maths_page(LATEXML, WIKIPEDIA))
     res = _fetch(hit, exa=True)
     assert (res.fetcher, _rungs(res)) == ("native", ["exa_text", "native"]) and r"\frac{a}{b}" in _text(res)
