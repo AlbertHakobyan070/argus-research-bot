@@ -105,6 +105,65 @@ def test_no_marker_when_nothing_is_left_open():
     assert "content removed" not in render.render_report("<script>x</script>ok")
 
 
+# --- formulas: elements that hold their LaTeX, for the page's KaTeX ----------
+
+ELBO = r"\log p_\theta(x) \ge \mathbb{E}_{q}\left[\log \frac{p_\theta(x, z)}{q_\phi(z \mid x)}\right]"
+
+
+def _cite(n: int) -> str:
+    return f'<span class="cite" data-n="{n}">[{n}]</span>'
+
+
+def test_a_formula_reaches_the_page_as_an_element_holding_its_latex():
+    out = render.render_report(
+        "# On $\\beta$\n\nAn old \\(x_1 < x_2\\) here [1], and $x[2]$.\n\n\\[\nL = \\frac{a}{b}\n\\]\n[2][3]\n\n"
+        "- The loss is: $$y^2$$ [4] where $y_1$ is.\n\n| a | b |\n|---|---|\n| $\\lvert x\\rvert$ | [5] |\n\n"
+        "`$code_1$` costs $5 to $7.\n")
+    assert '<h1>On <span class="tex">\\beta</span></h1>' in out
+    assert f'An old <span class="tex">x_1 &lt; x_2</span> here {_cite(1)}, and <span class="tex-nb"><span class="tex">x[{{2}}]</span>.</span>' in out
+    assert f'<p class="eq"><span class="tex tex-d">L = \\frac{{a}}{{b}}</span><span>{_cite(2)}{_cite(3)}</span></p>' in out
+    assert f'<li>The loss is: <span class="tex tex-d">y^2</span> {_cite(4)} where <span class="tex">y_1</span> is.</li>' in out
+    assert f'<td><span class="tex">\\lvert x\\rvert</span></td>\n<td>{_cite(5)}</td>' in out
+    assert "<code>$code_1$</code> costs $5 to $7." in out
+
+
+def test_a_formula_keeps_the_punctuation_beside_it_on_its_line():
+    out = render.render_report("Stable (\\(\\kappa_n\\) bounded) as $n \\to 0$, or $y_1$ (see $z_1$).")
+    assert out == ('<p>Stable <span class="tex-nb">(<span class="tex">\\kappa_n</span></span> bounded) as '
+                   '<span class="tex-nb"><span class="tex">n \\to 0</span>,</span> or <span class="tex">y_1</span> '
+                   '(see <span class="tex-nb"><span class="tex">z_1</span>).</span></p>')
+
+
+def test_a_formula_carries_no_markup_into_the_page():
+    out = render.render_report("So $x_1 <img src=x onerror=alert(1)>$ and $$\\href{javascript:alert(2)}{y} </span><b>$$ [1].")
+    assert "<img" not in out and "<b>" not in out and out.count("</span>") == 4      # 2 formulas, the citation, its column
+    assert "x_1 &lt;img src=x onerror=alert(1)&gt;</span>" in out
+
+
+def test_a_page_quote_keeps_its_text_and_marks_its_formulas():
+    assert render.with_formulas("From <b> $5 & \\(x_1\\)") == 'From &lt;b&gt; $5 &amp; <span class="tex">x_1</span>'
+    assert render.with_formulas("From $5 to $7 & `$x_1$`") is None, "nothing to draw"
+
+
+def test_the_console_draws_with_the_vendored_katex():
+    """What ``formulas`` writes, KaTeX draws, with the options the console passes it."""
+    formulas = [ELBO, r"\tag{3} a = b", r"\begin{aligned} a &= b \\ c &= d \end{aligned} \tag{1}", r"\mathbb{1}[x > 0]",
+                r"D_{\operatorname{KL}}(q \| p)", r"x[{2}]", r"\text{if } 50\%", "θ̂ = Σ x"]
+    got = _node("""
+        import { createRequire } from "node:module";
+        const m = await import(process.argv[1]);
+        const katex = createRequire(process.argv[1])(process.argv[2]);
+        process.stdout.write(JSON.stringify(JSON.parse(process.argv[3]).map((tex) => {
+          try { return katex.renderToString(tex, m.katexOptions(true)).includes("katex-html"); } catch (e) { return String(e); }
+        })));""", (server.STATIC_DIR / "views" / "common.js").as_uri(),
+                str(server.STATIC_DIR / "vendor/arsenal/vendor/js/katex@0.19.0/katex.min.js"), json.dumps(formulas))
+    assert got == [True] * len(formulas)
+    common = (server.STATIC_DIR / "views" / "common.js").read_text(encoding="utf-8")
+    [folder] = re.findall(r'KATEX = "/static/([^"]+)"', common)
+    for name in re.findall(r"\$\{KATEX\}([\w.]+)", common):
+        assert (server.STATIC_DIR / folder / name).is_file(), name
+
+
 # --- the report header follows the report's banners (final review I2) -------
 
 RUN_JS = server.STATIC_DIR / "views" / "run.js"

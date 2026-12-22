@@ -288,6 +288,18 @@ async def test_report_html_is_rendered_and_sanitised(client, app, fake):
     assert (await _json(await client.get("/api/runs/done0001/report?format=pdf", headers=auth()), 400))
 
 
+async def test_evidence_for_the_console_has_its_formulas_marked(client, app, fake):
+    doc = {"sources": [{"id": 1, "title": "$\\beta$-VAE"}, {"id": 2, "title": "Plain", "url": "https://x.example"}],
+           "notes": [{"source_id": 1, "claims": [{"quote": "the bound \\(L_1\\) < 0"}, {"quote": "it costs $5"}, {"quote": None}]}]}
+    raw = json.dumps(doc).encode()
+    _report(app, fake, evidence=("evidence.json", raw))
+    assert await (await client.get("/api/runs/done0001/evidence", headers=auth())).read() == raw, "the file as it is"
+    body = await _json(await client.get("/api/runs/done0001/evidence?format=html", headers=auth()))
+    assert body["sources"][0].pop("title_html") == '<span class="tex">\\beta</span>-VAE'
+    assert body["notes"][0]["claims"][0].pop("quote_html") == 'the bound <span class="tex">L_1</span> &lt; 0'
+    assert body == doc, "and nothing else"
+
+
 async def test_the_reports_trust_banners_are_served_as_top_level_quotes(client, app, fake):   # final review I2
     """The console's header reads the banners from the served HTML (``:scope >
     blockquote > p``) and ``degraded``/``panel`` from evidence.json."""

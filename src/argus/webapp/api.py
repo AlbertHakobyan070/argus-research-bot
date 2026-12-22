@@ -401,10 +401,24 @@ async def report(request: web.Request) -> web.Response:
 
 
 async def evidence(request: web.Request) -> web.Response:
+    """evidence.json as it is; with ``?format=html`` (the console), a title or a quote
+    that holds a formula also as ``title_html`` / ``quote_html``, for KaTeX."""
     d, run_id = _deps(request), request.match_info["id"]
     await _row(d, run_id)
     path = await _report_file(d, run_id, "evidence")
-    return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type="application/json")
+    body = await asyncio.to_thread(path.read_bytes)
+    if request.query.get("format") == "html":
+        body = await asyncio.to_thread(_marked_evidence, body)
+    return web.Response(body=body, content_type="application/json")
+
+
+def _marked_evidence(raw: bytes) -> bytes:
+    doc = json.loads(raw)
+    for item, key in [*((s, "title") for s in doc.get("sources") or []),
+                      *((c, "quote") for n in doc.get("notes") or [] for c in n.get("claims") or [])]:
+        if marked := render.with_formulas(item.get(key) or ""):
+            item[f"{key}_html"] = marked
+    return json.dumps(doc, ensure_ascii=False).encode()
 
 
 async def send(request: web.Request) -> web.Response:

@@ -1,5 +1,5 @@
 // Shared view helpers: escaping, labels, the problem panel, Telegram buttons, a confirm dialog.
-import { ApiError } from "../api.js";
+import { ApiError, network } from "../api.js";
 
 export const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -53,6 +53,7 @@ const PROBLEMS = {
   engine_config: ["Engines", "The engines configuration refused this"],
   bad_request: ["Request", "The console sent something the server refused"],
   send_failed: ["Send to chat", "Sending to the chat failed"],
+  refresh_failed: ["Send to chat", "The report's formulas could not be drawn"],
   internal: ["Server", "The server hit an error"],
   network: ["Connection", "The console cannot reach the bot"],
 };
@@ -133,6 +134,45 @@ export function backButton(visible, handler) {
 /** Links open through Telegram when it is there (external browser), else in a new tab. */
 export function openLink(href) {
   if (tg()?.openLink) tg().openLink(href); else window.open(href, "_blank", "noopener,noreferrer");
+}
+
+// ---- formulas: the server marks them (webapp/render.py), KaTeX draws them --------------------------
+const KATEX = "/static/vendor/arsenal/vendor/js/katex@0.19.0/";
+/** `trust` stays off: the formulas come from web pages, so none may link, load a picture or add HTML. */
+export const katexOptions = (displayMode) => ({ displayMode, throwOnError: true, strict: "ignore", maxSize: 20 });
+
+let katexLoad = null;                      // loaded once, when a formula is first shown; a failed load is tried again
+function loadKatex() {
+  const add = (tag, props) => new Promise((resolve, reject) => {
+    const el = Object.assign(document.createElement(tag), props);
+    el.onload = resolve;
+    el.onerror = () => { el.remove(); reject(network("the formulas are shown as LaTeX, their renderer did not load")); };
+    document.head.append(el);
+  });
+  katexLoad ??= Promise.all([add("link", { rel: "stylesheet", href: `${KATEX}katex.woff2.min.css` }),
+                             add("script", { src: `${KATEX}katex.min.js` })]).catch((e) => { katexLoad = null; throw e; });
+  return katexLoad;
+}
+
+/** Draw each `.tex` in `root` (its text is LaTeX; `.tex-d`: a displayed one). One that KaTeX refuses stays
+ *  LaTeX. Returns how many there were. */
+export async function drawFormulas(root) {
+  const found = $$(".tex", root);
+  if (!found.length) return 0;
+  await loadKatex();
+  for (const el of found) {
+    const tex = el.textContent;
+    try {
+      window.katex.render(tex, el, katexOptions(el.classList.contains("tex-d")));
+      // the only places where a formula's line may break (app.css: nowrap), so never before a comma after it
+      $$(".katex-html > .katex-base + .katex-base", el).forEach((box) => box.before(document.createElement("wbr")));
+    } catch (e) {
+      if (!(e instanceof window.katex.ParseError)) throw e;
+      el.textContent = tex;                // render() had emptied it
+      el.classList.add("tex-raw");
+    }
+  }
+  return found.length;
 }
 
 // ---- confirm dialog (the kit's .dlg; no window.confirm) -------------------------------------------

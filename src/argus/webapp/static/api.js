@@ -13,7 +13,7 @@ export class ApiError extends Error {
 const UNREACHABLE = "the tunnel may have restarted — reopen the console from the menu button";
 
 /** No answer, or one that cannot be read (a dropped tunnel, a proxy's error page): ApiError(0, "network"). */
-const network = (what) => new ApiError(0, "network", `${what}; ${UNREACHABLE}`);
+export const network = (what) => new ApiError(0, "network", `${what}; ${UNREACHABLE}`);
 
 /** `raw`: a Blob sent as is (an upload chunk), instead of a JSON `body`. */
 export async function api(path, { method = "GET", body, raw } = {}) {
@@ -48,7 +48,7 @@ export const get = {
   run: (id) => api(`/api/runs/${enc(id)}`),
   events: (id, after) => api(`/api/runs/${enc(id)}/events?after=${after}`),
   report: (id) => api(`/api/runs/${enc(id)}/report?format=html`),
-  evidence: (id) => api(`/api/runs/${enc(id)}/evidence`),
+  evidence: (id) => api(`/api/runs/${enc(id)}/evidence?format=html`),
   engines: () => api("/api/engines"),
   models: (provider) => api(`/api/engines/providers/${enc(provider)}/models`),
   presets: () => api("/api/config/presets"),

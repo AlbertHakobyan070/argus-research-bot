@@ -44,6 +44,17 @@
   border-bottom:1px dotted var(--accent-line);border-radius:var(--r-sm);padding:0 1px}
 .cite:hover,.cite:focus-visible{border-bottom-style:solid;background:var(--accent-soft)}
 .cite-demo{cursor:default}
+/* formulas (KaTeX, drawn by common.js): a wide one scrolls inside the report, never the page */
+.tex,.tex-nb{white-space:nowrap}
+.tex wbr{white-space:normal}
+.tex .katex{font-size:1.1em}
+.tex-d{display:block;overflow-x:auto;overflow-y:hidden;padding:3px 0 6px;scrollbar-width:thin;scrollbar-color:var(--ink-faint) transparent}
+.tex-d .katex-display{margin:0}
+.tex-d .katex-html{width:max-content;min-width:100%}
+.tex-d .katex-html:has(> .katex-tag){padding:0 4em}
+.tex-raw{font:.86em/1.5 var(--mono);white-space:normal;overflow-wrap:anywhere}
+.report :is(p,ul,ol,h1,h2,h3,h4):has(.tex){overflow-x:auto;overflow-y:hidden}
+.report .eq{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s2);align-items:center}
 .cite-pop{max-width:min(380px,calc(100vw - 24px));max-height:min(70vh,calc(100vh - 16px));overflow-y:auto;overscroll-behavior:contain}
 .cite-pop .kicker{margin-bottom:6px}
 .cite-quote{margin:8px 0;padding:2px 0 2px 12px;border-left:2px solid var(--accent-line)}
