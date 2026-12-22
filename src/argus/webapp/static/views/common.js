@@ -53,7 +53,6 @@ const PROBLEMS = {
   engine_config: ["Engines", "The engines configuration refused this"],
   bad_request: ["Request", "The console sent something the server refused"],
   send_failed: ["Send to chat", "Sending to the chat failed"],
-  refresh_failed: ["Send to chat", "The report's formulas could not be drawn"],
   internal: ["Server", "The server hit an error"],
   network: ["Connection", "The console cannot reach the bot"],
 };
@@ -167,8 +166,8 @@ export async function drawFormulas(root) {
       // the only places where a formula's line may break (app.css: nowrap), so never before a comma after it
       $$(".katex-html > .katex-base + .katex-base", el).forEach((box) => box.before(document.createElement("wbr")));
     } catch (e) {
-      if (!(e instanceof window.katex.ParseError)) throw e;
       el.textContent = tex;                // render() had emptied it
+      if (!(e instanceof window.katex.ParseError)) throw e;
       el.classList.add("tex-raw");
     }
   }

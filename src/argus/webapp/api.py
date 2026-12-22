@@ -425,7 +425,8 @@ async def send(request: web.Request) -> web.Response:
     """Send to chat: the bot sends the chosen report files to the run's chat
     (downloads cannot carry the Authorization header). Every file is checked
     before the first is sent, and an older report's formulas are written and
-    drawn as a new one's are; nothing about the run changes."""
+    drawn as a new one's are (a failure there is part of the answer, and holds
+    no file back); nothing about the run changes."""
     from ..bot.common import _send_md_doc            # lazy: bot.app imports the webapp
     d, run_id = _deps(request), request.match_info["id"]
     what = (await _body(request)).get("what")
@@ -433,13 +434,14 @@ async def send(request: web.Request) -> web.Response:
         raise _bad(f"what must be a non-empty list of {', '.join(_FILES)}")
     row = await _row(d, run_id)
     paths = [await _report_file(d, run_id, key) for key in dict.fromkeys(what)]
-    problems: list[str] = []
+    note = ""
     if "md" in what or "pdf" in what:
         try:
-            problems = await asyncio.to_thread(refresh_report, paths[0].parent, title=row["topic"], pdf="pdf" in what)
+            if problems := await asyncio.to_thread(refresh_report, paths[0].parent, title=row["topic"], pdf="pdf" in what):
+                note = f" ⚠️ report.pdf shows as source what it could not draw: {'; '.join(problems)}"
         except Exception as e:
             logger.exception("webapp: run %r: the report's formulas could not be brought up to date", run_id)
-            raise ApiError(500, "refresh_failed", f"⚠️ nothing sent, the report's formulas could not be drawn: {e}") from None
+            note = f" ⚠️ The report's formulas could not be brought up to date, so the files went as they are: {e}"
     sent: list[str] = []
     try:
         for path in paths:
@@ -448,7 +450,6 @@ async def send(request: web.Request) -> web.Response:
     except TelegramError as e:
         logger.warning("webapp: run %r: send to chat failed after %d file(s): %s", run_id, len(sent), e)
         raise ApiError(502, "send_failed", f"⚠️ send failed after {len(sent)} file(s): {e}") from None
-    note = f" ⚠️ report.pdf shows as source what it could not draw: {'; '.join(problems)}" if problems else ""
     return _ok({"outcome": "sent", "message": f"Sent {', '.join(sent)} to the chat.{note}", "sent": sent})
 
 

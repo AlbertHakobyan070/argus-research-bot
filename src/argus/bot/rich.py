@@ -91,7 +91,13 @@ _SIGNS |= {unicodedata.lookup(f"GREEK {'SMALL' if n.islower() else 'CAPITAL'} LE
            f"\\{n} " for n in _GREEK.split() if not n.startswith("var")}
 _NAME = r"\\[A-Za-z]+\*?(?:\{[A-Za-z\\, ]*\})?"
 _STACKED = re.compile(rf"\\(underset|overset|stackrel)\s*({_BRACES})\s*"        # over or under one sign or operator
-                      rf"(?:\{{\s*((?:{_NAME}\s*)+|[^\\{{}}\s])\s*\}}|({_NAME}|[^\\{{}}\s]))")
+                      rf"(?:\{{\s*((?:{_NAME}\s*)+|[^\\{{}}\s])\s*\}}|({_NAME}|[^\\{{}}\s]))(?=\s*([\^_'])?)")
+
+
+def _unstacked(m: re.Match) -> str:
+    """As a script; in braces where its own script follows: no sign takes two."""
+    tex = f"{(m[3] or m[4]).strip()}{'_' if m[1] == 'underset' else '^'}{m[2]}"
+    return f"{{{tex}}}" if m[5] else tex
 
 
 def _tex(tex: str) -> str:
@@ -101,7 +107,7 @@ def _tex(tex: str) -> str:
     tex = re.sub(rf"\\begin\{{array\}}\s*{_BRACES}", r"\\begin{matrix}", tex).replace(r"\end{array}", r"\end{matrix}")
     tex = tex.replace("{gathered}", "{gather}").replace("~", r"\ ")
     tex = re.sub(rf"\\xrightarrow\s*({_BRACES})", r"\\longrightarrow^\1", tex)
-    tex = _STACKED.sub(lambda m: f"{(m[3] or m[4]).strip()}{'_' if m[1] == 'underset' else '^'}{m[2]}", tex)
+    tex = _STACKED.sub(_unstacked, tex)
     tex = re.sub(r"\\([A-Za-z]+|.)(\*?)", lambda m: _COMMANDS.get(m[1], f"\\{m[1]}")      # "\alpha*": one name to an iPhone
                  + " *" * (bool(m[2]) and m[1] != "operatorname"), tex)
     return re.sub(r"(\\text[a-z]*\{[^{}]*\})|([^\x00-\x7f])",

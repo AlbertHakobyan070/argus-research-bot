@@ -4,6 +4,7 @@ it was. The chat's ``/report`` and the report gate's Send go through it (the con
 ``test_webapp_api.py``)."""
 from __future__ import annotations
 
+import os
 from io import BytesIO
 from unittest.mock import AsyncMock
 
@@ -82,13 +83,27 @@ def test_the_pdf_is_drawn_when_it_is_asked_for(tmp_path, drawn):
     assert len(drawn) == 2 and _files(tmp_path)["report.md"] == files["report.md"]
 
 
-def test_a_formula_added_by_hand_reaches_the_pdf(tmp_path, drawn):
+@pytest.mark.parametrize("mine", [r"\(\eta_0\)", r"$\eta_0$"])
+def test_a_formula_added_by_hand_reaches_the_pdf(tmp_path, drawn, mine):
     tools.refresh_report(_saved(tmp_path, OLD), title=TOPIC)
     with (tmp_path / "report.md").open("a", encoding="utf-8", newline="") as f:
-        f.write("\r\nMine: \\(\\eta_0\\).\r\n")
+        f.write(f"\r\nMine: {mine}.\r\n")
     drawn.clear()
     tools.refresh_report(tmp_path, title=TOPIC)
-    assert drawn[-1] == r"\eta_0" and (tmp_path / "report.md").read_bytes().endswith(b"Mine: $\\eta_0$.\r\n")
+    assert drawn[-1:] == [r"\eta_0"] and (tmp_path / "report.md").read_bytes().endswith(b"Mine: $\\eta_0$.\r\n")
+
+
+def test_an_edit_made_while_the_pdf_is_rendered_stays(tmp_path, monkeypatch):
+    def slow(md_text, pdf_path, *, title):
+        with (tmp_path / "report.md").open("a", encoding="utf-8", newline="") as f:
+            f.write("Typed meanwhile.\r\n")
+        with open(pdf_path, "wb") as f:
+            f.write(b"%PDF new")
+        return []
+
+    monkeypatch.setattr(tools, "markdown_to_pdf", slow)
+    tools.refresh_report(_saved(tmp_path, OLD), title=TOPIC)
+    assert (tmp_path / "report.md").read_bytes() == NEW.replace("\n", "\r\n").encode() + b"Typed meanwhile.\r\n"
 
 
 def test_a_missing_file_is_not_made_up(tmp_path, drawn):
@@ -99,7 +114,7 @@ def test_a_missing_file_is_not_made_up(tmp_path, drawn):
     assert sorted(_files(tmp_path)) == ["report.md"] and drawn == []
 
 
-def test_a_failed_render_leaves_the_old_files_whole(tmp_path, monkeypatch):
+def test_a_failed_render_leaves_the_old_pdf_whole(tmp_path, monkeypatch):
     def half(md_text, pdf_path, *, title):
         with open(pdf_path, "wb") as f:
             f.write(b"%PDF half")
@@ -109,18 +124,24 @@ def test_a_failed_render_leaves_the_old_files_whole(tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "markdown_to_pdf", half)
     with pytest.raises(ValueError, match="no room"):
         tools.refresh_report(tmp_path, title=TOPIC)
-    assert _files(tmp_path) == before
+    after = _files(tmp_path)
+    assert sorted(after) == sorted(before) and after["report.pdf"] == before["report.pdf"]
+    assert after["report.md"][0] == NEW.replace("\n", "\r\n").encode(), "report.md has its formulas all the same"
 
 
-def test_a_pdf_another_program_holds_is_named(tmp_path, monkeypatch):
-    def locked(src, dst):
-        raise PermissionError(13, "Access is denied")
+@pytest.mark.parametrize("held", ["report.md", "report.pdf"])
+def test_a_file_another_program_holds_is_named(tmp_path, monkeypatch, held):
+    def replace(src, dst, _replace=os.replace):
+        if dst.name == held:
+            raise PermissionError(13, "Access is denied")
+        _replace(src, dst)
 
     before = _files(_saved(tmp_path, OLD))
-    monkeypatch.setattr(tools.os, "replace", locked)
-    with pytest.raises(PermissionError, match=r"report\.pdf could not be replaced.*open in another program"):
+    monkeypatch.setattr(tools.os, "replace", replace)
+    with pytest.raises(PermissionError, match=rf"{held} could not be replaced.*open in another program"):
         tools.refresh_report(tmp_path, title=TOPIC)
-    assert _files(tmp_path) == before
+    after = _files(tmp_path)
+    assert sorted(after) == sorted(before) and after[held] == before[held] and after["report.pdf"] == before["report.pdf"]
 
 
 def test_what_the_pdf_cannot_draw_is_returned(tmp_path):
@@ -172,12 +193,18 @@ async def test_the_gates_send_brings_an_old_report_up_to_date(env, drawn):
     assert md["document"] == NEW.replace("\n", "\r\n").encode() and "✅ Delivered." in _sent(env)
 
 
-async def test_report_says_what_it_cannot_send(env, monkeypatch):
+async def test_formulas_that_cannot_be_brought_up_to_date_hold_no_report_back(env, monkeypatch):
+    run_id = await _done(env)
+    monkeypatch.setattr(runs, "refresh_report", lambda *a, **k: (_ for _ in ()).throw(PermissionError("it is open")))
+    said = await _report(env, run_id)
+    assert "it is open" in said and "as they are" in said
+    assert [c.kwargs["filename"] for c in env.bot.send_document.await_args_list] == ["report.md", "report.pdf"]
+
+
+async def test_report_says_what_it_cannot_send(env):
     assert "Usage: /report" in await _report(env)
     assert "No unique run matches 'zz'" in await _report(env, "zz")
     run_id = await _done(env)
-    monkeypatch.setattr(runs, "refresh_report", lambda *a, **k: (_ for _ in ()).throw(PermissionError("it is open")))
-    assert "it is open" in await _report(env, run_id) and not env.bot.send_document.await_count
     (env.tmp_path / "report" / "report.md").unlink()
     assert "has no report" in await _report(env, run_id)
     assert not env.bot.send_document.await_count

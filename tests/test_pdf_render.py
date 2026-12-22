@@ -345,6 +345,53 @@ def test_lines_of_tall_formulas_keep_apart_over_page_breaks(tmp_path, monkeypatc
         assert MARGIN - 0.5 <= y % PAGE_HEIGHT and y % PAGE_HEIGHT + height <= PAGE_HEIGHT - MARGIN + 0.5, (y, height, tex)
 
 
+@pytest.mark.parametrize("line", [r"A bound $\frac{\frac{a}{b}}{\frac{c}{d}}$ holds.", "Words of a long quotation."], ids=["formulas", "words"])
+def test_a_quote_longer_than_a_page_goes_on_over_the_next(tmp_path, line):
+    markdown_to_pdf("Before.\n\n" + "\n".join(f"> {n}: {line}" for n in range(120)) + "\n\nAfter.\n", str(tmp_path / "r.pdf"), title="t")
+    pages = [page.extract_text() for page in pypdf.PdfReader(tmp_path / "r.pdf").pages]
+    text = " ".join(" ".join(pages).split())
+    assert len(pages) > 1 and "Before." in pages[0] and "After." in pages[-1]
+    assert [int(n) for n in re.findall(r"(\d+): (?:A bound|Words)", text)] == list(range(120))
+
+
+def test_a_long_quote_starts_with_its_first_line(tmp_path):
+    quote = "\n".join(f"> {n}: Words of a long quotation." for n in range(120))
+    seen = set()
+    for above in range(20, 40):                                     # it starts lower and lower on the first page
+        markdown_to_pdf("Before.\n\n" * above + quote + "\n", str(tmp_path / "r.pdf"), title="t")
+        first = pypdf.PdfReader(tmp_path / "r.pdf").pages[0]
+        card, words = b".945098 .909804 .839216 rg" in first.get_contents().get_data(), "quotation" in first.extract_text()
+        assert card == words, f"an empty strip of the card under {above} paragraphs"
+        seen.add(card)
+    assert seen == {True, False}
+
+
+def test_a_quote_that_fits_on_a_page_is_not_split(tmp_path):
+    lines = "\n".join(f"> {n}: $x_{{{n}}}$ holds." for n in range(20))
+    markdown_to_pdf("Words.\n\n" * 25 + lines + "\n", str(tmp_path / "r.pdf"), title="t")
+    [first, second] = [page.extract_text() for page in pypdf.PdfReader(tmp_path / "r.pdf").pages]
+    assert "holds" not in first and second.count("holds") == 20
+
+
+def test_a_glyph_of_a_font_with_quadratic_outlines_is_drawn(tmp_path):
+    from reportlab.lib.styles import ParagraphStyle
+
+    from argus.formulas import mask
+    from argus.pdf_formulas import Drawn
+    text, problems = _read("A launch $\\text{\U0001f680}_1$ in a formula.\n", tmp_path / "r.pdf")
+    assert problems == [] and "in a formula." in text
+    [formula] = mask(r"$x_1$")[1]
+    drawn, path = Drawn(formula, ParagraphStyle("s"), 400), []
+
+    class Path:
+        def __getattr__(self, name):
+            return lambda *at: path.append((name, *at))
+
+    drawn._glyphs = {"g": "M0 0 Q30 60 60 0 L60 -9 Z"}
+    drawn._glyph(Path(), {"x": "100", "href": "#g"})
+    assert path == [("moveTo", 100, 0), ("curveTo", 120, 40, 140, 40, 160, 0), ("lineTo", 160, -9), ("close",)]
+
+
 def test_a_formula_broken_over_lines_keeps_every_symbol(tmp_path):
     def curves(times: int) -> int:
         markdown_to_pdf("$$" + r"\alpha + \beta = " * times + "0$$\n", str(tmp_path / "r.pdf"), title="t")

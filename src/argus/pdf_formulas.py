@@ -81,9 +81,14 @@ class Drawn:
         dx, dy, scale = float(use.get("x") or 0), float(use.get("y") or 0), 1.0
         if move := use.get("transform"):                        # "translate(x y) scale(s)"
             dx, dy, scale = (_numbers(move) + [1.0])[:3]
-        for command, points in re.findall(r"([MLCZ])([^MLCZ]*)", self._glyphs[use.get("href")[1:]]):
+        x = y = 0.0
+        for command, points in re.findall(r"([MLCQZ])([^MLCQZ]*)", self._glyphs[use.get("href")[1:]]):
             at = [dx + n * scale if k % 2 == 0 else dy + n * scale for k, n in enumerate(_numbers(points))]
-            {"M": path.moveTo, "L": path.lineTo, "C": path.curveTo, "Z": path.close}[command](*at)
+            if command == "Q":                                  # an emoji's: written as the cubic curve it equals
+                bx, by, *end = at
+                at = [x + (bx - x) * 2 / 3, y + (by - y) * 2 / 3, end[0] + (bx - end[0]) * 2 / 3, end[1] + (by - end[1]) * 2 / 3, *end]
+            {"M": path.moveTo, "L": path.lineTo, "C": path.curveTo, "Q": path.curveTo, "Z": path.close}[command](*at)
+            x, y = at[-2:] or (x, y)
 
     def latex(self, text_object) -> None:
         """Its LaTeX where it stands, invisible and as wide as it is."""

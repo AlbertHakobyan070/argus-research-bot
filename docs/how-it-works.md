@@ -91,7 +91,8 @@ that finds, rewrites, masks and shortens them.
   readable as its LaTeX.
 - **Older reports.** Asking for a finished report's files (`/report`, or **Send to
   chat** in the console) first brings its `report.md` to the same form and draws
-  the formulas in `report.pdf`.
+  the formulas in `report.pdf`. Whatever fails there is said, and the files go out
+  as they are.
 
 Not covered: in a PDF, a formula inside a line of text, a scanned page, and maths
 fonts under names of the publisher's own; on a web page, MathML without its LaTeX;

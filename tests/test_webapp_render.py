@@ -135,9 +135,15 @@ def test_a_formula_keeps_the_punctuation_beside_it_on_its_line():
 
 
 def test_a_formula_carries_no_markup_into_the_page():
-    out = render.render_report("So $x_1 <img src=x onerror=alert(1)>$ and $$\\href{javascript:alert(2)}{y} </span><b>$$ [1].")
+    out = render.render_report("So $\\eta <img src=x onerror=alert(1)>$ and $$\\href{javascript:alert(2)}{y} </span><b>$$ [1].")
     assert "<img" not in out and "<b>" not in out and out.count("</span>") == 4      # 2 formulas, the citation, its column
-    assert "x_1 &lt;img src=x onerror=alert(1)&gt;</span>" in out
+    assert "\\eta &lt;img src=x onerror=alert(1)&gt;</span>" in out
+
+
+def test_an_attribute_keeps_its_text():
+    out = render.render_report('<a href="#$x_1$" title="On $y_1$">Go</a> to $z_1$.\n\n[a paper][p]\n\n[p]: https://a.example "The \\(k_1\\) paper"\n')
+    assert '<a href="#$x_1$" title="On $y_1$" rel="noopener noreferrer">Go</a> to <span class="tex-nb"><span class="tex">z_1</span>.</span>' in out
+    assert '<a href="https://a.example" title="The $k_1$ paper" rel="noopener noreferrer">a paper</a>' in out
 
 
 def test_a_page_quote_keeps_its_text_and_marks_its_formulas():
@@ -162,6 +168,30 @@ def test_the_console_draws_with_the_vendored_katex():
     [folder] = re.findall(r'KATEX = "/static/([^"]+)"', common)
     for name in re.findall(r"\$\{KATEX\}([\w.]+)", common):
         assert (server.STATIC_DIR / folder / name).is_file(), name
+
+
+def test_a_formula_stays_readable_when_the_renderer_breaks():
+    """Refused LaTeX stays LaTeX and the others are drawn; any other error is thrown, and nothing is left empty."""
+    got = _node("""
+        const element = (tex) => ({ textContent: tex, classes: ["tex"], querySelectorAll: () => [],
+                                    classList: { contains: () => false, add(c) { this.of.classes.push(c); } } });
+        const els = ["bad", "good", "broken", "last"].map(element);
+        for (const el of els) el.classList.of = el;
+        class ParseError extends Error {}
+        globalThis.window = { katex: { ParseError, render(tex, el) {
+          el.textContent = "";
+          if (tex === "bad") throw new ParseError("no");
+          if (tex === "broken") throw new TypeError("a bug");
+          el.textContent = `drawn ${tex}`;
+        } } };
+        const loaded = (tag) => { const el = { remove() {} }; setTimeout(() => el.onload()); return el; };
+        globalThis.document = { createElement: loaded, head: { append() {} } };
+        const m = await import(process.argv[1]);
+        let error = null;
+        try { await m.drawFormulas({ querySelectorAll: () => els }); } catch (e) { error = String(e); }
+        process.stdout.write(JSON.stringify({ error, shown: els.map((el) => el.textContent), raw: els[0].classes }));
+    """, (server.STATIC_DIR / "views" / "common.js").as_uri())
+    assert got == {"error": "TypeError: a bug", "shown": ["bad", "drawn good", "broken", "last"], "raw": ["tex", "tex-raw"]}
 
 
 # --- the report header follows the report's banners (final review I2) -------

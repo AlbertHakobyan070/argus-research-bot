@@ -105,7 +105,8 @@ def sanitise(fragment: str) -> str:
 
 
 def _put(out: str, found: list[Formula]) -> str:
-    """HTML with its formulas back, each an element that holds its LaTeX, escaped."""
+    """HTML with its formulas back, each an element that holds its LaTeX, escaped; inside a tag, as the text has it."""
+    out = re.sub("<[^<>]*>", lambda tag: unmask(tag[0], found, lambda f: html.escape(f.raw)), out)
     out = unmask(out, found, lambda f: f'<span class="tex{" tex-d" if f.display else ""}">{html.escape(f.tex)}</span>')
     return _BESIDE.sub(lambda m: f'<span class="tex-nb">{m[0]}</span>' if m[1] or m[2] else m[0], out)
 

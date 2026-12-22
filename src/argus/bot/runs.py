@@ -1436,17 +1436,23 @@ async def _rich_report(h: RunHandle, md_path: Path) -> None:
 
 async def _send_report(h: RunHandle, paths: dict) -> None:
     """The report in the chat: the rich message, then its files, an older
-    report's formulas first written and drawn as a new one's are."""
-    problems = await asyncio.to_thread(refresh_report, Path(paths["folder"]), title=h.topic, pdf=bool(paths.get("pdf")))
+    report's formulas first written and drawn as a new one's are. A failure
+    there is said after the files, which go out all the same."""
+    note = ""
+    try:
+        if problems := await asyncio.to_thread(refresh_report, Path(paths["folder"]), title=h.topic, pdf=bool(paths.get("pdf"))):
+            note = "⚠️ report.pdf shows as source what it could not draw:\n" + "\n".join(problems)
+    except Exception as e:
+        logger.exception("run %s: the report's formulas could not be brought up to date", h.run_id)
+        note = f"⚠️ The report's formulas could not be brought up to date, so its files come as they are: {_cut(str(e), 300)}"
     if paths.get("md") and Path(paths["md"]).exists():
         await _rich_report(h, Path(paths["md"]))
     cap = f"Argus report — folder: `{paths.get('folder', '')}`"
     for key in ("md", "pdf"):
         if paths.get(key) and Path(paths[key]).exists():
             await _send_md_doc(_app.bot, h.chat_id, Path(paths[key]), caption=cap)
-    if problems:
-        await _safe_send(_app.bot, h.chat_id, "⚠️ report.pdf shows as source what it could not draw:\n"
-                         + "\n".join(problems), parse_mode=None)
+    if note:
+        await _safe_send(_app.bot, h.chat_id, note, parse_mode=None)
 
 
 async def resend_report(row: dict, *, chat_id: int) -> Outcome:

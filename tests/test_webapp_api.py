@@ -383,15 +383,15 @@ async def test_send_names_a_formula_the_pdf_shows_as_source(client, app, fake):
     assert body["sent"] == ["report.pdf"] and "nosuchcommand" in body["message"]
 
 
-async def test_send_that_cannot_draw_the_formulas_says_why_and_sends_nothing(client, app, fake, monkeypatch):
+async def test_send_that_cannot_draw_the_formulas_says_why_and_sends_the_files_as_they_are(client, app, fake, monkeypatch):
     def locked(*a, **k):
         raise PermissionError("report.pdf could not be replaced, it may be open in another program")
 
     _report(app, fake, md=("report.md", "So $x^2$.\n"), pdf=("report.pdf", b"%PDF-1.4 old"))
     monkeypatch.setattr(api, "refresh_report", locked)
-    body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["md", "pdf"]}), 500)
-    assert body["error"]["code"] == "refresh_failed" and "open in another program" in body["error"]["message"]
-    assert app[api.DEPS].bot.documents == []
+    body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["md", "pdf"]}))
+    assert body["sent"] == ["report.md", "report.pdf"] and "open in another program" in body["message"]
+    assert [d["data"] for d in app[api.DEPS].bot.documents] == [b"So $x^2$.\n", b"%PDF-1.4 old"]
 
 
 @pytest.mark.parametrize("payload", [{}, {"what": []}, {"what": "md"}, {"what": ["md", "metadata"]}])

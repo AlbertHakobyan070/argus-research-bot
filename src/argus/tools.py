@@ -18,6 +18,7 @@ gives us isolation + lets us time-bound them.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -27,7 +28,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,7 +36,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from .formulas import PLACEHOLDER, autoformat, mask
+from .formulas import PLACEHOLDER, Formula, autoformat, mask
 
 logger = logging.getLogger("argus.tools")
 
@@ -350,17 +351,19 @@ def markdown_to_pdf(md_text: str, pdf_path: str, *, title: str = "") -> list[str
     return _render_pdf_reportlab(md_text, pdf_path, title=title)
 
 
-_DRAWN = "formulas drawn"           # the keywords of a PDF whose formulas are
+def _drawn(found: Sequence[Formula]) -> str:
+    """The keywords of a PDF that has these formulas drawn."""
+    return "formulas drawn " + hashlib.sha256("\n".join(f.tex for f in found).encode()).hexdigest()[:12]
 
 
-def _has_drawn_formulas(pdf_path: Path) -> bool:
-    """Was this PDF rendered with its formulas drawn? One that pypdf cannot read was not."""
+def _keywords(pdf_path: Path) -> str | None:
+    """A PDF's keywords. One that pypdf cannot read has none."""
     import pypdf
     try:
         meta = pypdf.PdfReader(pdf_path).metadata
     except pypdf.errors.PyPdfError:
-        return False
-    return meta is not None and meta.keywords == _DRAWN
+        return None
+    return meta and meta.keywords
 
 
 @contextmanager
@@ -383,7 +386,7 @@ def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
     canonical form in report.md, where nothing else changes, and with ``pdf`` drawn in
     report.pdf, which is rendered anew unless it has them. A report without a formula
     keeps its files. Returns what the PDF could not draw (``markdown_to_pdf``); a
-    failure is raised, and leaves the old files whole.
+    failure is raised, and leaves the file it concerns whole.
     """
     md_path, pdf_path = folder / "report.md", folder / "report.pdf"
     if not md_path.exists():
@@ -391,16 +394,15 @@ def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
     saved = md_path.read_bytes().decode("utf-8")
     text = saved.replace("\r\n", "\n")
     fresh = autoformat(text)
-    if not mask(fresh)[1]:
+    if not (found := mask(fresh)[1]):
         return []
-    problems: list[str] = []
-    if pdf and pdf_path.exists() and (fresh != text or not _has_drawn_formulas(pdf_path)):
-        with _replacing(pdf_path) as new:
-            problems = markdown_to_pdf(fresh, str(new), title=title)
-    if fresh != text:
+    if fresh != text:                   # at once: rendering takes seconds, and an edit made meanwhile stays
         with _replacing(md_path) as new:
             new.write_text(fresh, encoding="utf-8", newline="\r\n" if "\r\n" in saved else "\n")
-    return problems
+    if not pdf or not pdf_path.exists() or _keywords(pdf_path) == _drawn(found):
+        return []
+    with _replacing(pdf_path) as new:
+        return markdown_to_pdf(fresh, str(new), title=title)
 
 
 # ---------------------------------------------------------------------------
@@ -697,11 +699,14 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         the old per-line paragraph rendering, which fragmented a single
         callout into loose disconnected lines."""
         para = prose("<br/>\n".join(lines_html), card_text, content_width - 28)
-        tbl = Table([[para]], colWidths=[content_width - 6])
+        room = PAGE_H - 2 * MARGIN - 18                         # a page's, less the card's padding
+        tbl = Table([[para]], colWidths=[content_width - 6],
+                    splitInRow=int(para.wrap(content_width - 28, room)[1] > room))      # only where no page holds it
         tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), fill),
             ("BOX", (0, 0), (-1, -1), 0.6, border),
             ("LINEBEFORE", (0, 0), (0, -1), 3, accent),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),                # a split that leaves the page no line is none
             ("TOPPADDING", (0, 0), (-1, -1), 9),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
             ("LEFTPADDING", (0, 0), (-1, -1), 13),
@@ -751,7 +756,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         title=title or "Argus report",
         author="Argus (coding-app)",
         subject=f"Research report: {title or 'report'}",
-        keywords=_DRAWN if found else "",
+        keywords=_drawn(found) if found else "",
     )
     text_frame = Frame(
         MARGIN, MARGIN, content_width, PAGE_H - 2 * MARGIN,

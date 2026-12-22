@@ -377,9 +377,10 @@ ranking, so your own materials always make it into the report.
 Sends a run's report again: the message, `report.md` and `report.pdf`. A report
 from before Argus drew formulas is brought up to date first: in `report.md` its
 formulas are rewritten as `$…$` and `$$…$$` (nothing else changes, so your own
-edits stay), and `report.pdf` is rendered again with the formulas drawn. The
-console's **Send to chat** does the same. If the PDF is open in a program that
-locks it, Argus says so and changes nothing: close it and ask again.
+edits stay), and `report.pdf` is rendered again with the formulas drawn. That is
+also how a formula you add to `report.md` gets into the PDF. The console's
+**Send to chat** does the same. If the PDF is open in a program that locks it,
+Argus says so and sends it as it is: close it and ask again.
 
 ### `/cancel [run-id|all]`
 Stop a run. A run that is working **finishes its current step**, saves its
@@ -426,8 +427,8 @@ page does the same, one change at a time, and lists the fetchers.
   MarkItDown.
 - `uv pip install -e ".[ocr]"` — the displayed formulas of PDFs as LaTeX: a
   PDF's text has them only as loose letters, so a small model reads them from
-  the page's picture (CPU only, up to a minute per PDF). The first PDF downloads
-  the model, about 120 MB.
+  the page's picture (CPU only, up to a minute per PDF). The first formula found
+  downloads the model, about 120 MB.
 - Jina Reader needs nothing; keyless it is rate-limited, so Argus spaces its
   requests — a `JINA_API_KEY` in `.env` lifts that.
 
