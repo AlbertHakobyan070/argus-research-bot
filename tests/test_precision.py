@@ -37,6 +37,13 @@ def test_a_list_item_is_reported_without_its_marker():
         "The model has 7 billion parameters."]
 
 
+def test_a_formula_is_no_amount_and_its_indices_no_figures():
+    md = (r"The encoder $K$ maps $x_{1}^{2}$ to $\mathbb{R}^{d}$. The rate is set to $\beta = 0.9$ here. "
+          r"It holds for $x \geq 0$. Accuracy reaches $95\%$ there. The run cost $12 in total.")
+    assert scan(md) == [r"The rate is set to $\beta = 0.9$ here.", r"Accuracy reaches $95\%$ there.",
+                        "The run cost $12 in total."]
+
+
 FETCHED = [{"url": "https://a.example/p", "title": "A"}, {"url": "https://b.example/p", "title": "B"}]
 BRIEF = {"sub_questions": [{"q": "What is X?", "kind": "web"}], "summary": "s"}
 BODY = "X shipped in 2024 to 3 regions. X is a graph runtime [1]. X pauses at interrupts [2]."

@@ -54,6 +54,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 
 from .. import llm, quarantine
+from ..formulas import autoformat, clip
 from . import run_config
 from .assemble import (ANALYSIS_SECTION, CITE_RE, assemble_draft, normalize_cite_markers, strip_duplicate_heading,
                        strip_fences, strip_footnote_definitions)
@@ -90,7 +91,12 @@ Rules:
    evidence.
 4. Where sources conflict, present both sides with their citations.
 5. Write tight, information-dense prose. ### sub-headings allowed.
-6. Output RAW MARKDOWN for the section BODY ONLY. Do NOT start with a
+6. Show a formula the section rests on (a definition, an objective, an
+   estimator, a bound) instead of describing it: from the notes, in LaTeX,
+   $…$ inside a sentence or $$…$$ on a line of its own for a main one,
+   cited like any claim, its symbols explained. No \\tag, no \\label, and
+   never a formula the notes do not give.
+7. Output RAW MARKDOWN for the section BODY ONLY. Do NOT start with a
    heading, title, or bolded restatement of the section name — it is
    rendered separately; begin directly with the first sentence of
    prose. No JSON, no code fences, no Sources list (added
@@ -108,13 +114,17 @@ Rules:
 3. Write the findings as short paragraphs or a numbered list, each point
    1-2 sentences with its citations. No headings (added automatically), no
    summary paragraph, no Sources section (added automatically).
-4. Output RAW MARKDOWN only — no JSON, no code fences.
+4. Show a formula the answer rests on instead of describing it: from the
+   notes, in LaTeX, $…$ inside a sentence or $$…$$ on a line of its own,
+   cited like any claim, its symbols explained. Never one the notes do not
+   give.
+5. Output RAW MARKDOWN only — no JSON, no code fences.
 """
 
 TLDR_SYSTEM = """Write a single short paragraph (80-400 chars) answering
 the user's question from the evidence notes only. Cite with [n] inline
-(n = source id). If the evidence can't answer, say so plainly. Output
-raw text only."""
+(n = source id). Write a formula in LaTeX between $ signs. If the
+evidence can't answer, say so plainly. Output raw text only."""
 
 EXTRACT_SYSTEM = """Extract the factual findings from ONE section of a
 research report. A finding = one claim with the source ids it cites.
@@ -127,7 +137,8 @@ Rules:
 - claim: the fact, condensed from the section — never invented.
 - sentence: the section's own sentence (or adjacent sentences) stating
   it, copied VERBATIM with its [n] markers: character for character, no
-  rewording, no shortening.
+  rewording, no shortening. A formula between $ signs is copied too (in
+  JSON every backslash is doubled).
 - source_ids: the [n] numbers cited by that sentence.
 - Skip sentences with no citation.
 """
@@ -246,7 +257,7 @@ def extract_findings(title: str, md: str, fetched: list[dict], *, engines, rnd: 
         if not ids:
             continue
         confidence = fd.get("confidence") if fd.get("confidence") in ("high", "medium", "low") else "medium"
-        out.append({"claim": claim[:600], "citation_urls": [by_id[i] for i in ids if by_id.get(i)],
+        out.append({"claim": clip(autoformat(claim), 600), "citation_urls": [by_id[i] for i in ids if by_id.get(i)],
                     "confidence": confidence, "section": title, "source_ids": ids, "sentence": sentence,
                     "status": "kept"})
     return out, [r.model_dump() for r in res.records], []
@@ -368,8 +379,8 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
         logger.warning("compose.section skipped for %r (%s)", title, e)
         return None, [a.model_dump() for a in e.attempts], [*lines, f"[r{ctx.rnd}] skip: compose.section {title} ({e})"]
     records = [r.model_dump() for r in res.records]
-    md, defs = strip_footnote_definitions(normalize_cite_markers(strip_duplicate_heading(strip_fences(res.text),
-                                                                                          title)))
+    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(
+        strip_duplicate_heading(strip_fences(res.text), title))))
     md = md.strip()
     if len(md) < _MIN_CHARS:
         records[-1].update(ok=False, error="empty reply")
@@ -483,7 +494,7 @@ def _flat_body(text: str) -> tuple[str, list[int]]:
     footnote definitions (and their ids), at least as long as a section's and
     no JSON object — bare, or behind a leading ```json fence line, closed or
     not (either is retried, then the role raises)."""
-    md, defs = strip_footnote_definitions(normalize_cite_markers(strip_fences(text)))
+    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(strip_fences(text))))
     md = md.strip()
     if len(md) < _MIN_CHARS:
         raise ValueError(f"a {len(md)}-char reply is no report body (at least {_MIN_CHARS})")

@@ -40,6 +40,7 @@ from langgraph.runtime import Runtime
 
 from .. import llm
 from ..engines.registry import family
+from ..formulas import clip
 from . import precision, run_config
 from .assemble import ANALYSIS_SECTION
 from .jsonx import parse_json_obj
@@ -68,6 +69,8 @@ Flag a finding when:
   conflict).
 
 Be strict but fair: condensed wording is fine, invented specifics are
+not. A formula is supported by the same formula in another notation
+(LaTeX, Unicode, renamed symbols); one with another term, sign or index is
 not. Judge only the findings listed. Return ONLY JSON:
 {"flagged": [{"id": "f2", "reason": "short reason"}, ...],
  "notes": ["actionable note for the writer", ...]}
@@ -177,7 +180,7 @@ def _batch_prompt(batch: list[dict], notes: dict[int, dict]) -> str:
             c = claims[k]
             lines.append(f"   • {c.get('text')}")
             if c.get("quote"):
-                lines.append(f'     quote: "{str(c["quote"])[:_QUOTE_CHARS]}"')
+                lines.append(f'     quote: "{clip(str(c["quote"]), _QUOTE_CHARS)}"')
     return "\n".join([*lines, "", "Return the audit JSON."])
 
 

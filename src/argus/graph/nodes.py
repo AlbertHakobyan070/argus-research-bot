@@ -19,6 +19,7 @@ from langgraph.runtime import Runtime
 from .. import llm, quarantine
 from ..citations import SourceRegistry, sanitize_report, verify_citations
 from ..engines.registry import summarize_calls
+from ..formulas import autoformat
 from ..sources_block import sanitize_sources_block
 from ..tools import markdown_to_pdf
 from . import calc, precision, run_config
@@ -220,7 +221,7 @@ def report_builder_node(state: ArgusState) -> dict:
 
     def render() -> str:
         notes = render_degradation_notes([*(state.get("errors") or []), *new_errors], rnd)
-        return content.rstrip() + ("\n\n" + notes if notes else "") + footer + appendix
+        return autoformat(content.rstrip() + ("\n\n" + notes if notes else "") + footer + appendix)
 
     # 4. the files
     md_text = render()
@@ -395,7 +396,8 @@ def extend_prep_node(state: ArgusState) -> dict:
 # ---------------------------------------------------------------------------
 
 QUICK_SYSTEM = ("You are Argus, a research assistant. Answer the user's question "
-                "concisely and accurately. If you don't know, say so. No fake citations.")
+                "concisely and accurately. If you don't know, say so. No fake citations. "
+                "Write formulas in LaTeX: $…$ inside a sentence, $$…$$ on a line of its own.")
 
 
 def quick_answer_node(state: ArgusState) -> dict:
@@ -405,10 +407,11 @@ def quick_answer_node(state: ArgusState) -> dict:
     res = llm.complete("quick.answer", [SystemMessage(content=QUICK_SYSTEM),
                                         HumanMessage(content=state["user_request"][:4000])],
                        engines=rc.engines, temperature=0.3, max_tokens=600)
+    answer = autoformat(res.text)
     return {
-        "quick_answer": res.text,
+        "quick_answer": answer,
         "model_calls": [r.model_dump() for r in res.records],
-        "messages": [{"role": "assistant", "content": res.text}],
+        "messages": [{"role": "assistant", "content": answer}],
     }
 
 

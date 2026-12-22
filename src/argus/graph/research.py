@@ -511,6 +511,11 @@ Extract the evidence THIS text actually contains:
 - claims: up to 5 atomic factual claims RELEVANT to the question. Each
   claim needs a short supporting quote copied VERBATIM from the text
   (<= 200 chars). Skip claims the text does not directly support.
+- formulas: when the text gives a formula the question rests on (a
+  definition, an objective, an estimator, a bound, an update rule), give
+  it a claim of its own: what it is, the WHOLE formula in LaTeX between
+  $ signs, what its symbols mean. Copy it into the quote as the text has
+  it. In JSON every backslash is doubled: "$\\\\frac{a}{b}$".
 - relevance: 0-5 — how useful this document is for the sub-questions
   (0 = off-topic, 5 = directly answers one or more).
 - stance: does the document "supports" the mainstream framing of the
@@ -610,7 +615,7 @@ def digest_one(item: dict, source_id: int, brief: ResearchBrief, user_request: s
         try:
             res = llm.complete("research.digest", [SystemMessage(content=DIGEST_SYSTEM),
                                                    HumanMessage(content=human[:12000])],
-                               engines=rc.engines, temperature=0.1, max_tokens=900, validate=_digest_reply,
+                               engines=rc.engines, temperature=0.1, max_tokens=1400, validate=_digest_reply,
                                item=label)
         except llm.EngineSkipped as e:
             calls += [a.model_dump() for a in e.attempts]
