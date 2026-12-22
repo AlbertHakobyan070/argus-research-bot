@@ -711,7 +711,7 @@ async def _answer(h: RunHandle, text: str) -> None:
                 logger.warning("run %s: the rich answer could not be sent: %s: %s", h.run_id, type(e).__name__, e)
                 await tgx.notice_once(_app.bot, h.chat_id, "rich-error", f"⚠️ The rich answer message could not be "
                                       f"sent ({type(e).__name__}: {_cut(str(e), 80)}), so the answer comes as text.")
-    await _say(h, text, mode=ParseMode.MARKDOWN)
+    await _say(h, rich.answer_md(text), mode=ParseMode.MARKDOWN)
 
 
 async def _drained(h: RunHandle, reason: str) -> None:

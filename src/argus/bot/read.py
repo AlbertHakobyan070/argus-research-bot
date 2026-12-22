@@ -40,12 +40,13 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 from .. import llm
 from ..config import get_settings
 from ..engines import fetchers, registry
+from ..formulas import autoformat
 from ..graph import anchors
 from ..graph.run_config import FREE_FETCH_CHAIN, FetchConfig
 from ..graph.state import DEFAULT_LENGTH
 from ..media import detect_platform, extract_urls
 from . import rich, runs, tgx
-from .common import _allowed, _md_escape, _safe_send, _send_md_doc
+from .common import _allowed, _safe_send, _send_md_doc
 
 logger = logging.getLogger("argus.bot")
 
@@ -63,7 +64,8 @@ SYSTEM = """You read web pages for the user and answer from them.
 - Cite the page each statement comes from as [n], the page's number below.
 - Keep numbers, names, versions and dates exactly as the pages give them.
 - No question: summarise. What it is, the key points, notable facts or numbers, and anything a reader should check (a date, a version, a claim).
-- Markdown, at most about 350 words. No preamble and no closing offer."""
+- Markdown, at most about 350 words. No preamble and no closing offer.
+- Write formulas in LaTeX: $…$ inside a sentence, $$…$$ on a line of its own."""
 
 _pool: dict[str, dict] = {}    # key → {"chat_id", "request", "ts"}
 _reading: set[int] = set()     # chats with a read in progress
@@ -123,12 +125,14 @@ def _slug(text: str) -> str:
 
 
 def _text_file(sources: list[dict], key: str) -> Path:
-    """Every page read, numbered as the answer cites them, in one .md file."""
+    """Every page read, numbered as the answer cites them, in one .md file,
+    formulas in ``$…$`` and ``$$…$$``."""
     folder = Path(tempfile.gettempdir()) / "argus_read"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{_slug(sources[0].get('title') or sources[0]['url'])}-{key}.md"
-    path.write_text("\n\n".join(f"# [{i}] {s.get('title') or s['url']}\n\n> {s['url']}\n\n{(s.get('text') or '').strip()}"
-                                for i, s in enumerate(sources, 1)), encoding="utf-8")
+    path.write_text("\n\n".join(
+        f"# [{i}] {s.get('title') or s['url']}\n\n> {s['url']}\n\n{autoformat((s.get('text') or '').strip())}"
+        for i, s in enumerate(sources, 1)), encoding="utf-8")
     return path
 
 
@@ -150,7 +154,7 @@ async def _send_answer(bot, chat_id: int, md: str, keyboard: InlineKeyboardMarku
             if tgx.refused(e):
                 await tgx.notice_once(bot, chat_id, "rich-answer", "ℹ️ Telegram refused the rich answer message, "
                                       "so the answer comes as text.")
-    await _safe_send(bot, chat_id, md, reply_markup=keyboard, parse_mode=ParseMode.MARKDOWN)
+    await _safe_send(bot, chat_id, rich.answer_md(md), reply_markup=keyboard, parse_mode=ParseMode.MARKDOWN)
 
 
 async def read_request(bot, chat_id: int, request: str, *, browser: bool = False) -> None:
@@ -190,9 +194,9 @@ async def read_request(bot, chat_id: int, request: str, *, browser: bool = False
         prompt = (f"QUESTION: {question}" if question else "No question: summarise these pages.") + \
             "\n\nPAGES:\n\n" + _material(sources)
         title = found[0].get("title") or links[0]
-        # Markdown as the /ask answer's (rich.answer_html); a refused rich message falls back to it as is
-        head = f"📖 **{_md_escape(title)}**\n_read via {_via(found) or 'the fetch chain'} · {len(sources)} page(s)_\n\n"
-        cited = "\n\n**Pages**\n" + "\n".join(f"[{i}] {_md_escape(s.get('title') or s['url'])} — {s['url']}"
+        # Markdown as the /ask answer's (rich.answer_html, answer_md)
+        head = f"📖 **{rich.plain_md(title)}**\n_read via {_via(found) or 'the fetch chain'} · {len(sources)} page(s)_\n\n"
+        cited = "\n\n**Pages**\n" + "\n".join(f"[{i}] {rich.plain_md(s.get('title') or s['url'])} — {s['url']}"
                                               for i, s in enumerate(sources, 1))
         try:
             res = await asyncio.to_thread(llm.complete, ROLE, [SystemMessage(content=SYSTEM),

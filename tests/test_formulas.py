@@ -137,6 +137,7 @@ def test_ordinary_text_is_left_alone(text):
     (r"$\mathbb{E}\[Y^2\]$", r"$\mathbb{E}[Y^2]$"),
     (r"so $\displaystyle\sum_i x_i$ holds", r"so $\sum_i x_i$ holds"),
     (r"so $x = 1 \tag{2}$ holds", "so $x = 1$ holds"),
+    (r"so ${\color[rgb]{1,0,0}x_1} + \textcolor{red}{y} \color{blue} > 0$", "so ${x_1} + {y} > 0$"),
 ])
 def test_small_repairs(raw, want):
     assert fmt(raw) == want

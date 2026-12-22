@@ -208,6 +208,7 @@ def _clean(body: str) -> tuple[str, str]:
         tex = re.sub(r"(?<!\\)\\\\(?=[A-Za-z]{2}|\|)", r"\\", tex)
     tex = re.sub(r"(?<!\\)\\([\[\]])", r"\1", tex)                  # brackets escaped as in prose
     tex = re.sub(r"\\label\{[^{}]*\}|\\(?:nonumber|notag)(?![A-Za-z])", "", tex)
+    tex = re.sub(r"\\(?:text)?color(?:\[\w+\])?\s*\{[^{}]*\}", "", tex)   # a page's black is no ink for a dark screen
     tex = _spell_out(tex)
     tex = _NUMBERED.sub(lambda m: f"\\{m[1]}{{{name}}}" if (name := _ENV_NAMES[m[2]]) else "", tex)
     tex = re.sub(r"^\\displaystyle(?![A-Za-z])\s*", "", " ".join(tex.split())).rstrip("\\ ")     # "\$" would escape

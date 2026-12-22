@@ -10,7 +10,8 @@ attribute values listed here, links only with an ``http(s):``, ``mailto:``,
 ``tel:`` or ``#`` target (an unsafe link keeps its text), every other tag
 unwrapped (``thead``/``tbody`` included: rich tables take ``tr`` directly),
 ``<script>``/``<style>`` dropped with their content, all text escaped, and
-each ``[n]`` outside code bold, as the PDF prints it.
+each ``[n]`` outside code bold, as the PDF prints it. Formulas go as Telegram's
+own ``<tg-math>`` and ``<tg-math-block>``, which its apps draw.
 
 A message over a limit is never sent: ``report_html`` falls back to a
 condensed report, then to None, as does ``answer_html``.
@@ -19,15 +20,19 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
+from collections.abc import Sequence
 from html.parser import HTMLParser
 
 import markdown
 from markdown.inlinepatterns import SubstituteTagInlineProcessor
 
+from ..formulas import _BRACES, _GREEK, PLACEHOLDER, Formula, autoformat, mask, unmask
 from ..graph.assemble import CITE_RE
 from ..webapp.render import _DROP_CONTENT, _INVISIBLE, _NO_CITE, _VOID, _Sanitiser
+from .common import _md_escape
 
-MAX_CHARS = 32768       # of text; the whole HTML's len() bounds it
+MAX_CHARS = 32768       # of text, a formula's LaTeX included; tags and link targets are not text
 MAX_BLOCKS = 500
 MAX_DEPTH = 16
 MAX_COLUMNS = 20
@@ -36,10 +41,10 @@ _NUM = re.compile(r"\d{1,4}")
 _CELL = {"colspan": _NUM, "rowspan": _NUM, "align": re.compile("left|center|right"),
          "valign": re.compile("top|middle|bottom")}
 _INLINE = frozenset({"b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "code", "mark", "sub", "sup",
-                     "tg-spoiler", "a", "br"})
+                     "tg-spoiler", "a", "br", "tg-math"})
 TAGS = _INLINE | frozenset({
     "h1", "h2", "h3", "h4", "h5", "h6", "p", "pre", "footer", "hr", "ul", "ol", "li", "blockquote", "cite",
-    "aside", "table", "caption", "tr", "th", "td", "details", "summary"})
+    "aside", "table", "caption", "tr", "th", "td", "details", "summary", "tg-math-block"})
 # tag → {attribute: the pattern its whole value must match; None: a flag, written bare}
 ATTRS: dict[str, dict[str, re.Pattern | None]] = {
     "a": {"href": re.compile(r"(?:https?:|mailto:|tel:|#)\S*", re.IGNORECASE), "name": re.compile(r"[\w.-]+")},
@@ -59,6 +64,7 @@ _MD = markdown.Markdown(**_MD_OPTS)
 _MD.preprocessors.deregister("html_block")
 _MD.inlinePatterns.deregister("html")
 _MD.inlinePatterns.register(SubstituteTagInlineProcessor(r"(?i)<br\s*/?>", "br"), "br", 90)
+_FORMULA = re.compile(rf"{PLACEHOLDER.pattern}([.,;:]+(?=\s|$))?")       # a displayed one's full stop would stand alone
 _NOT_BLOCKS = frozenset({"summary", "caption", "cite", "th", "td"})     # parts of a block (rows count, not cells)
 _LINK = re.compile(r"\[(.*)\]\((\S*)\)")
 _SOURCES = re.compile(r"^## Sources[ \t]*$", re.M)
@@ -69,8 +75,44 @@ _ITEM = re.compile(r"^[ \t]*(\d{1,4})\.[ \t]+(.+?)[ \t]*$", re.M)
 _TOO_LONG = ("<p><i>The full report is too long for one message: it is in the attached "
              "report.md / report.pdf.</i></p>")
 
+# Telegram's apps draw a formula with engines of their own (SwiftMath on an iPhone, tmath on the desktop). Over one
+# command it does not know the iPhone shows the whole formula as LaTeX, and it leaves out a sign typed in Unicode;
+# the desktop prints such a command in red. So a formula goes out in what both know, their tables of December 2026.
+_COMMANDS = {
+    "dots": r"\ldots", "dotsc": r"\ldots", "dotsb": r"\cdots", "dotsm": r"\cdots", "lvert": r"\vert", "rvert": r"\vert",
+    "lVert": r"\Vert", "rVert": r"\Vert", "bm": r"\boldsymbol", "mathscr": r"\mathcal", "operatorname": r"\operatorname",
+    "dbinom": r"\binom", "tbinom": r"\binom", "bigm": r"\big", "Bigm": r"\Big", "coloneqq": ":=", "sharp": r"\#",
+    "underbrace": r"\underline", ":": r"\;"} | dict.fromkeys(
+        "/ tiny scriptsize footnotesize small normalsize large middle boxed mathop mathrel mathbin mathord".split(), "")
+_SIGNS = {c: t + " " * t.startswith("\\") for c, t in zip(
+    "−’′·×÷±≤≥≠≈∼∝∈∞∂∇∑∏∫→…", r"- ' ' \cdot \times \div \pm \leq \geq \neq \approx \sim \propto \in \infty \partial "
+    r"\nabla \sum \prod \int \to \ldots".split(), strict=True)}
+_SIGNS |= {unicodedata.lookup(f"GREEK {'SMALL' if n.islower() else 'CAPITAL'} LETTER {n.upper().replace('BDA', 'DA')}"):
+           f"\\{n} " for n in _GREEK.split() if not n.startswith("var")}
+_NAME = r"\\[A-Za-z]+\*?(?:\{[A-Za-z\\, ]*\})?"
+_STACKED = re.compile(rf"\\(underset|overset|stackrel)\s*({_BRACES})\s*"        # over or under one sign or operator
+                      rf"(?:\{{\s*((?:{_NAME}\s*)+|[^\\{{}}\s])\s*\}}|({_NAME}|[^\\{{}}\s]))")
+
+
+def _tex(tex: str) -> str:
+    """A formula's LaTeX in the commands and signs that both of Telegram's engines draw."""
+    tex = re.sub(r"\\tag\*?\{([^{}]*)\}", r"\\qquad (\1)", tex)
+    tex = re.sub(r"\\\\\s*\[\s*-?[\d.]+\s*[a-z]{2}\s*\]", r"\\\\", tex)                  # a line break's own spacing
+    tex = re.sub(rf"\\begin\{{array\}}\s*{_BRACES}", r"\\begin{matrix}", tex).replace(r"\end{array}", r"\end{matrix}")
+    tex = tex.replace("{gathered}", "{gather}").replace("~", r"\ ")
+    tex = re.sub(rf"\\xrightarrow\s*({_BRACES})", r"\\longrightarrow^\1", tex)
+    tex = _STACKED.sub(lambda m: f"{(m[3] or m[4]).strip()}{'_' if m[1] == 'underset' else '^'}{m[2]}", tex)
+    tex = re.sub(r"\\([A-Za-z]+|.)(\*?)", lambda m: _COMMANDS.get(m[1], f"\\{m[1]}")      # "\alpha*": one name to an iPhone
+                 + " *" * (bool(m[2]) and m[1] != "operatorname"), tex)
+    return re.sub(r"(\\text[a-z]*\{[^{}]*\})|([^\x00-\x7f])",
+                  lambda m: m[1] or _SIGNS.get(m[2], rf"\text{{{m[2]}}}"), tex)
+
 
 class _Rich(_Sanitiser):
+    def __init__(self, found: Sequence[Formula] = ()) -> None:
+        super().__init__()
+        self.found = found
+
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _DROP_CONTENT:
             self.dropping += 1
@@ -99,19 +141,31 @@ class _Rich(_Sanitiser):
         text = html.escape(data)
         if not _NO_CITE.intersection(self.open):
             text = CITE_RE.sub(r"<b>[\1]</b>", text)
-        self.out.append(text)
+        self.out.append(_FORMULA.sub(self._formula, text))
+
+    def _formula(self, m: re.Match) -> str:
+        """A displayed formula is a block, which ends the paragraph it is in; any other,
+        and one in a cell or in formatted text, stays in its line."""
+        n = int(m[1])
+        if n >= len(self.found):                                    # the text's own private-use characters
+            return m[0]
+        tex = html.escape(_tex(self.found[n].tex))
+        if not self.found[n].display or self.open[-1:] not in (["p"], ["li"]):
+            return f"<tg-math>{tex}</tg-math>{m[2] or ''}"
+        block = f"<tg-math-block>{tex}</tg-math-block>"
+        return f"</p>{block}<p>" if self.open[-1] == "p" else block
 
 
 class _Measure(HTMLParser):
     """Counts blocks as the Bot API does: every element but the inline ones
     and a block's parts (``_NOT_BLOCKS``), plus the implicit paragraph that
     holds a list item's text (every ``li`` counts 2) and the text of a
-    blockquote or details of its own; nesting over all elements; a row's
-    columns with their colspans."""
+    blockquote or details of its own, or after a formula block; nesting over
+    all elements; a row's columns with their colspans."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.blocks = self.deepest = self.columns = self.row = 0
+        self.chars = self.blocks = self.deepest = self.columns = self.row = 0
         self.open: list[list] = []          # [tag, its own text's paragraph still uncounted]
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -131,8 +185,11 @@ class _Measure(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag not in _VOID:
             self.open.pop()
+        if tag == "tg-math-block" and self.open:
+            self.open[-1][1] = True
 
     def handle_data(self, data: str) -> None:
+        self.chars += len(data)
         if data.strip():
             self._own_text()
 
@@ -149,14 +206,15 @@ def fits(doc: str) -> bool:
     m = _Measure()
     m.feed(doc)
     m.close()
-    return (len(doc) <= MAX_CHARS and m.blocks <= MAX_BLOCKS and m.deepest <= MAX_DEPTH
+    return (m.chars <= MAX_CHARS and m.blocks <= MAX_BLOCKS and m.deepest <= MAX_DEPTH
             and m.columns <= MAX_COLUMNS)
 
 
 def md_to_rich_html(md: str) -> str:
-    parser = _Rich()
-    parser.feed(_MD.reset().convert(md))
-    return parser.result().strip()
+    masked, found = mask(autoformat(md))
+    parser = _Rich(found)
+    parser.feed(_MD.reset().convert(masked))
+    return re.sub(r"<p>\s*</p>", "", parser.result()).strip()       # what a formula block left of its paragraph
 
 
 def _source(text: str) -> str:
@@ -164,7 +222,8 @@ def _source(text: str) -> str:
     title is a page's own and always text (MDN's read ``<style>: …``); the
     sanitiser checks the href (unsafe: the title unlinked) and bolds ``[n]``."""
     title, url = m.groups() if (m := _LINK.fullmatch(text)) else (text, "")
-    parser = _Rich()
+    title, found = mask(autoformat(title))
+    parser = _Rich(found)
     parser.feed(f'<a href="{html.escape(url)}">{html.escape(title)}</a>')
     return parser.result()
 
@@ -204,3 +263,17 @@ def answer_html(md: str) -> str | None:
     """A /ask answer as a rich message; None when empty or over a limit."""
     doc = md_to_rich_html(md)
     return doc if doc and fits(doc) else None
+
+
+def answer_md(md: str) -> str:
+    """The Markdown message an answer falls back to: its formulas as LaTeX, whose
+    ``_`` and ``*`` format nothing."""
+    masked, found = mask(autoformat(md))
+    return unmask(masked, found, lambda f: _md_escape(f.raw))
+
+
+def plain_md(text: str) -> str:
+    """A page's title as an answer's Markdown: nothing in it formats, its formulas
+    stay formulas."""
+    masked, found = mask(autoformat(text))
+    return unmask(_md_escape(masked), found)
