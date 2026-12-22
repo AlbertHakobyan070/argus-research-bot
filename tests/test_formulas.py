@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from argus.formulas import autoformat, clip, mask, unmask
+from argus.formulas import autoformat, clip, displayed, mask, unmask
 from argus.graph.research import QuoteIndex, quote_verified
 
 
@@ -225,6 +225,19 @@ def test_brackets_in_a_formula_never_look_like_a_citation(raw, want):
 
 
 # --- mask, clip ---------------------------------------------------------------------------------------------------
+
+def test_displayed_gives_each_formula_as_written_and_the_words_around_it():
+    far = " ".join(f"w{i}" for i in range(50))
+    md = (f"{far} so that $q(z)$ is\n\n\\[z = \\mu\n + \\sigma\\]\n\nwhere $\\mu$ is the mean. {far}\n\n$a = b + 1$ [3]\n\n"
+          "Then `$$x = 1$$` is code, $c = d$ stands in its line and\n\n$k$\n\nis no more than a letter.")
+    first, second = displayed(md)
+    assert first == ("\\[z = \\mu\n + \\sigma\\]",
+                     " ".join(f"w{i}" for i in range(34, 50)) + " so that $q(z)$ is \\[z = \\mu + \\sigma\\] "
+                     "where $\\mu$ is the mean. w0 w1 w2 w3 w4 w5 w6")
+    assert second[0] == "$a = b + 1$" and second[1].endswith(
+        "w49 $a = b + 1$ [3] Then `$$x = 1$$` is code, $c = d$ stands in its line")
+    assert displayed("no formula, $5 and $6") == [] and displayed("") == []
+
 
 def test_mask_and_unmask_round_trip():
     md = "Let \\(x_1\\) be:\n\n$$x_1 = 2$$ [3]\n\n`$no$` costs $5."

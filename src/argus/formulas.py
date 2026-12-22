@@ -8,8 +8,9 @@ environment, a formula with no delimiter at all — and repairs what one rendere
 another refuses. A second pass changes nothing, and text without a formula comes back as
 it is: code, links, URLs and amounts of money hold none. ``mask`` swaps each formula for a
 placeholder, so markdown, sentence and citation code never reads LaTeX, and ``unmask``
-puts them back. ``clip`` shortens a text without cutting into a formula. ``fold`` spells
-a formula typed in Unicode (``θ̂₀``) as LaTeX does, for quote verification.
+puts them back. ``clip`` shortens a text without cutting into a formula, ``displayed``
+lists a text's displayed formulas. ``fold`` spells a formula typed in Unicode (``θ̂₀``) as
+LaTeX does, for quote verification.
 
 Pure functions, no I/O, and nothing of the graph package at import (it imports this module).
 """
@@ -261,6 +262,12 @@ def autoformat(md: str) -> str:
     return md
 
 
+def _apart(masked: str, found: list[Formula]) -> str:
+    """``mask``'s text with each formula that is alone on its line a displayed one."""
+    return _ALONE.sub(lambda m: f"{m[1]}{_DISPLAY}{m[2]}{_END} {m[3] or ''}".rstrip()
+                      if any(_SUBSTANTIAL.search(f.tex) for f in found[int(m[2]):int(m[2]) + 1]) else m[0], masked)
+
+
 def _written(md: str) -> str:
     """One pass of ``autoformat``."""
     masked, found = mask(md)
@@ -283,8 +290,7 @@ def _written(md: str) -> str:
 
     cited = [f" {f.cites}" if f.cites else "" for f in found]
     masked = PLACEHOLDER.sub(lambda m: m[0] + "".join(cited[int(m[1]):int(m[1]) + 1]), masked)
-    masked = _ALONE.sub(lambda m: f"{m[1]}{_DISPLAY}{m[2]}{_END} {m[3] or ''}".rstrip()
-                        if any(_SUBSTANTIAL.search(f.tex) for f in found[int(m[2]):int(m[2]) + 1]) else m[0], masked)
+    masked = _apart(masked, found)
     masked = re.sub(rf"({_DISPLAY}\d+{_END})[.,;:]?[ \t]*\n[ \t]*(?=\[\d{{1,3}}\])", r"\1 ", masked)
     out: list[str] = []
     apart = False                                                   # below a displayed formula: a blank line
@@ -332,6 +338,20 @@ def clip(text: str, limit: int) -> str:
     return out
 
 
+def displayed(md: str) -> list[tuple[str, str]]:
+    """Each displayed formula of ``md`` (one alone on its line is one too) as ``md`` writes it, and an
+    excerpt: the formula on one line, between the few words before and after it that say what it is."""
+    masked, found = mask(md)
+    pieces = re.split(f"{_DISPLAY}([0-9]{{1,6}}){_END}", _apart(masked, found))      # text, index, text, …, text
+    out = []
+    for k in range(1, len(pieces), 2):
+        if int(pieces[k]) < len(found):                             # else the text's own private-use characters
+            raw = found[int(pieces[k])].raw
+            words = [*pieces[k - 1].split()[-20:], *raw.split(), *pieces[k + 1].split()[:12]]
+            out.append((raw, unmask(" ".join(words), found)))
+    return out
+
+
 # --- one spelling, for quote verification -----------------------------------------------------------------------------
 
 _MARKS = {"\u0302": "hat", "\u0303": "tilde", "\u0304": "bar", "\u0305": "bar", "\u0307": "dot"}      # θ̂ θ̃ θ̄ θ̅ θ̇
@@ -368,4 +388,4 @@ def fold(text: str) -> str:
     return _LETTERS.sub(_spelled, text)
 
 
-__all__ = ["Formula", "PLACEHOLDER", "autoformat", "clip", "fold", "in_cell", "mask", "unmask"]
+__all__ = ["Formula", "PLACEHOLDER", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "unmask"]

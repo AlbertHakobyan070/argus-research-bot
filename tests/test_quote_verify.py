@@ -360,3 +360,22 @@ def test_the_digest_cuts_a_long_quote_at_a_word_boundary():
     assert LONG.startswith(verbatim) and LONG[len(verbatim)].isspace()
     assert quote_verified(verbatim, idx) is True
     assert _digested_quote("x" * 300) == "x" * 250, "a single token longer than the limit keeps the hard cut"
+
+
+def test_a_digest_reply_has_slots_for_formulas_apart_from_its_claims():
+    """Five facts leave room for a formula, which is its own quote unless the document spells it otherwise."""
+    formulas = [{"says": "The ELBO, a bound on $\\log p(x)$.", "latex": r"\mathcal{L} = \mathbb{E}_q[\log p(x|z)] - D_{KL}(q \| p) \tag{3}"},
+                {"says": "The latent sample", "latex": "\\[\nz = \\mu + \\sigma \\odot \\epsilon\n\\]", "quote": "z = µ + σ ⊙ ε"},
+                {"says": "", "latex": "$$\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}$$", "quote": ""},
+                {"says": "no formula", "latex": ""}, "neither", {"says": "one too many", "latex": "a = b"}]
+    claims = _digest_reply(json.dumps({"relevance": 5, "formulas": formulas,
+                                       "claims": [{"text": f"fact {i}", "quote": "q"} for i in range(6)]}))["claims"]
+    assert [c["text"] for c in claims[:5]] == [f"fact {i}" for i in range(5)]
+    elbo = r"$\mathcal{L} = \mathbb{E}_q[\log p(x|z)] - D_{KL}(q \| p)$"
+    both = r"$\begin{aligned} a &= b \\ c &= d \end{aligned}$"
+    assert [(c["text"], c["quote"]) for c in claims[5:]] == [
+        (rf"The ELBO, a bound on $\log p(x)$: {elbo}", elbo),
+        (r"The latent sample: $z = \mu + \sigma \odot \epsilon$", "z = µ + σ ⊙ ε"), (f"Formula: {both}", both)]
+    page = QuoteIndex(r"the bound \[\mathcal{L}=\mathbb{E}_{q}\left[\log p(x|z)\right]-D_{KL}(q\|p)\tag{3}\] holds")
+    assert quote_verified(claims[5]["quote"], page) is True
+    assert _digest_reply('{"relevance": 1, "claims": [], "formulas": null}')["claims"] == []

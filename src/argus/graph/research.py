@@ -54,7 +54,7 @@ from ..engines import fetchers
 from ..engines.ledger import SpendLedger
 from ..engines.search import run_wave
 from ..engines.urls import canonical_url, domain
-from ..formulas import autoformat, clip, fold
+from ..formulas import autoformat, clip, displayed, fold, mask
 from ..tools import normalize_to_markdown
 from . import run_config
 from .credibility import (CREDIBILITY_FLOOR, authority_prior, credibility_score, note_authority,
@@ -510,12 +510,17 @@ Extract the evidence THIS text actually contains:
 
 - claims: up to 5 atomic factual claims RELEVANT to the question. Each
   claim needs a short supporting quote copied VERBATIM from the text
-  (<= 200 chars). Skip claims the text does not directly support.
-- formulas: when the text gives a formula the question rests on (a
-  definition, an objective, an estimator, a bound, an update rule), give
-  it a claim of its own: what it is, the WHOLE formula in LaTeX between
-  $ signs, what its symbols mean. Copy it into the quote as the text has
-  it. In JSON every backslash is doubled: "$\\\\frac{a}{b}$".
+  (<= 200 chars). Skip claims the text does not directly support. A
+  formula inside a claim stands in LaTeX between $ signs.
+- formulas: apart from the claims, up to 4 formulas the question rests
+  on, the most important first: a definition, an objective, an
+  estimator, a bound, an update rule. The ones listed from the parts
+  left out belong to the text too. "says": what the formula is and what
+  its symbols mean, each symbol between $ signs. "latex": the WHOLE
+  formula copied from the text with every step, or typeset by you if
+  the text has it in plain characters; only then "quote" is that place
+  copied VERBATIM. In JSON every backslash is doubled:
+  "\\\\frac{a}{b}". [] when the text gives none.
 - relevance: 0-5 — how useful this document is for the sub-questions
   (0 = off-topic, 5 = directly answers one or more).
 - stance: does the document "supports" the mainstream framing of the
@@ -533,8 +538,10 @@ Return ONLY JSON:
 {"relevance": 0-5, "stance": "supports|mixed|contradicts|background",
  "source_type": "official_doc|paper|repo|news|blog|forum|other",
  "claims": [{"text": "...", "quote": "...",
-             "confidence": "high|medium|low"}]}
+             "confidence": "high|medium|low"}],
+ "formulas": [{"says": "...", "latex": "...", "quote": ""}]}
 """
+_PROMPT_CHARS = 12_000          # a digest prompt's length, at most
 
 
 def _head_and_middle(text: str, head: int, mid: int) -> str:
@@ -544,25 +551,76 @@ def _head_and_middle(text: str, head: int, mid: int) -> str:
     return text[:head] + "\n\n[... document truncated ...]\n\n" + text[at:at + mid]
 
 
-def _digest_chunks(text: str, research) -> list[str]:
-    """What the digest reads: the whole text when it fits ``head + mid``
-    chars; else ``digest_chunks_long_doc`` equal parts (no more than the
-    length needs), each cut to its head + middle."""
+def _digest_chunks(text: str, research) -> list[tuple[str, str]]:
+    """The text's parts, each with what the digest reads of it: the whole
+    text when it fits ``head + mid`` chars; else ``digest_chunks_long_doc``
+    equal parts (no more than the length needs), each cut to its head +
+    middle."""
     head, mid = research.digest_head_chars, research.digest_mid_chars
     if len(text) <= head + mid:
-        return [text]
+        return [(text, text)]
     k = min(research.digest_chunks_long_doc, math.ceil(len(text) / (head + mid)))
     size = math.ceil(len(text) / k)
-    return [_head_and_middle(text[i * size:(i + 1) * size], head, mid) for i in range(k)]
+    return [(part, _head_and_middle(part, head, mid))
+            for part in (text[i * size:(i + 1) * size] for i in range(k))]
+
+
+def _unread_formulas(text: str, read: str, room: int) -> str:
+    """The displayed formulas of ``text`` that are not in ``read``, what the
+    digest reads of it: each between the words around it, in the text's
+    order, as many as fit ``room`` chars; "" for none. A paper's main
+    formulas often stand between its first pages and its middle.
+    ponytail: the text's order; rank them by the sub-questions if early
+    ones crowd out the main ones."""
+    title = "\n\nDISPLAYED FORMULAS OF THE PARTS LEFT OUT, each with the words around it:"
+    room -= len(title)
+    lines: dict[str, str] = {}
+    for formula, excerpt in displayed(text):
+        line = f"\n- {excerpt}"
+        if formula not in read and formula not in lines and len(line) <= room:
+            lines[formula] = line
+            room -= len(line)
+    return title + "".join(lines.values()) if lines else ""
+
+
+def _in_text(tex: str) -> str:
+    """A formula as a claim's text holds it: without the number of a displayed one."""
+    return "$" + re.sub(r"\s*\\tag\*?\{[^{}]*\}", "", tex).rstrip("\\ ") + "$"
+
+
+def _formula_claim(f: dict) -> dict | None:
+    """One of a reply's formulas as a claim: what it is, then the formula, whatever
+    delimiters it came with. The formula is its own quote unless the model typeset
+    it from plain characters. None for no formula."""
+    tex = " ".join(re.sub(r"\$|(?<!\\)\\[][()]", " ", str(f.get("latex") or "")).split())
+    found = mask(f"$${tex}$$")[1]
+    if not found:
+        return None
+    formula, quote = _in_text(found[0].tex), str(f.get("quote") or "").strip()
+    says = clip(str(f.get("says") or "").strip().rstrip(".:"), 400) or "Formula"
+    return {"text": f"{says}: {formula}", "quote": formula if not quote or "\\" in quote else quote, "confidence": "high"}
+
+
+def _own_formula(formula: str, text: str) -> str:
+    """The text's own formula of which ``formula`` leaves steps out (``a = c`` for its
+    ``a = b = c``), as a claim's text holds it; "" for none."""
+    steps = re.split("[<>≤≥≠=]", _words(formula))
+    for f in sorted(mask(text)[1], key=lambda f: len(f.tex)):
+        rest = iter(re.split("[<>≤≥≠=]", _words(f.raw)))
+        if all(step in rest for step in steps):                 # each whole, in this order
+            return _in_text(f.tex)
+    return ""
 
 
 def _digest_reply(text: str) -> dict:
-    """The validate hook: the reply's JSON, normalised (raises on no JSON). A claim's
-    formulas are written ``$…$``; its quote stays as the page has it. Both are cut
-    between words: a quote ending in a word fragment never verifies."""
+    """The validate hook: the reply's JSON, normalised (raises on no JSON), its formulas
+    as claims after the others. A claim's formulas are written ``$…$``; its quote stays
+    as the page has it. Both are cut between words: a quote ending in a word fragment
+    never verifies."""
     data = parse_json_obj(text, require_any=("relevance", "claims"))
+    formulas = [_formula_claim(f) for f in (data.get("formulas") or [])[:4] if isinstance(f, dict)]
     claims = []
-    for c in (data.get("claims") or [])[:5]:
+    for c in [*(data.get("claims") or [])[:5], *formulas]:
         if not isinstance(c, dict) or not str(c.get("text") or "").strip():
             continue
         conf = c.get("confidence") if c.get("confidence") in ("high", "medium", "low") else "medium"
@@ -604,18 +662,20 @@ def digest_one(item: dict, source_id: int, brief: ResearchBrief, user_request: s
     parts: list[dict] = []
     calls: list[dict] = []
     errors: list[str] = []
-    for n, chunk in enumerate(chunks, 1):
+    for n, (whole, chunk) in enumerate(chunks, 1):
         label = f"{url}#chunk{n}" if len(chunks) > 1 else url
         part = f"Part {n} of {len(chunks)} of the document (each part is read separately).\n" if len(chunks) > 1 else ""
         human = (f"Research question: {user_request}\n"
                  f"Sub-questions this source was gathered for:\n{sub_q_lines}\n\n"
                  f"Document title: {item.get('title') or '(untitled)'}\n"
                  f"Document URL: {url}\n{part}\n"
-                 f"DOCUMENT TEXT:\n{chunk}\n\nReturn the evidence JSON.")
+                 f"DOCUMENT TEXT:\n{chunk}")
+        ask = "\n\nReturn the evidence JSON."
+        human += _unread_formulas(whole, chunk, _PROMPT_CHARS - len(human) - len(ask)) + ask
         try:
             res = llm.complete("research.digest", [SystemMessage(content=DIGEST_SYSTEM),
-                                                   HumanMessage(content=human[:12000])],
-                               engines=rc.engines, temperature=0.1, max_tokens=1400, validate=_digest_reply,
+                                                   HumanMessage(content=human[:_PROMPT_CHARS])],
+                               engines=rc.engines, temperature=0.1, max_tokens=2400, validate=_digest_reply,
                                item=label)
         except llm.EngineSkipped as e:
             calls += [a.model_dump() for a in e.attempts]
@@ -633,7 +693,10 @@ def digest_one(item: dict, source_id: int, brief: ResearchBrief, user_request: s
             key = " ".join(c["text"].lower().split())
             if key not in seen:
                 seen.add(key)
-                claims.append({**c, "quote_verified": quote_verified(c["quote"], idx)})
+                ok, quote = quote_verified(c["quote"], idx), c["quote"]
+                if ok is False and quote[0] == "$" and quote in c["text"] and (own := _own_formula(quote, text)):
+                    c, ok = {**c, "text": c["text"].replace(quote, own), "quote": own}, True
+                claims.append({**c, "quote_verified": ok})
     note = EvidenceNote(
         source_id=source_id, source_url=url, title=item.get("title", ""), sub_qs=tags,
         relevance=best["relevance"], stance=best["stance"], claims=claims, source_type=best["source_type"],

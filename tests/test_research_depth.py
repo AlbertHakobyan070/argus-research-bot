@@ -296,6 +296,69 @@ def test_chunked_digest_merges_the_chunks(facade, tmp_path):
     assert (note["source_type"], note["authority"]) == ("official_doc", 2)
 
 
+def _paper(tmp_path):
+    """~28,000 chars: a formula where the digest reads, one between its head and its middle, 90 after them."""
+    prose = "The encoder and the decoder are trained together on the whole data set. "
+    md = tmp_path / "paper.md"
+    md.write_text("The evidence is \\[p(x) = \\int p(x|z)\\,p(z)\\,dz\\] here. " + prose * 100
+                  + "The latent is then sampled as\n\n\\[z = \\mu + \\sigma \\odot \\epsilon\\]\n\n"
+                  + "where $\\epsilon$ is standard normal noise. " + prose * 200
+                  + "".join(f"Bound {i} of the appendix is\n\n$$b_{{{i}}} \\leq \\sqrt{{{i} n}}$$\n\n" for i in range(90)),
+                  encoding="utf-8")
+    return md
+
+
+@pytest.mark.parametrize("question", ["How is z sampled?", "How is z sampled? " * 150])
+def test_the_digest_sees_the_displayed_formulas_of_the_parts_it_leaves_out(facade, tmp_path, question):
+    by_system, _ = facade
+    prompts = []
+
+    def digest(human):
+        prompts.append(human)
+        return json.dumps({"relevance": 5, "stance": "supports", "source_type": "paper", "claims": [
+            {"text": r"z is sampled as $z = \mu + \sigma \odot \epsilon$", "confidence": "high",
+             "quote": r"sampled as \[z = \mu + \sigma \odot \epsilon\] where $\epsilon$ is standard normal noise"}]})
+
+    by_system[research_mod.DIGEST_SYSTEM] = digest
+    rc = RunConfig.model_validate(make_run_config("short"))            # digest_chunks_long_doc = 1
+    note, _, errors = research_mod.digest_one(
+        {"url": "https://p.example/p", "title": "P", "sub_qs": [0], "markdown_path": str(_paper(tmp_path))}, 1, BRIEF,
+        question, rc=rc, rnd=1)
+    prompt, = prompts
+    assert errors == [] and [c["quote_verified"] for c in note["claims"]] == [True]
+    assert (r"The latent is then sampled as \[z = \mu + \sigma \odot \epsilon\] where $\epsilon$ is standard "
+            "normal noise.") in prompt, "with the words that say what it is"
+    assert prompt.count(r"\int p(x|z)") == 1, "one that is read is not listed again"
+    assert r"$$b_{0} \leq \sqrt{0 n}$$" in prompt and r"$$b_{60} \leq" not in prompt, "as many as fit"
+    assert len(prompt) <= 12000 and prompt.endswith("\n\nReturn the evidence JSON.")
+
+
+def test_a_formula_that_leaves_steps_out_becomes_the_documents_own(facade, tmp_path):
+    """Models hand back ``a = c`` for the page's ``a = b = c``: what counts is what the page says, whole."""
+    by_system, _ = facade
+    md = tmp_path / "kl.md"
+    md.write_text("The regulariser is " + r"""
+
+\[\begin{aligned} L_{reg} &= D_{KL}(q_\phi(z|x) \| p(z)) \tag{6} \\ &= \tfrac{1}{2} \sum_{j=1}^{d} (\mu_j^2 + \sigma_j^2 - \log \sigma_j^2 - 1). \tag{7} \end{aligned}\]
+
+The rate is $R = I(x; z)$ and the distortion is $D = \beta$, so $\beta \geq 1$ costs detail. """ + "More words follow. " * 20, encoding="utf-8")
+    formulas = [{"says": "The KL term in closed form", "quote": "",
+                 "latex": r"L_{reg} = \tfrac{1}{2} \sum_{j=1}^{d} (\mu_j^2 + \sigma_j^2 - \log \sigma_j^2 - 1)"},
+                {"says": "A part of it, its quote in LaTeX", "latex": r"D_{KL}(q_\phi(z|x) \| p(z)) = \tfrac{1}{2} \sum_{j=1}^{d}"
+                 r" (\mu_j^2 + \sigma_j^2 - \log \sigma_j^2 - 1)", "quote": r"D_{KL} = \tfrac{1}{2} \sum_{j=1}^{d}"},
+                {"says": "Made of two formulas", "latex": r"R = \beta"},
+                {"says": "The rate", "latex": "R = I(x; z)"}]
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({"relevance": 5, "claims": [], "formulas": formulas})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/kl", "title": "KL", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    whole = (r"$\begin{aligned} L_{reg} &= D_{KL}(q_\phi(z|x) \| p(z)) \\ &= \tfrac{1}{2} \sum_{j=1}^{d} "
+             r"(\mu_j^2 + \sigma_j^2 - \log \sigma_j^2 - 1). \end{aligned}$")
+    part = f"${formulas[1]['latex']}$"
+    assert [(c["text"], c["quote"], c["quote_verified"]) for c in note["claims"]] == [
+        (f"The KL term in closed form: {whole}", whole, True), (f"A part of it, its quote in LaTeX: {part}", part, True),
+        (r"Made of two formulas: $R = \beta$", r"$R = \beta$", False), ("The rate: $R = I(x; z)$", "$R = I(x; z)$", True)]
+
+
 def test_digest_verifies_quotes_against_the_document(facade, tmp_path):
     by_system, _ = facade
     by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({

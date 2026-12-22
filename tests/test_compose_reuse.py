@@ -140,6 +140,13 @@ def test_render_notes_puts_pinned_notes_first():
     assert block.index("[4] ") < block.index("[1] ") and "[3] " not in block
 
 
+def test_a_formula_that_is_its_own_quote_is_printed_once():
+    elbo, sample = r"$\log p(x) \geq \mathcal{L}(x)$", r"$z = \mu + \sigma \odot \epsilon$"
+    block = render_notes([_note(1, [0], claims=[{"text": f"The bound: {elbo}", "quote": elbo, "quote_verified": True},
+                                                {"text": f"The sample: {sample}", "quote": "z = µ + σ ⊙ ε", "quote_verified": True}])], [1])
+    assert block.count(elbo) == 1 and block.count("quote:") == 1 and 'quote: "z = µ + σ ⊙ ε"' in block
+
+
 def _big(i: int, relevance: int) -> dict:
     """A note whose block is ~7 000 chars: three fit the 24 000-char writer budget, four do not."""
     return _note(i, [0], relevance=relevance,

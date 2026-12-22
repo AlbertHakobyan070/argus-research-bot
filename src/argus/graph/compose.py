@@ -178,7 +178,8 @@ def _notes_within(evidence: list[dict], note_ids, *, max_chars: int = WRITER_NOT
     for n in picked:
         claims = "\n".join(
             f"   • {c.get('text')} (conf: {c.get('confidence', 'medium')})"
-            + (f'\n     quote: "{c.get("quote")}"' if c.get("quote") else "")
+            + (f'\n     quote: "{c.get("quote")}"'
+               if c.get("quote") and c["quote"] not in (c.get("text") or "") else "")      # a formula is its own quote
             for c in n.get("claims") or [] if c.get("quote_verified") is not False)
         block = (f"[{n.get('source_id')}] {n.get('title') or '(untitled)'} — {n.get('source_url')}\n"
                  f"   relevance {n.get('relevance')}/5, stance: {n.get('stance')}\n{claims}")
