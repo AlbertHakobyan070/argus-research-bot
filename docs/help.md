@@ -343,7 +343,7 @@ sent before a restart keep working.
 
 ### `/runs`
 List this chat's runs (newest first) with their short ids and status glyphs.
-Use the ids with `/continue` and `/append`. Runs other programs started with
+Use the ids with `/continue`, `/append` and `/report`. Runs other programs started with
 the service token are hidden; `/runs all` lists them too.
 
 ### `/status`
@@ -369,6 +369,14 @@ named to you with the reasons, and `/append`ing it again queues it again.
 - If the run **finished**: with appended sources queued it does an *append-only*
   pass (ingests exactly your sources, no new searches); otherwise it runs a
   fresh search pass to deepen the report. Either way it ends at a new preview.
+
+### `/report <run-id>`
+Sends a run's report again: the message, `report.md` and `report.pdf`. A report
+from before Argus drew formulas is brought up to date first: in `report.md` its
+formulas are rewritten as `$…$` and `$$…$$` (nothing else changes, so your own
+edits stay), and `report.pdf` is rendered again with the formulas drawn. The
+console's **Send to chat** does the same. If the PDF is open in a program that
+locks it, Argus says so and changes nothing: close it and ask again.
 
 Appended local files are cited as `file:///…` sources and pinned through
 ranking, so your own materials always make it into the report.

@@ -66,6 +66,7 @@ from ..graph.run_config import PRESETS, RunConfig, ensure_in_checkpoint, require
 from ..graph.search_providers import exa_enabled
 from ..graph.state import DEFAULT_LENGTH, VALID_LENGTHS, ResearchBrief
 from ..library import mirror_run_md, new_run_id
+from ..tools import refresh_report
 from . import common, rich, tgx
 from .common import _safe_send, _send_md_doc, _set_run_status
 from .progress import RunEventBus, TelegramCard, edit_text
@@ -1433,6 +1434,34 @@ async def _rich_report(h: RunHandle, md_path: Path) -> None:
                                                                  f"({_cut(str(e), 80)}), so the report comes as files only.")
 
 
+async def _send_report(h: RunHandle, paths: dict) -> None:
+    """The report in the chat: the rich message, then its files, an older
+    report's formulas first written and drawn as a new one's are."""
+    problems = await asyncio.to_thread(refresh_report, Path(paths["folder"]), title=h.topic, pdf=bool(paths.get("pdf")))
+    if paths.get("md") and Path(paths["md"]).exists():
+        await _rich_report(h, Path(paths["md"]))
+    cap = f"Argus report — folder: `{paths.get('folder', '')}`"
+    for key in ("md", "pdf"):
+        if paths.get(key) and Path(paths[key]).exists():
+            await _send_md_doc(_app.bot, h.chat_id, Path(paths[key]), caption=cap)
+    if problems:
+        await _safe_send(_app.bot, h.chat_id, "⚠️ report.pdf shows as source what it could not draw:\n"
+                         + "\n".join(problems), parse_mode=None)
+
+
+async def resend_report(row: dict, *, chat_id: int) -> Outcome:
+    """/report: the run's report again, as Send gives it. The run does not move."""
+    h = RunHandle.of(row, chat_id)
+    try:
+        paths = ((await h.graph.aget_state(h.cfg)).values or {}).get("report_paths") or {}
+        if not paths.get("md") or not Path(paths["md"]).exists():
+            return Outcome("refused", f"Run `{h.run_id}` has no report file.", h.run_id)
+        await _send_report(h, paths)
+    except Exception as e:
+        return _refused(h.run_id, "send the report of", e)
+    return Outcome("sent", "", h.run_id)
+
+
 async def _deliver(h: RunHandle, actor: str) -> Outcome:
     """Send: the report files to the chat, then the run is finished — the
     checkpoint moves past the report gate (``as_node="deliver"`` → END), so a
@@ -1449,13 +1478,9 @@ async def _deliver(h: RunHandle, actor: str) -> Outcome:
     paths = values.get("report_paths") or {}
     bus.publish(h.run_id, "gate", "", {"kind": REPORT, "actor": actor})
     await _edit_gate(h, "📤 Sent" + (" from console." if actor == "webapp" else "."))
-    if h.notify and paths.get("md") and Path(paths["md"]).exists():
-        await _rich_report(h, Path(paths["md"]))
     try:
-        cap = f"Argus report — folder: `{paths.get('folder', '')}`"
-        for key in ("md", "pdf"):
-            if h.notify and paths.get(key) and Path(paths[key]).exists():
-                await _send_md_doc(_app.bot, h.chat_id, Path(paths[key]), caption=cap)
+        if h.notify and paths:
+            await _send_report(h, paths)
         await _say(h, "✅ Delivered.")
     except Exception as e:
         logger.exception("run %s: sending the report failed", h.run_id)
@@ -1600,5 +1625,5 @@ async def snapshot(run_id: str) -> dict | None:
 
 
 __all__ = ["Outcome", "RunHandle", "bus", "init", "start_run", "approve_plan", "edit_plan", "await_reply",
-           "set_plan_choice", "plan_payload", "report_action", "cancel_run", "continue_run", "snapshot",
+           "set_plan_choice", "plan_payload", "report_action", "resend_report", "cancel_run", "continue_run", "snapshot",
            "console_url", "tracked", "drain_all"]

@@ -84,7 +84,7 @@ def _alone(text: str, m: re.Match) -> bool:
 def _is_formula(tex: str, kind: str) -> bool:
     """Is what stands between two delimiters LaTeX, and not money, a shell variable or
     escaped markdown?"""
-    if not tex:
+    if not tex or "`" in _WORDED.sub(" ", tex):                 # "$7, `$x$`": an amount, then code
         return False
     latex, words = _LATEX.search(tex), _WORD.findall(_WORDED.sub(" ", tex))
     if kind == "bare":                                          # "(see \theta below)" is prose around one

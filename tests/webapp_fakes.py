@@ -170,7 +170,7 @@ class FakeBot:
 
     async def send_document(self, *, chat_id, document, filename, caption=""):
         self.documents.append({"chat_id": chat_id, "filename": filename, "caption": caption,
-                               "data": document.read()})
+                               "data": document if isinstance(document, bytes) else document.read()})
 
     async def send_message(self, *, chat_id, text, reply_markup=None, parse_mode=None):
         self.messages.append({"chat_id": chat_id, "text": text})

@@ -410,7 +410,7 @@ starting on a new machine, confirm the old bot is stopped. Never run both.
 | `/research <topic>` | full multi-agent report (needs an engine) |
 | `/ask <question>` | quick answer, no search (needs an engine) |
 | `/transcript`, `/transcripts` | captions / speech-to-text |
-| `/runs`, `/status`, `/cancel`, `/continue`, `/delete` | manage runs and stored assets |
+| `/runs`, `/status`, `/cancel`, `/continue`, `/report`, `/delete` | manage runs and stored assets |
 | `/engines` | engines profiles, roles, the transcriber |
 | menu button **Argus** | the console |
 | `/help full` | the detailed guide (`docs/help.md`) |

@@ -22,10 +22,13 @@ import json
 import logging
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -345,6 +348,59 @@ def markdown_to_pdf(md_text: str, pdf_path: str, *, title: str = "") -> list[str
     are meant, one line per kind of problem.
     """
     return _render_pdf_reportlab(md_text, pdf_path, title=title)
+
+
+_DRAWN = "formulas drawn"           # the keywords of a PDF whose formulas are
+
+
+def _has_drawn_formulas(pdf_path: Path) -> bool:
+    """Was this PDF rendered with its formulas drawn? One that pypdf cannot read was not."""
+    import pypdf
+    try:
+        meta = pypdf.PdfReader(pdf_path).metadata
+    except pypdf.errors.PyPdfError:
+        return False
+    return meta is not None and meta.keywords == _DRAWN
+
+
+@contextmanager
+def _replacing(path: Path) -> Iterator[Path]:
+    """A new file to write beside ``path``, whose place it takes once it is whole."""
+    new = path.with_name(f".{path.stem}-{secrets.token_hex(4)}{path.suffix}")
+    try:
+        yield new
+        try:
+            os.replace(new, path)
+        except PermissionError as e:
+            raise PermissionError(f"{path.name} could not be replaced, it may be open in another program "
+                                  f"({e.strerror})") from e
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
+    """A saved report as a new one is, before it is sent again: its formulas in the
+    canonical form in report.md, where nothing else changes, and with ``pdf`` drawn in
+    report.pdf, which is rendered anew unless it has them. A report without a formula
+    keeps its files. Returns what the PDF could not draw (``markdown_to_pdf``); a
+    failure is raised, and leaves the old files whole.
+    """
+    md_path, pdf_path = folder / "report.md", folder / "report.pdf"
+    if not md_path.exists():
+        return []
+    saved = md_path.read_bytes().decode("utf-8")
+    text = saved.replace("\r\n", "\n")
+    fresh = autoformat(text)
+    if not mask(fresh)[1]:
+        return []
+    problems: list[str] = []
+    if pdf and pdf_path.exists() and (fresh != text or not _has_drawn_formulas(pdf_path)):
+        with _replacing(pdf_path) as new:
+            problems = markdown_to_pdf(fresh, str(new), title=title)
+    if fresh != text:
+        with _replacing(md_path) as new:
+            new.write_text(fresh, encoding="utf-8", newline="\r\n" if "\r\n" in saved else "\n")
+    return problems
 
 
 # ---------------------------------------------------------------------------
@@ -695,6 +751,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         title=title or "Argus report",
         author="Argus (coding-app)",
         subject=f"Research report: {title or 'report'}",
+        keywords=_DRAWN if found else "",
     )
     text_frame = Frame(
         MARGIN, MARGIN, content_width, PAGE_H - 2 * MARGIN,

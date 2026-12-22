@@ -106,6 +106,7 @@ def test_a_multi_line_formula_in_a_quote_or_list_loses_the_line_prefix():
     "| Plan | Price |\n|---|---|\n| Pro | $5 | $10 |\n| Max|$5|$10|",
     "Escaped \\$x_1\\$ stays.",
     "Code `$x_1$` and `\\(a\\)` stay.",
+    "From $5 to $7, `$x$` in code, \\[a note\\], $9 `x_1 = 2$` too.",
     "```python\nprice = \"$x_1$\"\n```",
     "```latex\n\\documentclass{article}\n\\begin{document}$x$\\end{document}\n```",
     "```markdown\n```math\nx^2\n```",

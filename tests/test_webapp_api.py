@@ -7,8 +7,10 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from io import BytesIO
 from pathlib import Path
 
+import pypdf
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -348,6 +350,36 @@ async def test_send_checks_every_file_before_sending_any(client, app, fake):
     _report(app, fake, md=("report.md", "# R"))
     body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["md", "pdf"]}), 404)
     assert "pdf" in body["error"]["message"] and app[api.DEPS].bot.documents == []
+
+
+async def test_send_brings_an_older_reports_formulas_up_to_date(client, app, fake):
+    old = "# R\r\n\r\nAn \\(x^2\\) here [1].\r\n"
+    folder = _report(app, fake, md=("report.md", old), pdf=("report.pdf", b"%PDF-1.4 old"), evidence=("evidence.json", "{}"))
+    await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["evidence"]}))
+    assert (folder / "report.md").read_bytes() == old.encode(), "only a report file asked for is brought up to date"
+    body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["pdf", "md"]}))
+    assert body["message"] == "Sent report.pdf, report.md to the chat."
+    _, pdf, md = [d["data"] for d in app[api.DEPS].bot.documents]
+    assert md == (folder / "report.md").read_bytes() == b"# R\r\n\r\nAn $x^2$ here [1].\r\n"
+    reader = pypdf.PdfReader(BytesIO(pdf))
+    assert "An $x^2$ here [1]." in reader.pages[0].extract_text() and reader.metadata.title == "topic of done0001"
+
+
+async def test_send_names_a_formula_the_pdf_shows_as_source(client, app, fake):
+    _report(app, fake, md=("report.md", "So $a \\nosuchcommand b$.\n"), pdf=("report.pdf", b"%PDF-1.4 old"))
+    body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["pdf"]}))
+    assert body["sent"] == ["report.pdf"] and "nosuchcommand" in body["message"]
+
+
+async def test_send_that_cannot_draw_the_formulas_says_why_and_sends_nothing(client, app, fake, monkeypatch):
+    def locked(*a, **k):
+        raise PermissionError("report.pdf could not be replaced, it may be open in another program")
+
+    _report(app, fake, md=("report.md", "So $x^2$.\n"), pdf=("report.pdf", b"%PDF-1.4 old"))
+    monkeypatch.setattr(api, "refresh_report", locked)
+    body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["md", "pdf"]}), 500)
+    assert body["error"]["code"] == "refresh_failed" and "open in another program" in body["error"]["message"]
+    assert app[api.DEPS].bot.documents == []
 
 
 @pytest.mark.parametrize("payload", [{}, {"what": []}, {"what": "md"}, {"what": ["md", "metadata"]}])

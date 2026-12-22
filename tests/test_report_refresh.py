@@ -1,0 +1,194 @@
+"""An old report whose files are asked for again: ``tools.refresh_report`` writes the formulas
+of report.md in the canonical form and draws them in report.pdf, and leaves everything else as
+it was. The chat's ``/report`` and the report gate's Send go through it (the console's Send:
+``test_webapp_api.py``)."""
+from __future__ import annotations
+
+from io import BytesIO
+from unittest.mock import AsyncMock
+
+import pypdf
+import pytest
+
+from argus import tools
+from argus.bot import history, runs
+from test_runs_driver import CHAT, _at_report_gate, _ctx, _sent, _update, env  # noqa: F401
+
+TOPIC = "Double machine learning"
+OLD = ("# Double machine learning\n\n> **Note:** mine, `\\(code\\)`\n\nThe score \\(\\psi(W;\\theta)\\) is orthogonal [1].\n\n"
+       "$$\n\\hat\\theta = \\frac{1}{n}\\sum_i \\psi_i\n$$\n[2]\n\nIt costs $5, then $7.  \n\n\n* my own note\n")
+NEW = ("# Double machine learning\n\n> **Note:** mine, `\\(code\\)`\n\nThe score $\\psi(W;\\theta)$ is orthogonal [1].\n\n"
+       "$$\\hat\\theta = \\frac{1}{n}\\sum_i \\psi_i$$ [2]\n\nIt costs $5, then $7.  \n\n\n* my own note\n")
+
+
+@pytest.fixture
+def drawn(monkeypatch) -> list[str]:
+    """The LaTeX of every formula a PDF draws, in order."""
+    from argus import pdf_formulas
+    seen, outlines = [], pdf_formulas.Drawn.outlines
+    monkeypatch.setattr(pdf_formulas.Drawn, "outlines",
+                        lambda self, *a: seen.append(self.formula.tex) or outlines(self, *a))
+    return seen
+
+
+def _saved(folder, md: str, *, newline: str = "\r\n"):
+    folder.mkdir(exist_ok=True)
+    (folder / "report.md").write_bytes(md.replace("\n", newline).encode())
+    (folder / "report.pdf").write_bytes(b"%PDF-1.4 as an older Argus rendered it")
+    return folder
+
+
+def _files(folder) -> dict:
+    return {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in folder.iterdir()}
+
+
+@pytest.mark.parametrize("newline", ["\r\n", "\n"])
+def test_an_old_report_gets_its_formulas_written_and_drawn(tmp_path, drawn, newline):
+    _saved(tmp_path, OLD, newline=newline)
+    assert tools.refresh_report(tmp_path, title=TOPIC) == []
+    assert (tmp_path / "report.md").read_bytes() == NEW.replace("\n", newline).encode(), "only the maths, line ends kept"
+    assert drawn == [r"\psi(W;\theta)", r"\hat\theta = \frac{1}{n}\sum_i \psi_i"]
+    assert pypdf.PdfReader(tmp_path / "report.pdf").metadata.title == TOPIC
+    assert sorted(_files(tmp_path)) == ["report.md", "report.pdf"], "nothing left beside them"
+
+
+def test_a_second_request_changes_nothing(tmp_path, drawn):
+    tools.refresh_report(_saved(tmp_path, OLD), title=TOPIC)
+    before = _files(tmp_path)
+    drawn.clear()
+    assert tools.refresh_report(tmp_path, title=TOPIC) == [] and _files(tmp_path) == before and drawn == []
+
+
+def test_a_new_reports_pdf_is_not_rendered_again(tmp_path, drawn):
+    (tmp_path / "report.md").write_text(NEW, encoding="utf-8")
+    tools.markdown_to_pdf(NEW, str(tmp_path / "report.pdf"), title=TOPIC)
+    before = _files(tmp_path)
+    drawn.clear()
+    assert tools.refresh_report(tmp_path, title=TOPIC) == [] and _files(tmp_path) == before and drawn == []
+
+
+def test_a_report_without_formulas_keeps_its_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "markdown_to_pdf", lambda *a, **k: pytest.fail("rendered"))
+    before = _files(_saved(tmp_path, "# Money\n\nFrom $5 to $7, `$x$` in code, \\[a note\\].\n"))
+    assert tools.refresh_report(tmp_path, title="Money") == [] and _files(tmp_path) == before
+
+
+def test_the_pdf_is_drawn_when_it_is_asked_for(tmp_path, drawn):
+    pdf = _files(_saved(tmp_path, OLD))["report.pdf"]
+    tools.refresh_report(tmp_path, title=TOPIC, pdf=False)
+    files = _files(tmp_path)
+    assert files["report.md"][0] == NEW.replace("\n", "\r\n").encode() and files["report.pdf"] == pdf and drawn == []
+    tools.refresh_report(tmp_path, title=TOPIC)                      # report.md is canonical, its PDF is still the old one
+    assert len(drawn) == 2 and _files(tmp_path)["report.md"] == files["report.md"]
+
+
+def test_a_formula_added_by_hand_reaches_the_pdf(tmp_path, drawn):
+    tools.refresh_report(_saved(tmp_path, OLD), title=TOPIC)
+    with (tmp_path / "report.md").open("a", encoding="utf-8", newline="") as f:
+        f.write("\r\nMine: \\(\\eta_0\\).\r\n")
+    drawn.clear()
+    tools.refresh_report(tmp_path, title=TOPIC)
+    assert drawn[-1] == r"\eta_0" and (tmp_path / "report.md").read_bytes().endswith(b"Mine: $\\eta_0$.\r\n")
+
+
+def test_a_missing_file_is_not_made_up(tmp_path, drawn):
+    assert tools.refresh_report(tmp_path, title=TOPIC) == [] and _files(tmp_path) == {}
+    _saved(tmp_path, OLD)
+    (tmp_path / "report.pdf").unlink()
+    tools.refresh_report(tmp_path, title=TOPIC)
+    assert sorted(_files(tmp_path)) == ["report.md"] and drawn == []
+
+
+def test_a_failed_render_leaves_the_old_files_whole(tmp_path, monkeypatch):
+    def half(md_text, pdf_path, *, title):
+        with open(pdf_path, "wb") as f:
+            f.write(b"%PDF half")
+        raise ValueError("no room")
+
+    before = _files(_saved(tmp_path, OLD))
+    monkeypatch.setattr(tools, "markdown_to_pdf", half)
+    with pytest.raises(ValueError, match="no room"):
+        tools.refresh_report(tmp_path, title=TOPIC)
+    assert _files(tmp_path) == before
+
+
+def test_a_pdf_another_program_holds_is_named(tmp_path, monkeypatch):
+    def locked(src, dst):
+        raise PermissionError(13, "Access is denied")
+
+    before = _files(_saved(tmp_path, OLD))
+    monkeypatch.setattr(tools.os, "replace", locked)
+    with pytest.raises(PermissionError, match=r"report\.pdf could not be replaced.*open in another program"):
+        tools.refresh_report(tmp_path, title=TOPIC)
+    assert _files(tmp_path) == before
+
+
+def test_what_the_pdf_cannot_draw_is_returned(tmp_path):
+    [problem] = tools.refresh_report(_saved(tmp_path, "So \\(a \\nosuchcommand b\\).\n"), title=TOPIC)
+    assert "nosuchcommand" in problem
+
+
+# --- the chat -----------------------------------------------------------------
+
+async def _done(env, md: str = OLD) -> str:
+    """A finished run whose report an older Argus built, its files in ``env``'s folder."""
+    run_id = await _at_report_gate(env)
+    assert (await runs.report_action(run_id, "send")).code == "delivered"
+    folder = _saved(env.tmp_path / "report", md)
+    cfg = {"configurable": {"thread_id": f"tg:{CHAT}:{run_id}"}}
+    await env.graph.aupdate_state(cfg, {"report_paths": {"folder": str(folder), "md": str(folder / "report.md"),
+                                                         "pdf": str(folder / "report.pdf")}}, as_node="deliver")
+    for sent in (env.bot.send_document, env.bot.send_message, env.bot.do_api_request):
+        sent.reset_mock()
+    return run_id
+
+
+async def _report(env, *args) -> str:
+    """``/report``: the text it answered with, in the reply or the chat ("" for none)."""
+    update = _update()
+    await history.report_cmd(update, _ctx(env, args))
+    return "\n".join([str(c.args[0]) for c in update.message.reply_text.await_args_list] + _sent(env))
+
+
+async def test_report_sends_a_finished_report_again_with_its_formulas(env, drawn):
+    env.bot.do_api_request = AsyncMock(return_value={"message_id": 5})
+    run_id = await _done(env)
+    row = await env.lib.get_run(run_id)
+    assert await _report(env, run_id[:5]) == "", "the report is the answer"
+    [rich] = [c for c in env.bot.do_api_request.await_args_list if c.args[0] == "sendRichMessage"]
+    assert "Double machine learning" in rich.kwargs["api_kwargs"]["rich_message"]["html"]
+    md, pdf = [c.kwargs for c in env.bot.send_document.await_args_list]
+    assert (md["filename"], md["chat_id"], md["document"]) == ("report.md", CHAT, NEW.replace("\n", "\r\n").encode())
+    assert pdf["filename"] == "report.pdf" and pypdf.PdfReader(BytesIO(pdf["document"])).metadata.title == "topic"
+    assert len(drawn) == 2
+    assert await env.lib.get_run(run_id) == row, "the run itself does not move"
+
+
+async def test_the_gates_send_brings_an_old_report_up_to_date(env, drawn):
+    run_id = await _at_report_gate(env)
+    _saved(env.tmp_path / "report", OLD)
+    assert (await runs.report_action(run_id, "send")).code == "delivered"
+    [md] = [c.kwargs for c in env.bot.send_document.await_args_list]            # this run's PDF is None
+    assert md["document"] == NEW.replace("\n", "\r\n").encode() and "✅ Delivered." in _sent(env)
+
+
+async def test_report_says_what_it_cannot_send(env, monkeypatch):
+    assert "Usage: /report" in await _report(env)
+    assert "No unique run matches 'zz'" in await _report(env, "zz")
+    run_id = await _done(env)
+    monkeypatch.setattr(runs, "refresh_report", lambda *a, **k: (_ for _ in ()).throw(PermissionError("it is open")))
+    assert "it is open" in await _report(env, run_id) and not env.bot.send_document.await_count
+    (env.tmp_path / "report" / "report.md").unlink()
+    assert "has no report" in await _report(env, run_id)
+    assert not env.bot.send_document.await_count
+
+
+async def test_report_names_a_formula_the_pdf_shows_as_source(env):
+    run_id = await _done(env, "So \\(a \\nosuchcommand b\\).\n")
+    assert "nosuchcommand" in await _report(env, run_id) and env.bot.send_document.await_count == 2
+
+
+async def test_report_answers_only_its_owner(env, monkeypatch):
+    run_id = await _done(env)
+    monkeypatch.setattr(history, "_allowed", lambda _s, _u: False)
+    assert await _report(env, run_id) == "Unauthorized." and not env.bot.send_document.await_count
