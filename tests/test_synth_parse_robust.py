@@ -17,8 +17,11 @@ Contract:
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
+from argus.graph import jsonx
 from argus.graph.nodes import _parse_json_obj, _salvage_findings
 
 
@@ -89,3 +92,29 @@ def test_salvage_findings_extracts_finding_objects():
 def test_salvage_findings_empty_when_none():
     assert _salvage_findings("no json at all here") == []
     assert _salvage_findings('{"draft_md": "no findings key"}') == []
+
+
+# --- LaTeX in JSON strings: a model writes "\frac" with one backslash --------------------------------------------
+
+@pytest.mark.parametrize("tex", [
+    r"\frac{a}{b}", r"\beta", r"\bar{x}", r"\theta", r"\text{if }", r"\nu", r"\nabla f", r"\neq 0", r"\rho", r"\right)",
+    r"\sum_{i}", r"\mathbb{E}", r"\{x\}", r"\| x \|", r"\, dx", r"\underbrace{a}_{b}", r"\_", r"\%", r"\(x\)"])
+def test_a_latex_command_with_one_backslash_survives_the_parse(tex):
+    """``\\frac`` parsed as a form feed and "rac"; ``\\sum`` made the whole reply unparseable."""
+    got = jsonx.parse_json_obj('{"claims": [{"text": "It is %s here."}]}' % tex, require_any=("claims",))
+    assert got["claims"][0]["text"] == f"It is {tex} here."
+
+
+def test_escapes_that_are_right_already_stay_as_they_are():
+    want = {"text": "E = \\frac{a}{b}\nThe next line\tand \"quoted\" é / \\\\ end\nnew nodes\rthe rest"}
+    assert jsonx.parse_json_obj(json.dumps(want)) == want
+
+
+def test_a_backslash_outside_a_string_changes_nothing():
+    assert jsonx.escape_latex(r'\frac {"a": "\frac"}') == r'\frac {"a": "\\frac"}'
+
+
+def test_salvaged_objects_keep_their_latex():
+    text = r'{"claims": [{"text": "the slope \beta", "quote": "\frac{1}{2}"}, {"text": "cut'
+    assert jsonx.salvage_objects(text, required_keys=("text", "quote")) == [
+        {"text": r"the slope \beta", "quote": r"\frac{1}{2}"}]

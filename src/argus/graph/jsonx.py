@@ -4,12 +4,55 @@ Extracted from nodes.py (v2) where these helpers were hardened against
 the 2026-07-12 empty-report bug: proxy-rerouted weak models write valid
 findings but break the surrounding JSON (literal newlines inside string
 values, fences, truncation). The v3 engine keeps every structured LLM
-output SMALL, but still routes all of them through this parser.
+output SMALL, but still routes all of them through this parser. LaTeX in
+a string value gets its backslashes escaped first (``escape_latex``).
 """
 from __future__ import annotations
 
 import json
 import re
+
+# LaTeX commands that start like a JSON escape: "\nu" would read as a newline and "u". Only whole words
+# that are no English word after a line break ("\nexists", "\nless" and "\nmid" are left out).
+_LATEX_NRT = frozenset(
+    "nu nabla ne neq neg not notin nolimits nonumber notag newline natural ngeq nleq nsim "
+    "tan tanh tag tau tbinom text textbf textit textrm textsf texttt tfrac therefore theta thetasym tilde times to "
+    "top triangle triangleq "
+    "rVert rangle rbrace rbrack rceil rfloor rho right rightarrow rightharpoonup rm root rvert".split())
+_BACKSLASH = re.compile(r"\\(?:u[0-9a-fA-F]{4}|([a-zA-Z]+)|.)", re.S)
+
+
+def escape_latex(t: str) -> str:
+    """Double the backslash of a LaTeX command inside a JSON string.
+
+    A model that writes ``"\\frac{a}{b}"`` with one backslash means the
+    command, but JSON reads ``\\f``, ``\\b``, ``\\n``, ``\\t`` and ``\\r`` as control
+    characters ("rac{a}{b}") and rejects the reply for any other letter
+    (``\\sum``). Escapes that are right (``\\\\``, ``\\"``, ``\\/``, ``\\uXXXX``, a
+    newline before a word) stay. Run before the first parse: the damage
+    parses without an error.
+    """
+    def fix(m: re.Match) -> str:
+        found, word = m.group(0), m.group(1)
+        if word is None:
+            return found if found[1:2] in ('\\', '"', "/", "u") else "\\" + found
+        if word[0] in "nrt":
+            return "\\" + found if word in _LATEX_NRT else found
+        return "\\" + found
+
+    out: list[str] = []
+    in_str = False
+    i = 0
+    while i < len(t):
+        if in_str and t[i] == "\\" and (m := _BACKSLASH.match(t, i)):
+            out.append(fix(m))
+            i = m.end()
+            continue
+        if t[i] == '"':
+            in_str = not in_str
+        out.append(t[i])
+        i += 1
+    return "".join(out)
 
 
 def repair_json(t: str) -> str:
@@ -82,6 +125,7 @@ def parse_json_obj(text: str, *, min_keys: int = 1,
         return d
 
     def _try(candidate: str) -> dict | None:
+        candidate = escape_latex(candidate)
         for variant in (candidate, repair_json(candidate)):
             try:
                 d = _accept(json.loads(variant))
@@ -161,7 +205,7 @@ def salvage_objects(text: str, *, required_keys: tuple[str, ...]) -> list[dict]:
                 elif s[j] == "}":
                     depth -= 1
                     if depth == 0:
-                        span = s[i:j + 1]
+                        span = escape_latex(s[i:j + 1])
                         for variant in (span, repair_json(span)):
                             try:
                                 obj = json.loads(variant)
@@ -182,5 +226,5 @@ def salvage_findings(text: str) -> list[dict]:
     return salvage_objects(text, required_keys=("claim", "citation_urls"))
 
 
-__all__ = ["repair_json", "parse_json_obj", "salvage_objects",
+__all__ = ["escape_latex", "repair_json", "parse_json_obj", "salvage_objects",
            "salvage_findings"]
