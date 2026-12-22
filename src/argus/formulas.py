@@ -99,8 +99,8 @@ def _is_formula(tex: str, kind: str) -> bool:
         return False
     if _RELATION.search(tex) and (kind == "block" or not _PROSE.search(tex)):
         return True
-    if tex.isalpha():
-        return len(tex) <= 5
+    if (letters := re.sub(r"^[A-Za-z]\(([A-Za-z]+)\)$", r"\1", tex)).isalpha():        # "x", "OLS", "O(nkd)"
+        return len(letters) <= 5
     return (not words and tex[-1] not in ",.;:/|(-+"
             and not (kind == "paren" and re.fullmatch(r"(?:1[89]|20)\d\d", tex)))        # "et al. \(2018\)"
 

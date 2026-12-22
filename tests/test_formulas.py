@@ -29,6 +29,11 @@ def test_inline_formulas_become_dollar_formulas(raw, want):
     assert fmt(raw) == want
 
 
+def test_a_product_of_letters_in_a_call_is_a_formula():
+    text = "Time $O(nkd)$ and memory $O(nmr)$, but not $f(parameters)$ or $HOME(abc)$."
+    assert [f.tex for f in mask(text)[1]] == ["O(nkd)", "O(nmr)"]
+
+
 @pytest.mark.parametrize("raw, want", [
     (r"converge faster than \sqrt{n} [9].", r"converge faster than $\sqrt{n}$ [9]."),
     (r"the space \mathbb{R}^{d} is", r"the space $\mathbb{R}^{d}$ is"),
