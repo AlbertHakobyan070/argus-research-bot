@@ -54,7 +54,7 @@ from ..engines import fetchers
 from ..engines.ledger import SpendLedger
 from ..engines.search import run_wave
 from ..engines.urls import canonical_url, domain
-from ..formulas import autoformat, clip, displayed, fold, mask
+from ..formulas import PLACEHOLDER, autoformat, clip, displayed, fold, mask
 from ..tools import normalize_to_markdown
 from . import run_config
 from .credibility import (CREDIBILITY_FLOOR, authority_prior, credibility_score, note_authority,
@@ -542,6 +542,7 @@ Return ONLY JSON:
  "formulas": [{"says": "...", "latex": "...", "quote": ""}]}
 """
 _PROMPT_CHARS = 12_000          # a digest prompt's length, at most
+_RELATION = re.compile("[<>≤≥≠=]")                              # between a formula's steps, among its ``_words``
 
 
 def _head_and_middle(text: str, head: int, mid: int) -> str:
@@ -603,12 +604,23 @@ def _formula_claim(f: dict) -> dict | None:
 
 def _own_formula(formula: str, text: str) -> str:
     """The text's own formula of which ``formula`` leaves steps out (``a = c`` for its
-    ``a = b = c``), as a claim's text holds it; "" for none."""
-    steps = re.split("[<>≤≥≠=]", _words(formula))
-    for f in sorted(mask(text)[1], key=lambda f: len(f.tex)):
-        rest = iter(re.split("[<>≤≥≠=]", _words(f.raw)))
+    ``a = b = c``), as a claim's text holds it; "" for none. A page may have each step
+    as a formula of its own, with its number after it."""
+    masked, found = mask(text)
+    whole, end = [], 0
+    for m in PLACEHOLDER.finditer(masked):
+        if int(m[1]) < len(found):                              # else the text's own private-use characters
+            own, apart = _in_text(found[int(m[1])].tex), masked[end:m.start()]
+            if whole and re.fullmatch(r"\s*(?:\(\d+[a-z]?\)\s*)?", apart) and _RELATION.match(_words(own), 1):
+                whole[-1] = f"{whole[-1][:-1]} {own[1:]}"
+            else:
+                whole.append(own)
+            end = m.end()
+    steps = _RELATION.split(_words(formula))
+    for own in sorted(whole, key=len):
+        rest = iter(_RELATION.split(_words(own)))
         if all(step in rest for step in steps):                 # each whole, in this order
-            return _in_text(f.tex)
+            return own
     return ""
 
 

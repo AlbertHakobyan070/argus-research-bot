@@ -359,6 +359,33 @@ The rate is $R = I(x; z)$ and the distortion is $D = \beta$, so $\beta \geq 1$ c
         (r"Made of two formulas: $R = \beta$", r"$R = \beta$", False), ("The rate: $R = I(x; z)$", "$R = I(x; z)$", True)]
 
 
+def test_a_documents_formula_may_stand_in_pieces(facade, tmp_path):
+    """Search results have each step of a paper's derivation as a formula of its own, its number after it."""
+    by_system, _ = facade
+    md = tmp_path / "pieces.md"
+    md.write_text(r"""The regularization loss has a closed form expression given by:
+
+$\displaystyle L_{reg}$
+
+$\displaystyle=D_{KL}(q_{\phi}(z|x)||p(z))$
+
+(6)
+
+$\displaystyle=\frac{1}{2}||\mu_{\phi}(x)||_{2}^{2}-d$
+
+(7)
+
+The decoder is only affected by the reconstruction loss $L_{rec}$ and $=d$ is no step of it. """ + "More words follow. " * 20, encoding="utf-8")
+    formulas = [{"says": "The KL term in closed form", "latex": r"L_{reg}=\frac{1}{2}||\mu_{\phi}(x)||_{2}^{2}-d"},
+                {"says": "No formula there", "latex": "L_{rec}=d"}]
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({"relevance": 5, "claims": [], "formulas": formulas})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/kl", "title": "KL", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    whole = r"$L_{reg} =D_{KL}(q_{\phi}(z|x)||p(z)) =\frac{1}{2}||\mu_{\phi}(x)||_{2}^{2}-d$"
+    assert [(c["text"], c["quote_verified"]) for c in note["claims"]] == [
+        (f"The KL term in closed form: {whole}", True), ("No formula there: $L_{rec}=d$", False)]
+
+
 def test_digest_verifies_quotes_against_the_document(facade, tmp_path):
     by_system, _ = facade
     by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({
