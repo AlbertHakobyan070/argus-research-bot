@@ -1,6 +1,8 @@
 """argus.formulas: LaTeX in report markdown, found, auto-formatted and masked."""
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from argus.formulas import autoformat, clip, mask, unmask
@@ -50,9 +52,18 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
 @pytest.mark.parametrize("raw", [
     "\\[\nE = mc^2\n\\]", "$$\nE = mc^2\n$$", "$$E = mc^2$$", "```math\nE = mc^2\n```", "```latex\n$$E = mc^2$$\n```",
     "```latex\nE = mc^2\n```", "\\begin{equation}\nE = mc^2 \\label{eq:1}\n\\end{equation}",
-    "\\begin{equation*}E = mc^2\\end{equation*}"])
+    "\\begin{equation*}E = mc^2\\end{equation*}", r"\\begin{equation}E = mc^2\\end{equation}"])
 def test_every_spelling_of_a_displayed_formula_becomes_one_line(raw):
     assert fmt(raw) == "$$E = mc^2$$"
+
+
+@pytest.mark.parametrize("raw, want", [
+    (r"> \\begin{align}a &= \\alpha\\end{align}", r"> $$\begin{aligned}a &= \alpha\end{aligned}$$"),
+    (r"- cut: $\begin{align}a = b\end{align}$$", r"- cut: $ $$\begin{aligned}a = b\end{aligned}$$ $$"),
+    (r"- so \[a = \beta\]\(c\) or \\\(d_1\)", r"- so $$a = \beta$$ $c$ or \ $d_1$"),
+])
+def test_a_formula_inside_its_line_touches_no_other_dollar(raw, want):
+    assert fmt(raw) == want
 
 
 def test_numbered_environments_become_the_ones_every_renderer_draws():
@@ -119,8 +130,18 @@ def test_a_multi_line_formula_in_a_quote_or_list_loses_the_line_prefix():
     "[a link](https://x.org/$a_1$/b) and https://x.org/$a_1$",
     "Path C:\\temp\\new, \\Assets\\Argus\\text\\ and regex \\d+ \\w, \\citep raptor2024, C:\\beta",
     "set $HOME/bin and $PATH first, PATH=$HOME/bin:$PATH",
+    "cp $SRC_DIR/a.txt $DST, then export A=$X_1; echo $B",
+    "PATH=$HOME_DIR/bin:$PATH, then $BASE_NAME.$EXT and $FOO_BAR-$BAZ",
+    "Tickers $BRK_B, $SPY, fields $user_id, $org_id.",
+    "Rates $~~_59943_**BCH**04:49~~$~~_210_ of the day",
+    "The $user_id or the US$ 5 fee, the $org_id, rates $~~5, the $file_name variable, $(pwd) and $ alone",
+    "echo $$ > run.pid; kill $$",
+    "fit = Model$new(x_1, y)\nprint(fit$coef)\nprint(fit$std_err)\nsummary(fit)$r_squared",
+    "$train_ids\n  - 6\n  - 13\n  - $x",
     "$$ and $$$ mark cheap and dear places",
     "He paid $5 (e.g. \\(see note\\)), Smith et al. \\(2018\\).",
+    "Nothing to draw: $$\\label{eq:1}$$ or $$\\nonumber$$",
+    "We call $x_i\r\n\r\nand it costs a lot$ here.",
     "",
 ])
 def test_ordinary_text_is_left_alone(text):
@@ -128,10 +149,38 @@ def test_ordinary_text_is_left_alone(text):
     assert mask(text) == (text, [])
 
 
+@pytest.mark.parametrize("raw, want", [
+    (r"with $\theta $ and $ \theta$ known", r"with $\theta$ and $\theta$ known"),
+    ("where $ x_1 $ is", "where $x_1$ is"),
+    ("so $$ y = a + b $$ holds", "so\n\n$$y = a + b$$\n\nholds"),
+    ("$$ accuracy = correct / total $$", "$$accuracy = correct / total$$"),
+    ("$$\n\nx = 1\n\n$$", "$$x = 1$$"),
+    ("$$x = 1\\ $$", "$$x = 1$$"),
+    ("the $MSE_test$ and the $x_i$s", "the $MSE_test$ and the $x_i$s"),
+    (r"100$\times$, minADE$_6$, θ$θ_0$, 2$x_i$", r"100$\times$, minADE$_6$, θ$θ_0$, 2$x_i$"),
+])
+def test_space_inside_the_delimiters_of_a_formula(raw, want):
+    assert fmt(raw) == want
+    assert mask(raw)[1]
+
+
+@pytest.mark.parametrize("text", [
+    "```math\nx = " + "1" * 60 + " !\n```", "```latex\n" + "\\pi " * 60 + "!\n```",
+    "$$" + " " * 20_000 + "x", "\\[" + " " * 20_000 + "x", "$$x" + " " * 20_000 + "y", "$a^2$" + " " * 20_000 + "y $a^2$",
+    "\\[" * 10_000, "\\\\(" * 10_000, "\\(\\[" * 5_000, "](" * 10_000, "\\[1\\] " * 3_000, "$ " * 10_000 + "\\alpha",
+    "\\alpha + (foo bar) + " * 1_000, "$x_1" + "~" * 20_000 + "$"], ids=lambda text: repr(text[:14]))
+def test_no_text_takes_long(text):
+    """``re`` holds the interpreter while it looks: a page that made it take minutes would stop the bot."""
+    start = time.process_time()
+    autoformat(text)
+    clip(text + " " * 20_000 + "y", 50)
+    assert time.process_time() - start < 3
+
+
 # --- LaTeX that one renderer or another would refuse ----------------------------------------------------------------
 
 @pytest.mark.parametrize("raw, want", [
-    ("$50% of x_1$", r"$50\% of x_1$"),
+    ("$x_1 + 5%$", r"$x_1 + 5\%$"),
     ("$$\na = b % a note\n+ c\n$$", "$$a = b + c$$"),
     (r"so $\\frac{a}{b} + \\alpha$ holds", r"so $\frac{a}{b} + \alpha$ holds"),
     (r"$\mathbb{E}\[Y^2\]$", r"$\mathbb{E}[Y^2]$"),

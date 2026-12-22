@@ -46,32 +46,46 @@ _INSIDE = r"[^()\n$\\]|\\[^()\n]"
 _GROUP = rf"\((?:{_INSIDE}|\((?:{_INSIDE})*+\))*+\)"
 _PIECE = (rf"(?:\\(?!begin|end)[A-Za-z]+(?:\[[^\[\]\n]*\])?(?:{_BRACES})*|\d+(?:\.\d+)?|d?[A-Za-z](?![A-Za-z])|{_GROUP}"
           rf"|(?<=[\w}}])\[(?!\d{{1,3}}\])[^\[\]\n]*\])(?:[_^](?:{_BRACES}|\\[A-Za-z]+|[A-Za-z0-9*+-]))*")
-_BARE = (rf"(?<![\w\\:/.])(?![aAI]\s){_PIECE}(?:(?:[ ]?{_INFIX}[ ]?|[ ](?![aAI]\b|\d|[(\[]))?{_PIECE})*")
+_BARE = (rf"(?<![\w\\:/.])(?![aAI]\s){_PIECE}(?:(?:[ ]?{_INFIX}[ ]?|[ ](?![aAI]\b|\d|[(\[]))?{_PIECE}){{0,100}}")
 _ENVS = (r"equation|displaymath|align|flalign|alignat|eqnarray|gather|multline|split|aligned|alignedat|gathered|cases"
          r"|array|[pbBvV]?matrix|smallmatrix")
-_BODY = r"(?:(?!\n[ \t>]*\n)(?:[^$\\]|\\.))+?"                  # no "$" and no blank line inside
+_LONGEST = 4000         # characters: no formula is longer, and a delimiter that nothing closes costs no more than that
+_GAP = r"\n[ \t\r>]*\n"                                         # a blank line, in a block quote too
+_ENDS_LINE = _GAP + r"|\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]"      # or a list item: a formula in a line ends there
+
+
+def _body(never: str = _GAP) -> str:
+    """What stands between two delimiters: no "$", no blank line and nothing of ``never`` in it."""
+    return rf"(?:(?!{never})(?:[^$\\]|\\.)){{1,{_LONGEST}}}?"
+
+
+_END_PAD = r"(?<![^\\]\s)\s*+"                                  # any space before a closing delimiter ("\ " is LaTeX's)
+_OPEN = r"\$(?!(?<=[\w)\]]\$)\w*[A-Za-z]{2})"                   # a "$" that opens; "fit$coef" is R
+# one that closes; right before a letter or a bracket, after a space or a sign, it opens the next name: "$BRK_B, $SPY", "$A_DIR/$B"
+_CLOSE = r"\$(?![\d${]|(?:(?<=[\s.,;:/=<>&(\[]\$)|(?<=[^^_][+-]\$))[A-Za-z_\\(])"
 _SCAN = re.compile(rf"""
-    (?P<keep>\\\$ | (?<!`)(?P<tick>`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)(?P=tick)(?!`) | \]\([^)\n]*\) | https?://\S+)
-  | (?P<env>\\begin\{{(?P<name>{_ENVS})(?P<star>\*?)\}}{_BODY}\\end\{{(?P=name)(?P=star)\}})
-  | (?<!\$)\$\$(?!\$)(?P<block>\s*{_BODY}\s*)\$\$(?!\$)
-  | (?<!\w)\\{{1,2}}\[(?P<bracket>\s*{_BODY}\s*)\\{{1,2}}\](?!\(|\[\D)
-  | \\{{1,2}}\((?P<paren>{_BODY})\\{{1,2}}\)
-  | \$(?![\s$])(?P<tight>{_BODY})(?<!\s)\$(?![\d$])
-  | \$(?![\d$])(?P<loose>{_BODY})\$(?![\d$])
+    (?P<keep>\\\$ | (?<!`)(?P<tick>`+)(?!`)(?:(?!{_GAP}).)+?(?<!`)(?P=tick)(?!`) | \]\([^)\n]*\) | https?://\S+)
+  | (?P<env>(?:(?<!\\)\\)?\\begin\{{(?P<name>{_ENVS})(?P<star>\*?)\}}{_body()}\\{{1,2}}end\{{(?P=name)(?P=star)\}})
+  | (?<!\$)\$\$(?!\$)(?P<block>\s*+{_body()}{_END_PAD})\$\$(?!\$)
+  | (?<!\w)\\{{1,2}}\[(?P<bracket>\s*+{_body(_GAP + r"|\\{1,2}\[(?!-?[\d.]+[ ]?[a-z]{2}\])")}{_END_PAD})\\{{1,2}}\](?!\(|\[\D)
+  | \\{{1,2}}\((?P<paren>{_body(_ENDS_LINE + r"|\\{1,2}\(")})\\{{1,2}}\)
+  | {_OPEN}(?![\s$])(?P<tight>{_body(_ENDS_LINE)})(?<!\s){_CLOSE}
+  | {_OPEN}(?![\d$])(?P<loose>{_body(_ENDS_LINE)}){_CLOSE}
   | (?P<bare>{_BARE})
+  | (?P<open>)(?=\$|\\\()
 """, re.X | re.S)
 _LATEX = re.compile(r"\\[A-Za-z|{}]|[\^_]")
 _RELATION = re.compile(r"[=<>≤≥≠≈∼∈→±×·∑∏∫√∞∂∇Α-Ωα-ω]")
 _WORDED = re.compile(r"\\(?:text[a-z]*|mathrm|mbox|operatorname\*?)\{[^{}]*\}")       # words belong there
-_WORD = re.compile(r"(?<![\\A-Za-z])(?!(?:log|ln|exp|min|max|sup|inf|lim|sin|cos|tan|tanh|det|dim|arg|argmin|argmax|mod)"
-                   r"(?![A-Za-z]))[A-Za-z]{2,}(?![A-Za-z(])")                         # a word that is no function
+_NO_FUNCTION = r"(?!(?:log|ln|exp|min|max|sup|inf|lim|sin|cos|tan|tanh|det|dim|arg|argmin|argmax|mod)(?![A-Za-z]))"
+_WORD = re.compile(rf"(?<![\\A-Za-z]){_NO_FUNCTION}[A-Za-z]{{2,}}(?![A-Za-z(])")
 _PROSE = re.compile(r"(?<![\\A-Za-z])(?:(?:and|or|the|to|of|per|with|is|are|was|were|from|by|on|at|for)(?![A-Za-z])"
                     r"|[A-Za-z]{3,},?\s[A-Za-z]{3,})", re.I)
+_SPOKEN = re.compile(rf"[\w,;]\s+{_NO_FUNCTION}[A-Za-z]{{3,}}(?![A-Za-z(_^{{])")       # a word after a word, no operator between
 _DOCUMENT = re.compile(r"\\(?:documentclass|usepackage|section|item|(?:re)?newcommand|def|title|author|cite|ref|include)")
 _FENCE_INFO = re.compile(r" {0,3}(`{3,}|~{3,})[ \t]*(math|katex|latex|tex)[ \t]*", re.I)
-
-
-_OPEN = re.compile(r"(?:(?<!\\)\$(?!\d)|\\\()(?:(?!\n[ \t]*\n).)*\Z", re.S)    # a delimiter with no closing one in the paragraph
+_OPENS = re.compile(r"\$(?!\d)|\\{1,2}\(")
+_SHELL = re.compile(r"\A[=<>;&]|;\s*[A-Za-z]{2}|[=<>;&]\Z")      # "echo $$ > run.pid; kill $$"
 _TWO = ("block", "bracket", "paren")             # their opening delimiter is two characters long
 
 
@@ -84,11 +98,13 @@ def _alone(text: str, m: re.Match) -> bool:
 def _is_formula(tex: str, kind: str) -> bool:
     """Is what stands between two delimiters LaTeX, and not money, a shell variable or
     escaped markdown?"""
-    if not tex or "`" in _WORDED.sub(" ", tex):                 # "$7, `$x$`": an amount, then code
+    if not tex or re.search(r"`|\*\*\w", _WORDED.sub(" ", tex)):         # "$7, `$x$`" and "$_59_**BTC**$" are amounts
         return False
     latex, words = _LATEX.search(tex), _WORD.findall(_WORDED.sub(" ", tex))
     if kind == "bare":                                          # "(see \theta below)" is prose around one
         return bool(_KNOWN.search(tex)) and not any(len(w) > 2 for w in words)
+    if latex and "\\" not in tex and (_PROSE.search(tex) or _SPOKEN.search(tex)):      # "$user_id or the US$": a name, then words
+        return False
     if kind == "env" or (latex and kind != "loose"):
         return True
     if kind == "loose":
@@ -114,22 +130,28 @@ def mask(md: str) -> tuple[str, list[Formula]]:
 
     def put(body: str, display: bool, raw: str) -> str:
         tex, cites = _clean(body)
+        if not tex:                                             # a label alone
+            return raw
         found.append(Formula(tex, display, raw, cites))
         return f"{_DISPLAY if display else _INLINE}{len(found) - 1}{_END}"
 
     def prose(text: str) -> str:
-        out, last, pos = [], 0, 0
+        out, last, pos, opened = [], 0, 0, -1                   # opened: the last delimiter that closes nowhere
         while m := _SCAN.search(text, pos):
-            kind = m.lastgroup
+            kind, start = m.lastgroup, m.start()
             if kind == "keep":
                 pos = m.end()
                 continue
-            if not _is_formula(m[kind].strip(), kind) or (
-                    kind == "bracket" and not _LATEX.search(m[kind]) and not _alone(text, m)) or (
-                    kind == "bare" and _OPEN.search(text, last, m.start())):
-                pos = m.end() if kind == "bare" and not _KNOWN.search(m[0]) else m.start() + (2 if kind in _TWO else 1)
+            tex = m[kind].strip()
+            if not _is_formula(tex, kind) or (
+                    (kind == "bracket" or kind == "block" and _SHELL.search(tex)) and not _LATEX.search(tex)
+                    and not _alone(text, m)) or (
+                    kind == "bare" and last <= opened > start - _LONGEST and not re.search(_GAP, text[opened:start])):
+                if _OPENS.match(text, start):
+                    opened = start
+                pos = m.end() if kind == "bare" and not _KNOWN.search(m[0]) else start + (2 if kind in _TWO else 1)
                 continue
-            out += [text[last:m.start()], put(m[kind], kind in ("env", "block", "bracket"), m[0])]
+            out += [text[last:start], put(m[kind], kind in ("env", "block", "bracket"), m[0])]
             last = pos = m.end()
         return "".join(out) + text[last:]
 
@@ -162,14 +184,14 @@ def _fenced(lines: list[str]) -> str | None:
     only when the block is that and no document source."""
     info = _FENCE_INFO.fullmatch(lines[0].rstrip("\r\n"))
     body = "".join(lines[1:-1]).strip()
-    if not info or not body:
+    if not info or not 0 < len(body) <= _LONGEST:
         return None
-    whole = _SCAN.fullmatch(body)
-    if whole and (inner := whole["block"] or whole["bracket"] or whole["env"]):
+    whole = _SCAN.match(body)
+    if whole and whole.end() == len(body) and (inner := whole["block"] or whole["bracket"] or whole["env"]):
         return inner
     if info[2].lower() in ("math", "katex"):
         return body
-    formula = (("\n" not in body or r"\\" in body) and _LATEX.search(body) and not re.search(r"\$|\n[ \t]*\n", body)
+    formula = (("\n" not in body or r"\\" in body) and _LATEX.search(body) and not re.search(rf"\$|{_GAP}", body)
                and not _DOCUMENT.search(body) and not _PROSE.search(_WORDED.sub(" ", body)))
     return body if formula else None
 
@@ -189,7 +211,7 @@ _SPELLED_OUT = ({n: rf"\mathbb{{{n[0]}}}" for n in "E EE R RR N NN Z ZZ Q QQ C C
                 | {n: rf"\operatorname{{{n}}}" for n in "Var Cov Corr KL tr diag sign softmax".split()}
                 | {"mathbbm": r"\mathbb", "mathds": r"\mathbb", "symbf": r"\boldsymbol", "symbfit": r"\boldsymbol",
                    "mbox": r"\text", "textsc": r"\text", "indep": r"\perp"})
-_CITES_IN = re.compile(r"(.*?\S)(?:\\[,;: ]|\\q?quad(?![A-Za-z])|~|\s)+((?:\[\d{1,3}\]\s*)+)")
+_CITES_IN = re.compile(r"(.*?\S)(?:\\[,;: ]|\\q?quad(?![A-Za-z])|~|\s)++((?:\[\d{1,3}\]\s*)+)")
 
 
 def _spell_out(tex: str) -> str:
@@ -213,7 +235,7 @@ def _clean(body: str) -> tuple[str, str]:
     tex = _NUMBERED.sub(lambda m: f"\\{m[1]}{{{name}}}" if (name := _ENV_NAMES[m[2]]) else "", tex)
     tex = re.sub(r"^\\displaystyle(?![A-Za-z])\s*", "", " ".join(tex.split())).rstrip("\\ ")     # "\$" would escape
     cites = ""
-    if m := _CITES_IN.fullmatch(tex):
+    if tex.endswith("]") and (m := _CITES_IN.fullmatch(tex)):
         tex, cites = m[1], "".join(m[2].split())
     return re.sub(r"(?<!\\)\[\s*(\d{1,3})(?=\s*(?:[\],;]|[–—-]\s*\d))", r"[{\1}", tex), cites      # else a citation
 
@@ -223,9 +245,9 @@ def in_cell(tex: str) -> str:
     return re.sub(r"\|", r"\\vert ", re.sub(r"\\\|", r"\\Vert ", tex)).strip()
 
 
-_CITES = r"(?:\[\d{1,3}\][ \t]*)+"
-_ALONE = re.compile(rf"^([ \t]*){_INLINE}([0-9]{{1,6}}){_END}[ \t]*({_CITES})?[.,;:]?[ \t]*$", re.M)
-_BLOCK = re.compile(rf"[ \t]*({_DISPLAY}[0-9]{{1,6}}{_END}(?:[.,;:]?[ \t]*{_CITES})?)(?:[.,;:]+(?=\s|$))?[ \t]*")
+_CITES = r"(?:\[\d{1,3}\][ \t]*+)+"
+_ALONE = re.compile(rf"^([ \t]*){_INLINE}([0-9]{{1,6}}){_END}[ \t]*+({_CITES})?[.,;:]?[ \t]*$", re.M)
+_BLOCK = re.compile(rf"(?<![ \t])[ \t]*+({_DISPLAY}[0-9]{{1,6}}{_END}(?:[.,;:]?[ \t]*{_CITES})?)(?:[.,;:]+(?=\s|$))?[ \t]*")
 _SUBSTANTIAL = re.compile(r"[=<>≤≥≈]|\\(?:d?frac|sum|prod|int|min|max|leq?|geq?|approx|sim|begin)(?![A-Za-z])|.{40}")
 _HOLDS_LINE = re.compile(r"(?:\s|>|(?:[-*+•]|\d{1,9}[.)])\s)+")      # indented, a quote or a list item
 
@@ -252,11 +274,11 @@ def _written(md: str) -> str:
             tex, display = found[int(m[1])].tex, m[0][0] == _DISPLAY
             if row:
                 tex = in_cell(tex)
-            if display:
-                return f"$${tex}$$"
-            tex = re.sub(r"\s*\\tag\*?\{[^{}]*\}", "", tex)          # only a displayed formula takes a number
-            before, after = line[:m.start()][-1:], line[m.end():m.end() + 1]
-            return " " * (before == "$") + f"${tex}$" + " " * (after.isdigit() or after in ("$", _INLINE, _DISPLAY))
+            if not display:
+                tex = re.sub(r"\s*\\tag\*?\{[^{}]*\}", "", tex)      # only a displayed formula takes a number
+            mark, before, after = "$" * (1 + display), line[:m.start()][-1:], line[m.end():m.end() + 1]
+            return (" " * (before in ("$", "\\")) + mark + tex + mark      # next to these, its "$" would mean something else
+                    + " " * (after.isdigit() or after in ("$", _INLINE, _DISPLAY)))
         return PLACEHOLDER.sub(one, line)
 
     cited = [f" {f.cites}" if f.cites else "" for f in found]
@@ -301,7 +323,7 @@ def clip(text: str, limit: int) -> str:
         return text
     masked, found = mask(text)
     out, used = "", 0
-    for word in re.findall(r"\s*\S+", masked):
+    for word in re.findall(r"(?<!\s)\s*+\S+", masked):
         piece = unmask(word, found)
         used += len(unmask(word, found, lambda f: f.raw[:_COUNTED]))
         if used > limit:
