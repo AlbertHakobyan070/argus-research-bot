@@ -78,7 +78,8 @@ Rules:
 4. Under "Key takeaways" write bullets ("- "), each one sentence that
    answers part of the question and ends with its citations, e.g.
    "- … [2][5]".
-5. Write a formula in LaTeX between $ signs, inside its sentence.
+5. Write every formula and symbol in LaTeX between $ signs, inside its
+   sentence: $q_\\phi(z|x)$, not q_φ(z|x).
 """
 
 _GUIDE = {

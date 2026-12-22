@@ -91,10 +91,12 @@ that finds, rewrites, masks and shortens them.
 - **Into the report.** Writers and judge work with whole formulas in LaTeX, and
   the judge sees the claims nearest to each sentence it checks. Notes too long for
   one writer first lose the formulas of the less relevant half of the sources, then
-  whole sources. `autoformat` gives
-  every other spelling the one form (`\(x\)`, `\[x\]`, a `math` fence, an `align`
-  environment, a formula without delimiters) before the report is written; code,
-  links and amounts of money stay as they are.
+  whole sources. `autoformat` gives every other spelling the one form (`\(x\)`,
+  `\[x\]`, a `math` fence, an `align` environment, a formula without delimiters)
+  before the report is written; code, links and amounts of money stay as they are.
+  A formula typed in plain characters (`z = μ + σ ⊙ ε`, `p_θ(x|z)`) becomes LaTeX
+  too where it can be nothing else; a lone `θ` or `x_i` only in a text that has a
+  formula.
 - **To the reader.** The PDF draws them as vector outlines (`pdf_formulas.py`),
   the console with KaTeX, the chat as Telegram's own formulas, in the commands
   that both of its engines know (`bot/rich.py`). What a renderer refuses stays

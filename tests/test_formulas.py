@@ -49,6 +49,51 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
     assert fmt(raw) == want
 
 
+@pytest.mark.parametrize("raw, want", [
+    ("The decoder p_θ(x|z) gives a likelihood.", r"The decoder $p_\theta(x|z)$ gives a likelihood."),
+    ("The trick: z = μ_φ(x) + σ_φ(x) ⊙ u, with u drawn", r"The trick: $z = \mu_\phi(x) + \sigma_\phi(x) \odot u$, with u drawn"),
+    ("the ELBO, log p_θ(x) ≥ −D_KL(q_φ(z|x) ‖ p_θ(z)) + E_{q_φ(z|x)}[log p_θ(x|z)], combining [3].",
+     r"the ELBO, $\log p_\theta(x) \geq -D_{KL}(q_\phi(z|x) \| p_\theta(z)) + E_{q_\phi(z|x)}[\log p_\theta(x|z)]$, combining [3]."),
+    ("such as z ~ N(0, I) [7][8].", r"such as $z \sim N(0, I)$ [7][8]."),
+    ("P(X|z;θ)=N(X|f(z;θ),σ²I), which allows", r"$P(X|z;\theta)=N(X|f(z;\theta),\sigma^2 I)$, which allows"),
+    ("so p_θ(x) = ∫ p_θ(x|z)p(z)dz has no", r"so $p_\theta(x) = \int p_\theta(x|z)p(z)dz$ has no"),
+    ("where q_theta(z|x_i) and mu_theta(z) are", r"where $q_\theta(z|x_i)$ and $\mu_\theta(z)$ are"),
+    ("the model y = Xβ + ε and R² = 0.93", r"the model $y = X\beta + \epsilon$ and $R^2 = 0.93$"),
+    ("returns G_t = ∑_{k=0}^∞ γ^k r_{t+k+1} (discounted)", r"returns $G_t = \sum_{k=0}^\infty \gamma^k r_{t+k+1}$ (discounted)"),
+    ("θ̂ = argmin_θ ‖y − Xθ‖₂² / √n", r"$$\hat{\theta} = \arg\min_\theta \|y - X\theta\|_2^2 / \sqrt{n}$$"),
+    ("KL(q_φ(z|x)∥p_θ(z|x)), and D_KL(q||p) >= 0", r"$\operatorname{KL}(q_\phi(z|x)\|p_\theta(z|x))$, and $D_{KL}(q\|p) \geq 0$"),
+    (r"With D_{KL}(P\|Q)=0, KL(q(z\|x) \|\| p) and the optimal θ̂* or V*(s) ≥ 2 * θ",
+     r"With $D_{KL}(P\|Q)=0$, $\operatorname{KL}(q(z|x) \| p)$ and the optimal $\hat{\theta}^*$ or $V^*(s) \geq 2 \cdot \theta$"),
+    ("the loss Σ_{i=1}^N log p(x_i) with N(μ, Σ_k), but p(xi) and z = θ, or z ~ p(z|x) = N(the prior)",
+     r"the loss $\sum_{i=1}^N \log p(x_i)$ with $N(\mu, \Sigma_k)$, but p(xi) and $z = \theta$, or $z \sim p(z|x)$ = N(the prior)"),
+    ("- **p\\_θ(x|z)**: the *decoder*, E[Y|X] and 𝔼[ŷ]", r"- **$p_\theta(x|z)$**: the *decoder*, $E[Y|X]$ and $\mathbb{E}[\hat{y}]$"),
+    ("| p_θ(x) = 1 | σ² |\n|---|---|\n| β = 2 | θ|β |",
+     "| $p_\\theta(x) = 1$ | $\\sigma^2$ |\n|---|---|\n| $\\beta = 2$ | $\\theta$|$\\beta$ |"),
+    ("KL(q_φ(z|x) ‖ p(z)) = −½ Σ_{j=1}^{J} (1 + log(σ_j²) − μ_j² − σ_j²)",
+     r"$$\operatorname{KL}(q_\phi(z|x) \| p(z)) = -\frac{1}{2} \sum_{j=1}^J (1 + \log(\sigma_j^2) - \mu_j^2 - \sigma_j^2)$$"),
+    ("Attention(Q, K, V) = softmax(QKᵀ/√dₖ)V",
+     r"$$\operatorname{Attention}(Q, K, V) = \operatorname{softmax}(QK^T/\sqrt{d_k})V$$"),
+    ("Q(s,a) ← Q(s,a) + α[r + γ max_a' Q(s',a') − Q(s,a)]",
+     r"$$Q(s,a) \leftarrow Q(s,a) + \alpha[r + \gamma \max_{a'} Q(s',a') - Q(s,a)]$$"),
+    ("x_t = √ᾱ_t x_0 + √(1−ᾱ_t) ε, with σ(z) = 1/(1 + e^(−z)) and log L(θ) = Σᵢ₌₁ᴺ log p(xᵢ|θ)",
+     r"$x_t = \sqrt{\bar{\alpha}_t} x_0 + \sqrt{1-\bar{\alpha}_t} \epsilon$, with $\sigma(z) = 1/(1 + e^{-z})$ and "
+     r"$\log L(\theta) = \sum_{i=1}^N \log p(x_i|\theta)$"),
+    ("Adam (β₁ = 0.9, ε = 10⁻⁸) at λ = 1e-4 and β = 10,000; R² = 1 − SS_res/SS_tot for x ∈ ℝᵈ as n → ∞",
+     r"Adam ($\beta_1 = 0.9$, $\epsilon = 10^{-8}$) at $\lambda = 1 \times 10^{-4}$ and $\beta = 10{,}000$; "
+     r"$R^2 = 1 - \operatorname{SS}_{res}/\operatorname{SS}_{tot}$ for $x \in \mathbb{R}^d$ as $n \to \infty$"),
+    ("so ℙ(Ŷ=Y|P̂=p)=p, ρ = cov(X, Y)/(σ_X σ_Y), E[Y(1) − Y(0)|X = x], and |x − μ| < ε, where θ's gradient is ∂L/∂θ",
+     r"so $\mathbb{P}(\hat{Y}=Y|\hat{P}=p)=p$, $\rho = \operatorname{cov}(X, Y)/(\sigma_X \sigma_Y)$, $E[Y(1) - Y(0)|X = x]$, "
+     r"and $|x - \mu| < \epsilon$, where $\theta$'s gradient is $\partial L/\partial\theta$"),
+    # an index or a Greek letter alone counts in a text that has a formula
+    ("With $\\phi$: here φ and θ_0 are weights, x_i data, p(z) a prior, *θ* free, a β-VAE takes 5 μs.",
+     "With $\\phi$: here $\\phi$ and $\\theta_0$ are weights, $x_i$ data, $p(z)$ a prior, *$\\theta$* free, a β-VAE takes 5 μs."),
+    ("With $\\theta$: la loi de θ_0, H₂O at 5 m², NF-κB, a `code span with θ_1\nover two lines` and page(s) [3].",
+     "With $\\theta$: la loi de $\\theta_0$, H₂O at 5 m², NF-κB, a `code span with θ_1\nover two lines` and page(s) [3]."),
+])
+def test_a_formula_typed_in_plain_characters_becomes_latex(raw, want):
+    assert fmt(raw) == want
+
+
 @pytest.mark.parametrize("raw", [
     "\\[\nE = mc^2\n\\]", "$$\nE = mc^2\n$$", "$$E = mc^2$$", "```math\nE = mc^2\n```", "```latex\n$$E = mc^2$$\n```",
     "```latex\nE = mc^2\n```", "\\begin{equation}\nE = mc^2 \\label{eq:1}\n\\end{equation}",
@@ -139,6 +184,14 @@ def test_a_multi_line_formula_in_a_quote_or_list_loses_the_line_prefix():
     "fit = Model$new(x_1, y)\nprint(fit$coef)\nprint(fit$std_err)\nsummary(fit)$r_squared",
     "$train_ids\n  - 6\n  - 13\n  - $x",
     "$$ and $$$ mark cheap and dear places",
+    "Set n_ctx = 4096, n_gpu_layers=35, top_p = 0.9 and x_train = 3 on 8 GB.",
+    "Node.js ≥ 18, ≈ $3.50, 5–10× faster (±5 %), 20 mg/cm³, 5 μs, 3 kΩ, 50 m² → 60 m²",
+    "β-VAE, TGF-β, the α/β ratio, the Δ of 2 %, φ and θ alone",
+    "page(s), a(n) option, Section 3(a), f(x), O(n log n), E[3] and x_i",
+    "`p_θ(x|z)` in code, https://x.org/p_θ(x|z) and [p_θ(x|z)](https://x.org)",
+    "√ A new feature in 𝗯𝗼𝗹𝗱 letters, v_1.2, mail a_b@x.org, path/to/x_1.py, C:\\x_1, <b>θ</b>, H₂O, x | y || z",
+    "reroute 0 % · judge diversity ⚠ · judged 32/32, C++ ≥ 17, A/B, I/O ≤ 3, A → B",
+    "Η μέθοδος είναι απλή: α = 5 και β = 3, όπως λέει η μελέτη",
     "He paid $5 (e.g. \\(see note\\)), Smith et al. \\(2018\\).",
     "Nothing to draw: $$\\label{eq:1}$$ or $$\\nonumber$$",
     "We call $x_i\r\n\r\nand it costs a lot$ here.",
@@ -168,7 +221,9 @@ def test_space_inside_the_delimiters_of_a_formula(raw, want):
     "```math\nx = " + "1" * 60 + " !\n```", "```latex\n" + "\\pi " * 60 + "!\n```",
     "$$" + " " * 20_000 + "x", "\\[" + " " * 20_000 + "x", "$$x" + " " * 20_000 + "y", "$a^2$" + " " * 20_000 + "y $a^2$",
     "\\[" * 10_000, "\\\\(" * 10_000, "\\(\\[" * 5_000, "](" * 10_000, "\\[1\\] " * 3_000, "$ " * 10_000 + "\\alpha",
-    "\\alpha + (foo bar) + " * 1_000, "$x_1" + "~" * 20_000 + "$"], ids=lambda text: repr(text[:14]))
+    "\\alpha + (foo bar) + " * 1_000, "$x_1" + "~" * 20_000 + "$",
+    *("θ_0 = 1 " + s * (20_000 // len(s)) for s in ("](θ", "[θ](", "p(x|", "KL(q||", "E[", "‖", "|", "√(", "θ*", "Σ_k ("))],
+    ids=lambda text: repr(text[:14]))
 def test_no_text_takes_long(text):
     """``re`` holds the interpreter while it looks: a page that made it take minutes would stop the bot."""
     start = time.process_time()

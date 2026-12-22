@@ -20,14 +20,13 @@ from __future__ import annotations
 
 import html
 import re
-import unicodedata
 from collections.abc import Sequence
 from html.parser import HTMLParser
 
 import markdown
 from markdown.inlinepatterns import SubstituteTagInlineProcessor
 
-from ..formulas import _BRACES, _GREEK, PLACEHOLDER, Formula, autoformat, mask, unmask
+from ..formulas import _BRACES, PLACEHOLDER, SIGNS, Formula, autoformat, mask, unmask
 from ..graph.assemble import CITE_RE
 from ..webapp.render import _DROP_CONTENT, _INVISIBLE, _NO_CITE, _VOID, _Sanitiser
 from .common import _md_escape
@@ -84,11 +83,6 @@ _COMMANDS = {
     "dbinom": r"\binom", "tbinom": r"\binom", "bigm": r"\big", "Bigm": r"\Big", "coloneqq": ":=", "sharp": r"\#",
     "underbrace": r"\underline", ":": r"\;"} | dict.fromkeys(
         "/ tiny scriptsize footnotesize small normalsize large middle boxed mathop mathrel mathbin mathord".split(), "")
-_SIGNS = {c: t + " " * t.startswith("\\") for c, t in zip(
-    "−’′·×÷±≤≥≠≈∼∝∈∞∂∇∑∏∫→…", r"- ' ' \cdot \times \div \pm \leq \geq \neq \approx \sim \propto \in \infty \partial "
-    r"\nabla \sum \prod \int \to \ldots".split(), strict=True)}
-_SIGNS |= {unicodedata.lookup(f"GREEK {'SMALL' if n.islower() else 'CAPITAL'} LETTER {n.upper().replace('BDA', 'DA')}"):
-           f"\\{n} " for n in _GREEK.split() if not n.startswith("var")}
 _NAME = r"\\[A-Za-z]+\*?(?:\{[A-Za-z\\, ]*\})?"
 _STACKED = re.compile(rf"\\(underset|overset|stackrel)\s*({_BRACES})\s*"        # over or under one sign or operator
                       rf"(?:\{{\s*((?:{_NAME}\s*)+|[^\\{{}}\s])\s*\}}|({_NAME}|[^\\{{}}\s]))(?=\s*([\^_'])?)")
@@ -111,7 +105,7 @@ def _tex(tex: str) -> str:
     tex = re.sub(r"\\([A-Za-z]+|.)(\*?)", lambda m: _COMMANDS.get(m[1], f"\\{m[1]}")      # "\alpha*": one name to an iPhone
                  + " *" * (bool(m[2]) and m[1] != "operatorname"), tex)
     return re.sub(r"(\\text[a-z]*\{[^{}]*\})|([^\x00-\x7f])",
-                  lambda m: m[1] or _SIGNS.get(m[2], rf"\text{{{m[2]}}}"), tex)
+                  lambda m: m[1] or SIGNS.get(m[2], rf"\text{{{m[2]}}}"), tex)
 
 
 class _Rich(_Sanitiser):

@@ -4,13 +4,13 @@ One form everywhere, the one Obsidian and pandoc read: ``$x$`` inside a line, an
 displayed formula ``$$x$$`` on a line of its own with its citations after it.
 ``autoformat`` rewrites every other spelling a model or a page uses to it — ``\(x\)``,
 ``\[x\]``, ``$ x $``, ``$$`` over several lines, a ``math`` fence, a bare ``align``
-environment, a formula with no delimiter at all — and repairs what one renderer or
-another refuses. A second pass changes nothing, and text without a formula comes back as
-it is: code, links, URLs and amounts of money hold none. ``mask`` swaps each formula for a
-placeholder, so markdown, sentence and citation code never reads LaTeX, and ``unmask``
-puts them back. ``clip`` shortens a text without cutting into a formula, ``displayed``
-lists a text's displayed formulas. ``fold`` spells a formula typed in Unicode (``θ̂₀``) as
-LaTeX does, for quote verification.
+environment, a formula with no delimiter at all, one typed in plain characters
+(``p_θ(x|z)``) — and repairs what one renderer or another refuses. A second pass changes
+nothing, and text without a formula comes back as it is: code, links, URLs and amounts of
+money hold none. ``mask`` swaps each LaTeX formula for a placeholder, so markdown, sentence
+and citation code never reads LaTeX, and ``unmask`` puts them back. ``clip`` shortens a text
+without cutting into a formula, ``displayed`` lists a text's displayed formulas. ``fold``
+spells a formula typed in Unicode (``θ̂₀``) as LaTeX does, for quote verification.
 
 Pure functions, no I/O, and nothing of the graph package at import (it imports this module).
 """
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import NamedTuple
 
 
@@ -46,7 +46,7 @@ _INFIX = (r"(?:[-+=<>/−≤≥≈±×·∈→]|\\(?:leq?|geq?|neq?|approx|sim|p
 _INSIDE = r"[^()\n$\\]|\\[^()\n]"
 _GROUP = rf"\((?:{_INSIDE}|\((?:{_INSIDE})*+\))*+\)"
 _PIECE = (rf"(?:\\(?!begin|end)[A-Za-z]+(?:\[[^\[\]\n]*\])?(?:{_BRACES})*|\d+(?:\.\d+)?|d?[A-Za-z](?![A-Za-z])|{_GROUP}"
-          rf"|(?<=[\w}}])\[(?!\d{{1,3}}\])[^\[\]\n]*\])(?:[_^](?:{_BRACES}|\\[A-Za-z]+|[A-Za-z0-9*+-]))*")
+          rf"|(?<=[\w}}])\[(?!\d{{1,3}}\])[^\[\]\n$]*\])(?:[_^](?:{_BRACES}|\\[A-Za-z]+|[A-Za-z0-9*+-]))*")
 _BARE = (rf"(?<![\w\\:/.])(?![aAI]\s){_PIECE}(?:(?:[ ]?{_INFIX}[ ]?|[ ](?![aAI]\b|\d|[(\[]))?{_PIECE}){{0,100}}")
 _ENVS = (r"equation|displaymath|align|flalign|alignat|eqnarray|gather|multline|split|aligned|alignedat|gathered|cases"
          r"|array|[pbBvV]?matrix|smallmatrix")
@@ -64,8 +64,9 @@ _END_PAD = r"(?<![^\\]\s)\s*+"                                  # any space befo
 _OPEN = r"\$(?!(?<=[\w)\]]\$)\w*[A-Za-z]{2})"                   # a "$" that opens; "fit$coef" is R
 # one that closes; right before a letter or a bracket, after a space or a sign, it opens the next name: "$BRK_B, $SPY", "$A_DIR/$B"
 _CLOSE = r"\$(?![\d${]|(?:(?<=[\s.,;:/=<>&(\[]\$)|(?<=[^^_][+-]\$))[A-Za-z_\\(])"
+_CODE = rf"(?<!`)(?P<tick>`+)(?!`)(?:(?!{_GAP}).)+?(?<!`)(?P=tick)(?!`)"           # a code span
 _SCAN = re.compile(rf"""
-    (?P<keep>\\\$ | (?<!`)(?P<tick>`+)(?!`)(?:(?!{_GAP}).)+?(?<!`)(?P=tick)(?!`) | \]\([^)\n]*\) | https?://\S+)
+    (?P<keep>\\\$ | {_CODE} | \]\([^)\n]{{0,2000}}+\) | https?://\S+)
   | (?P<env>(?:(?<!\\)\\)?\\begin\{{(?P<name>{_ENVS})(?P<star>\*?)\}}{_body()}\\{{1,2}}end\{{(?P=name)(?P=star)\}})
   | (?<!\$)\$\$(?!\$)(?P<block>\s*+{_body()}{_END_PAD})\$\$(?!\$)
   | (?<!\w)\\{{1,2}}\[(?P<bracket>\s*+{_body(_GAP + r"|\\{1,2}\[(?!-?[\d.]+[ ]?[a-z]{2}\])")}{_END_PAD})\\{{1,2}}\](?!\(|\[\D)
@@ -202,6 +203,206 @@ def unmask(text: str, found: list[Formula], write: Callable[[Formula], str] = la
     return PLACEHOLDER.sub(lambda m: write(found[int(m[1])]) if int(m[1]) < len(found) else m[0], text)
 
 
+# --- typed in plain characters: "p_θ(x|z)", "z = μ + σ⊙ε" -----------------------------------------------------------
+
+SIGNS = {c: t + " " * t[-1].isalpha() for c, t in zip(           # in LaTeX; a command ends before the next letter
+    "−’′·⋅×÷±≤≥≠≈∼~∝≡∈∉∞∂∇∑∏∫→←↦⊙⊗⊕∘‖∥∣…⋯µϕϵ∆ℓ", (
+        r"- ' ' \cdot \cdot \times \div \pm \leq \geq \neq \approx \sim \sim \propto \equiv \in \notin \infty \partial \nabla "
+        r"\sum \prod \int \to \leftarrow \mapsto \odot \otimes \oplus \circ \| \| | \ldots \cdots \mu \phi \epsilon \Delta \ell"
+    ).split(), strict=True)}
+SIGNS |= {unicodedata.lookup(f"GREEK {'SMALL' if n.islower() else 'CAPITAL'} LETTER {n.upper().replace('BDA', 'DA')}"):
+          f"\\{n} " for n in _GREEK.split() if not n.startswith("var")}
+_GL = "".join(c for c in SIGNS if c.isalpha()) + "∆"
+_FONTS = "\u2102\u210b-\u210e\u2110-\u2112\u2115\u2119-\u211d\u2124\u2130-\u2133\U0001d400-\U0001d7ff"   # ℝ ℒ 𝔼 𝐱
+_ACCENTED = "âĉêĝĥîĵôŝûŵŷẑãẽĩñõũỹāēīōūȳẋẏ"
+_ACCENTED += _ACCENTED.upper() + "\u1fb1"                        # ᾱ
+_UP, _DOWN = "²³¹⁰ⁱ⁴-ⁿᴬ-ᵡʰ-ʸˡ-ˣᶜᶠᶻᶿ", "₀-₎ₐ-ₜᵢ-ᵪⱼ"
+_PARENS = r"\((?:[^()\n]|\([^()\n]*\)){1,80}\)"
+_SUB = rf"(?:\\?_(?:{_BRACES}|[A-Za-z0-9{_GL}]+)|[{_DOWN}]+)"
+_SUP = rf"(?:\^(?:{_BRACES}|{_PARENS}|[-−+]?[A-Za-z0-9{_GL}∞]+|\*)|[{_UP}]+|\*(?![\w*]))"
+_PRIME = r"(?:['’′](?![^\W_]))?"                                 # not the one of "θ's"
+_INDEXED = rf"{_PRIME}(?:{_SUB}{_SUP}?|{_SUP}{_SUB}?)?{_PRIME}"
+_LETTER = rf"(?:(?<![A-Za-z])(?![Aa] [^\W\d_])[A-Za-z](?![A-Za-z])|[{_GL}{_FONTS}{_ACCENTED}])[\u0302-\u0304\u0307]?"
+_GREEK_WORD = rf"(?:{_GREEK.replace(' xi ', ' ').replace(' ', '|')})(?![A-Za-z])"       # "xi" is x_i that lost its index
+_NAME = rf"(?:(?:KL|ELBO|MSE|Var|Cov|Corr)(?![A-Za-z])|{_GREEK_WORD})"
+_CALLED = r"[A-Za-z]{2,12}(?=\()"
+_LETTERS = r"[a-z][A-Z](?=[_₀-₉])|[A-Z]{2}(?=\^T|ᵀ)|[A-Z]{2,4}(?=_[a-z])|d[b-df-hj-np-tv-z](?![A-Za-z])"         # xW₁, QKᵀ, SS_res, dx
+_NUMBER = (r"(?:(?:(?<![(\[,])[1-9]\d{0,2}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?|(?<![\w)\]}])\.\d+)(?:[eE][-−+]?\d+(?![A-Za-z]))?%?"
+           r"|[¼½¾⅓⅔]|∞")
+_SUM = (rf"[ΣΠ](?=_\{{[^{{}}]*[=∈]|(?:{_SUB}{_SUP}?)? ?(?:[^\W_{_UP}{_DOWN}]|[√∑∏])|{_SUB}{_SUP}? ?[(\[]"      # no matrix
+        r"| ?\([^()|;,]{0,200} [-−+] )")
+_FUNCTION = rf"(?:(?:arg ?(?:max|min)|log|ln|exp|max|min|sup|inf|lim|det|Pr|sin|cos|tanh?)(?![A-Za-z])|[∑∏∫√∇∂]|{_SUM})"
+_FUNCTIONS = re.compile(rf"(?:{_FUNCTION}{_INDEXED} ?){{0,5}}+")
+_OPERANDS = [re.compile(rf"(?:{_NAME}|{_CALLED}|{_LETTER}|{_LETTERS}|{_NUMBER}{more}){_INDEXED}")
+             for more in ("", r"|…|\.{3}|·")]                   # inside brackets also "f(·)" and "(x_1, …, x_n)"
+_APART = [re.compile(                                           # what stands between two operands
+    rf" ?(?:<=|>=|:=|<(?!/?[A-Za-z][^<>\n]{{0,200}}>)|[+=>≤≥≠≈∼∝≡∈∉⊙⊗⊕∘·⋅×÷±/→←↦−]|~(?!~)|{more}) ?[-−]?(?=\S)"
+    rf"| (?={_FUNCTION}|{_NAME}[_^(\[{_UP}]|d[b-df-hj-np-tv-z](?![A-Za-z]))"
+    rf"|(?<!\d) (?={_LETTER}[_^{_UP}{_DOWN}]|[{_GL}](?![\w-]))|(?=[^\d\s(\[])")
+    for more in (r"(?<= )[-*](?= )|-(?=[\d(])|(?<=[\w)\]])\|(?=[\w(])", "[-*]")]
+_OPENS_GROUP = re.compile(r"(\(|\[(?!\d{1,3}[\],;–-])|(?:(?<=∈)|(?<=∈ ))\[|‖|∥|\|\|?) ?")                       # no citation
+_LISTED = re.compile(r" ?(?:(?:\\?\|){1,2}|[,;:‖∥]) ?")         # between a group's entries: "(z|x; θ)"
+_INDEX = re.compile(_INDEXED)
+
+
+def _typed_end(text: str, pos: int, depth: int = 0) -> int:
+    """Where the formula typed in plain characters at ``pos`` ends; ``pos`` itself where there is none."""
+    start = end = pos
+    pos += text.startswith(("-", "−"), pos)
+    while end - start < 400 and (after := _operand_end(text, pos, depth)) > pos:
+        end = after
+        if not (apart := _APART[depth > 0].match(text, end)):
+            break
+        pos = apart.end()
+    return end
+
+
+def _operand_end(text: str, pos: int, depth: int) -> int:
+    for at in dict.fromkeys((_FUNCTIONS.match(text, pos).end(), pos)):                  # "Σ_k (the covariance …)": no sum
+        operand = _OPERANDS[depth > 0].match(text, at)
+        after = operand.end() if operand else _group_end(text, at, depth)
+        if after > at:
+            break
+    else:
+        return pos
+    while after > at:                                           # f(x), E_q[log p(x)]
+        at, after = after, _group_end(text, after, depth) if text.startswith(("(", "["), after) else after
+    return pos if text.startswith("(", at) else at              # "N(the prior)"
+
+
+def _group_end(text: str, pos: int, depth: int) -> int:
+    m = _OPENS_GROUP.match(text, pos)
+    if not m or depth > 3:
+        return pos
+    close, at = {"(": ")", "[": "]"}.get(m[1], m[1]), m.end()
+    while (after := _typed_end(text, at, depth + 1)) > at:
+        if text.startswith((close, f" {close}"), after):
+            return _INDEX.match(text, text.index(close, after) + len(close)).end()
+        if not (m := _LISTED.match(text, after)):
+            break
+        at = m.end()
+    return pos
+
+
+# what only a formula has: a Greek index, a condition ("p(x|z)"), N(0, 1), a sum — or a relation between symbols
+_SURE = re.compile(rf"[_^](?:\{{[^{{}}]*)?[{_GL}{_FONTS}]|_{_GREEK_WORD}|[NU]\( ?(?:0|[{_GL}]|mu(?!\w)) ?[^,()]?,"
+                   rf"|(?:{_LETTER}|{_NAME}){_INDEXED}[(\[](?:[^()\[\]]|\([^()]*\))*[|;‖∥]|[∑∏∫√∇∂⊙⊗∝∈∉‖∥{_FONTS}]")
+_RELATED = re.compile(r"[=≤≥≠≈∼~∝≡<>+·⊙×→]| [-−] ")
+_SYMBOL = re.compile(rf"[{_GL}{_UP}{_DOWN}∞^]|_\w(?![A-Za-z])")
+# what is one in a text that has a formula: an index, a call of one letter; and the Greek letters of its formulas
+_LIKELY = re.compile(rf"[{_UP}{_DOWN}^]|_(?:\{{|\w{{1,2}}(?!\w))|(?<![A-Za-z])(?:[A-Z]_\w|[A-Za-z]['’′]?\((?!n\))|[EPV]\[)"
+                     rf"|[{_GL}](?:_|['’′]?\()")
+_UNIT = re.compile(r"(?:\d[\d.,]*)?(?:m[²³]|[µμ](?:[smglLMAVWFHJNT]|mol|Pa|Hz|Sv)|[kMm]?Ω|H₂O?|[NO]₂|O₃)(?![\w(^])")
+_WORDS = re.compile("[α-ωά-ώ]{3}|[\U0001d400-\U0001d7ff]{3}")    # Greek; and letters styled for a post's headline
+_NONE = "\ue003"                                                # where no formula is, nor goes on
+_STARTS = re.compile(rf"(?P<kept>{_CODE}|(?:\[[^\[\]\n]*+)?\]\([^)\n]{{0,2000}}+\)|https?://\S+|</?[A-Za-z][^<>\n]*+>)"
+                     rf"|(?<![\w\\./:@#&^)\]}}${_INLINE}{_DISPLAY}{_END}-])(?=[-−]?(?:[^\W_]|[(‖∥∑∏∫√∇∂]|\|\S))", re.S)
+_GOES_ON = re.compile(rf"[\w\\^@{{${_INLINE}{_DISPLAY}]|\.\w")      # "n_gpu_layers", "x_1.py", "θ$_0$"
+_HINT = re.compile(rf"[{_GL}{_FONTS}{_UP}{_DOWN}∑∏∫√∇∂∝∈⊙⊗‖∥∞]|\|\||[A-Za-z][_^]|(?<![A-Za-z])[A-Za-z][(\[]")
+
+
+def _typed(masked: str, found: list[Formula]) -> str:
+    """``mask``'s text with the formulas typed in plain characters masked too, in LaTeX: those that can be
+    nothing else and, in a text that has a formula, its other symbols."""
+    if not _HINT.search(masked) or len(re.findall("[α-ωά-ώ]{3}", masked)) > 3:           # or a text in Greek
+        return masked
+    from .graph.assemble import _code_lines
+    lines = masked.splitlines(keepends=True)                    # a "|" between two cells is in no formula
+    text = "".join(_NONE * len(line) if code else re.sub(r"(?<!\\)\|", _NONE, line) if line.lstrip().startswith("|")
+                   else line for line, code in zip(lines, _code_lines(lines), strict=True))
+    typed = {run: tex for run in _runs(text) if _is_formula(tex := _typeset(masked[run[0]:run[1]]), "tight")}
+    if not found and not any(sure for *_, sure in typed):
+        return masked
+
+    def greek(texs: Iterable[str]) -> set[str]:
+        return {n.removeprefix("var") for tex in texs for n in re.findall(r"\\([A-Za-z]+)", tex)} & set(_GREEK.split())
+    taken = {run for run in typed if run[2] or _LIKELY.search(masked, run[0], run[1])}
+    symbols = greek([f.tex for f in found] + [typed[run] for run in taken])
+    while more := {run for run in typed.keys() - taken if greek([typed[run]]) & symbols}:
+        taken |= more
+        symbols |= greek(typed[run] for run in more)
+    out, last = [], 0
+    for start, end, sure in sorted(taken):
+        found.append(Formula(typed[start, end, sure], False, masked[start:end]))
+        out += [masked[last:start], f"{_INLINE}{len(found) - 1}{_END}"]
+        last = end
+    return "".join(out) + masked[last:]
+
+
+def _runs(text: str) -> list[tuple[int, int, bool]]:
+    """What is typed like a formula in ``text``: from, to, and whether it can be nothing else."""
+    runs, pos = [], 0
+    while m := _STARTS.search(text, pos):
+        pos = m.end()
+        if m["kept"]:
+            continue
+        end = _typed_end(text, pos)
+        if end == pos or text[pos] == "(" and text[end - 1] == ")" and _group_end(text, pos, 0) == end and (
+                "," not in text[pos:end] or _RELATED.search(text, pos, end)):           # "(θ = 1)": a remark
+            pos += 1
+            continue
+        if _GOES_ON.match(text, end):
+            pos = end
+            continue
+        mark, line = text[end - 1], text.rfind("\n", 0, pos) + 1                        # *θ*, 'the θ'
+        end -= mark in "*'" and bool(re.compile(rf"(?<![\w\\{mark}])\{mark}(?=[^\s{mark}])").search(text, line, pos + 1))
+        run, number = text[pos:end], re.search(r"\d ?$", text[max(0, pos - 2):pos])
+        sure = bool(_SURE.search(run) or _RELATED.search(run) and _SYMBOL.search(run))
+        unit = _UNIT.match(run)
+        if ((sure or not number and not re.match(rf"-[A-Za-z{_GL}]", text[end:end + 2])                                  # β-VAE
+             and re.search(rf"[{_GL}]|{_LIKELY.pattern}", run)) and not _WORDS.search(run)
+                and not (unit and (number or run[0].isdigit() or unit.end() == len(run)))):                              # 5 kΩ
+            runs.append((pos, end, sure))
+        pos = end
+    return runs
+
+
+_FUNCTION_WORDS = frozenset("log ln exp max min sup inf lim det Pr sin cos tan tanh".split())
+_ACCENTS = {"\u0302": "hat", "\u0303": "tilde", "\u0304": "bar", "\u0307": "dot"}
+
+
+def _font(m: re.Match) -> str:
+    name, base = unicodedata.name(m[0], ""), unicodedata.normalize("NFKC", m[0])
+    for style, command in (("DOUBLE-STRUCK", "mathbb"), ("SCRIPT", "mathcal"), ("BOLD", "mathbf")):
+        if style in name:
+            return rf"\{command if base.isascii() else 'boldsymbol'}{{{base}}}"
+    return base
+
+
+def _typeset(run: str) -> str:
+    """A formula typed in plain characters, in LaTeX. "\0" ends a command here: a space, before a letter."""
+    def plain(m: re.Match) -> str:
+        return unicodedata.normalize("NFKC", m[0])
+
+    def index(m: re.Match) -> str:                                                      # x^(i), but e^(-z) is e^{-z}
+        return f"{m[1]}{{{m[2] if m[2][1:-1].isalnum() else m[2][1:-1]}}}"
+    tex = re.sub(r"\\([_*])", r"\1", run).replace(r"\|\|", "‖").replace("||", "‖")
+    tex = tex.replace(r"\|", "‖" if re.search(r"KL|D[_({]", tex) and not re.search("[‖∥]", tex) else "|")    # else an escaped "|"
+    tex = tex.replace("<=", "≤").replace(">=", "≥").replace("...", "…")
+    tex = re.sub(r"(?<![\w(\[,.])[1-9]\d{0,2}(?:,\d{3})+(?!\d)", lambda m: m[0].replace(",", "{,}"), tex)
+    tex = re.sub(r"(?<![\w.])(\d+(?:\.\d+)?)[eE]([-−]?)\+?0*(\d+)(?![\w.])", r"\1 × 10^{\2\3}", tex)
+    tex = re.sub("[¼½¾⅓⅔]", lambda m: r"\frac{%s}{%s}" % tuple(plain(m).split("\u2044")), tex)
+    tex = re.sub(rf"[{_ACCENTED}]", lambda m: unicodedata.normalize("NFD", m[0]), tex)
+    tex = re.sub(rf"[{_FONTS}]", _font, tex)
+    tex = re.sub(rf"[{_UP}]+", lambda m: f"^{{{plain(m)}}}", tex)
+    tex = re.sub(rf"[{_DOWN}]+", lambda m: f"_{{{plain(m)}}}", tex)
+    tex = re.sub(rf"([_^])({_PARENS})", index, tex)
+    tex = re.sub(rf"([_^])([-−+]?[A-Za-z0-9{_GL}∞]+)", r"\1{\2}", tex)
+    tex = re.sub(r"(?<![A-Za-z])((?:max|min|sup|inf)_\{\w)\}['’′]", r"\1'}", tex)
+    tex = re.sub(_SUM, lambda m: "∑∏"[m[0] == "Π"], tex)
+    tex = re.sub(r"(?<=[^\s^])\*(?![\w\\*(])|(?<=[^\s\d^])\*(?=\()", "^{*}", tex)
+    tex = re.sub(r"(\w)([\u0302-\u0304\u0307])", lambda m: rf"\{_ACCENTS[m[2]]}{{{m[1]}}}", tex)
+    tex = re.sub(r"√ ?(?:\(((?:[^()]|\([^()]*\))*)\)|((?:\\\w+\{\w\}|\d+|\w)(?:[_^]\{[^{}]*\})*))", r"\\sqrt{\1\2}", tex)
+    tex = re.sub(rf"(?<![A-Za-z\\]){_GREEK_WORD}", r"\\\g<0>" + "\0", tex)
+    tex = re.sub(r"(?<![A-Za-z\\])arg ?(max|min)(?![A-Za-z])", r"\\arg\\\1" + "\0", tex)
+    tex = re.sub(r"(?<![A-Za-z\\{])(?!d[a-z](?![A-Za-z])|[a-z][A-Z]_|[A-Z]{2}\^)[A-Za-z]{2,}(?![A-Za-z}])",
+                 lambda m: f"\\{m[0]}\0" if m[0] in _FUNCTION_WORDS else rf"\operatorname{{{m[0]}}}", tex)
+    tex = "".join(c if c == " " else SIGNS.get(c, c).replace(" ", "\0") for c in tex.replace("*}", "\1").replace("*", "⋅"))
+    tex = re.sub(r"(?<!\\)%", r"\\%", tex.replace("\1", "*}"))
+    tex = re.sub(r"([_^])\{([^\\{}]|\\[A-Za-z]+\0?)\}", r"\1\2" + "\0", tex)
+    return re.sub("\0+(?=[A-Za-z])", " ", tex).replace("\0", "")
+
+
 # --- writing --------------------------------------------------------------------------------------------------------
 
 _ENV_NAMES = {"equation": "", "displaymath": "", "align": "aligned", "flalign": "aligned", "eqnarray": "aligned",
@@ -271,6 +472,7 @@ def _apart(masked: str, found: list[Formula]) -> str:
 def _written(md: str) -> str:
     """One pass of ``autoformat``."""
     masked, found = mask(md)
+    masked = _typed(masked, found)
     if not found:
         return md
 
@@ -396,4 +598,4 @@ def fold(text: str) -> str:
     return _LETTERS.sub(_spelled, text)
 
 
-__all__ = ["Formula", "PLACEHOLDER", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "unlabelled", "unmask"]
+__all__ = ["Formula", "PLACEHOLDER", "SIGNS", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "unlabelled", "unmask"]

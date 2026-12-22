@@ -94,8 +94,10 @@ Rules:
 6. Show a formula the section rests on (a definition, an objective, an
    estimator, a bound) instead of describing it: from the notes, in LaTeX,
    $…$ inside a sentence or $$…$$ on a line of its own for a main one,
-   cited like any claim, its symbols explained. No \\tag, no \\label, and
-   never a formula the notes do not give.
+   cited like any claim, its symbols explained. Where a note gives the
+   formula, never write only that there is one ("has a closed form").
+   A symbol in a sentence is LaTeX too: $q_\\phi(z|x)$, not q_φ(z|x). No
+   \\tag, no \\label, and never a formula the notes do not give.
 7. Output RAW MARKDOWN for the section BODY ONLY. Do NOT start with a
    heading, title, or bolded restatement of the section name — it is
    rendered separately; begin directly with the first sentence of
@@ -114,17 +116,18 @@ Rules:
 3. Write the findings as short paragraphs or a numbered list, each point
    1-2 sentences with its citations. No headings (added automatically), no
    summary paragraph, no Sources section (added automatically).
-4. Show a formula the answer rests on instead of describing it: from the
-   notes, in LaTeX, $…$ inside a sentence or $$…$$ on a line of its own,
-   cited like any claim, its symbols explained. Never one the notes do not
+4. Show a formula the answer rests on instead of describing it or saying
+   that there is one: from the notes, in LaTeX, $…$ inside a sentence or
+   $$…$$ on a line of its own, cited like any claim, its symbols explained,
+   in LaTeX too ($q_\\phi(z|x)$, not q_φ(z|x)). Never one the notes do not
    give.
 5. Output RAW MARKDOWN only — no JSON, no code fences.
 """
 
 TLDR_SYSTEM = """Write a single short paragraph (80-400 chars) answering
 the user's question from the evidence notes only. Cite with [n] inline
-(n = source id). Write a formula in LaTeX between $ signs. If the
-evidence can't answer, say so plainly. Output raw text only."""
+(n = source id). Write a formula or a symbol in LaTeX between $ signs. If
+the evidence can't answer, say so plainly. Output raw text only."""
 
 EXTRACT_SYSTEM = """Extract the factual findings from ONE section of a
 research report. A finding = one claim with the source ids it cites.
