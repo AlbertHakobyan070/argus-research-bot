@@ -85,10 +85,13 @@ that finds, rewrites, masks and shortens them.
   as well.
 - **Into the notes.** A source's formulas have places of their own in its note,
   beside its claims, and pass the same quote check; one that a model hands back
-  without some of its steps becomes the page's own. Of a long document the digest
-  reads parts: its prompt also lists the displayed formulas of what it leaves out.
+  with steps left out or in another order becomes the page's own. Of a long
+  document the digest reads parts: its prompt also lists the displayed formulas of
+  what it leaves out.
 - **Into the report.** Writers and judge work with whole formulas in LaTeX, and
-  the judge sees the claims nearest to each sentence it checks. `autoformat` gives
+  the judge sees the claims nearest to each sentence it checks. Notes too long for
+  one writer first lose the formulas of the less relevant half of the sources, then
+  whole sources. `autoformat` gives
   every other spelling the one form (`\(x\)`, `\[x\]`, a `math` fence, an `align`
   environment, a formula without delimiters) before the report is written; code,
   links and amounts of money stay as they are.

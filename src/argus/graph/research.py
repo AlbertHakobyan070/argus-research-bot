@@ -54,7 +54,7 @@ from ..engines import fetchers
 from ..engines.ledger import SpendLedger
 from ..engines.search import run_wave
 from ..engines.urls import canonical_url, domain
-from ..formulas import PLACEHOLDER, autoformat, clip, displayed, fold, mask
+from ..formulas import PLACEHOLDER, autoformat, clip, displayed, fold, mask, unlabelled
 from ..tools import normalize_to_markdown
 from . import run_config
 from .credibility import (CREDIBILITY_FLOOR, authority_prior, credibility_score, note_authority,
@@ -542,7 +542,7 @@ Return ONLY JSON:
  "formulas": [{"says": "...", "latex": "...", "quote": ""}]}
 """
 _PROMPT_CHARS = 12_000          # a digest prompt's length, at most
-_RELATION = re.compile("[<>≤≥≠=]")                              # between a formula's steps, among its ``_words``
+_RELATION = re.compile("(?<= )(?:[<>≤≥≠=]|equiv|simeq|propto)(?= )")       # between a formula's steps, among its ``_words``
 
 
 def _head_and_middle(text: str, head: int, mid: int) -> str:
@@ -603,25 +603,47 @@ def _formula_claim(f: dict) -> dict | None:
 
 
 def _own_formula(formula: str, text: str) -> str:
-    """The text's own formula of which ``formula`` leaves steps out (``a = c`` for its
-    ``a = b = c``), as a claim's text holds it; "" for none. A page may have each step
-    as a formula of its own, with its number after it."""
+    """A formula that ``text`` does not have word for word, as it has it, "" for none. A model
+    leaves out the labels of its braces, puts two formulas in one with a ``\\quad`` between
+    them, leaves out steps (``a = c`` for the page's ``a = b = c``) or changes their order."""
+    plain, chains = QuoteIndex(unlabelled(text)), sorted(_chains(text), key=len)
+    parts = [p for p in re.split(r"\\q?quad(?![A-Za-z])", formula[1:-1]) if p.strip()]
+    if len(parts) > _MAX_SEGMENTS or any(p.count("{") != p.count("}") or r"\begin" in p for p in parts):
+        parts = [formula[1:-1]]                                 # a space inside a formula, not between two
+
+    def steps(tex: str) -> set[str]:
+        return {*_RELATION.split(words := _words(tex)), *_RELATION.findall(words)}
+
+    def own(part: str) -> str:
+        if quote_verified(part, plain):
+            return part
+        wanted = steps(part)
+        return next((c for c in chains if wanted <= steps(c) | steps(unlabelled(c))), "")
+
+    owned = [own(p) for p in parts]
+    return "$" + r"\quad".join(owned) + "$" if all(owned) else ""
+
+
+def _chains(text: str) -> list[str]:
+    """The formulas of ``text``, those that go on in the next one put together: a page may
+    have each step of one as a formula of its own, with its number after it."""
     masked, found = mask(text)
-    whole, end = [], 0
+    chains: list[list[str]] = []
+    end, open_end = 0, False
     for m in PLACEHOLDER.finditer(masked):
-        if int(m[1]) < len(found):                              # else the text's own private-use characters
-            own, apart = _in_text(found[int(m[1])].tex), masked[end:m.start()]
-            if whole and re.fullmatch(r"\s*(?:\(\d+[a-z]?\)\s*)?", apart) and _RELATION.match(_words(own), 1):
-                whole[-1] = f"{whole[-1][:-1]} {own[1:]}"
-            else:
-                whole.append(own)
-            end = m.end()
-    steps = _RELATION.split(_words(formula))
-    for own in sorted(whole, key=len):
-        rest = iter(_RELATION.split(_words(own)))
-        if all(step in rest for step in steps):                 # each whole, in this order
-            return own
-    return ""
+        if int(m[1]) >= len(found):                             # the text's own private-use characters
+            continue
+        own, apart = _in_text(found[int(m[1])].tex)[1:-1], masked[end:m.start()]
+        first, *more = _RELATION.split(_words(own))
+        goes_on = bool(more) and not first.strip()
+        if chains and (open_end or goes_on) and re.fullmatch(r"\s*(?:\(\d+[a-z]?\)\s*)?", apart):
+            if open_end and goes_on:                            # the sign at the line's end, and again on the next
+                chains[-1][-1] = re.sub(r"(?:\\[A-Za-z]+|[^\w\s{}\\])\s*$", "", chains[-1][-1]).rstrip()
+            chains[-1].append(own)
+        else:
+            chains.append([own])
+        end, open_end = m.end(), bool(more) and not more[-1].strip()
+    return [" ".join(chain) for chain in chains]
 
 
 def _digest_reply(text: str) -> dict:

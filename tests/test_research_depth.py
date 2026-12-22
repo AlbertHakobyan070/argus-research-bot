@@ -386,6 +386,51 @@ The decoder is only affected by the reconstruction loss $L_{rec}$ and $=d$ is no
         (f"The KL term in closed form: {whole}", True), ("No formula there: $L_{rec}=d$", False)]
 
 
+_PAGE = r"""The bound follows from Jensen's inequality:
+
+\[\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv\] \[\equiv \mathcal{L}(\theta, \phi)\]
+
+For the evidence of the data that is
+
+$\log P(X) \geq E_q[\log \frac{P(X,Z)}{q(Z)}] = F$
+
+and the latent variable of a data point is
+
+$$\begin{aligned} L(x) &\simeq \frac{1}{2} \sum_{j} v_j \\ \text{where} \quad z &= \mu + \sigma \odot \epsilon \quad \text{and} \quad \epsilon \sim \mathcal{N}(0, I) \end{aligned}$$
+
+which the next part reads as
+
+$$G(q) = \underbrace{E_q[\log p(y)]}_{\text{fit}} - \underbrace{K(q \| p)}_{\text{penalty}}$$
+
+"""
+
+
+@pytest.mark.parametrize("given, shown", [
+    (r"\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)",          # the page repeats the sign at its line break
+     r"\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)"),
+    (r"\log p(x) \geq \mathcal{L}(\theta, \phi)",
+     r"\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)"),
+    (r"\log P(X) \geq F = E_q\left[\log \frac{P(X,Z)}{q(Z)}\right]", r"\log P(X) \geq E_q[\log \frac{P(X,Z)}{q(Z)}] = F"),
+    (r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(0, I)",
+     r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(0, I)"),
+    (r"G(q) = E_q[\log p(y)] - K(q \| p)", r"G(q) = E_q[\log p(y)] - K(q \| p)"),                      # without the labels
+    (r"\log P(X) \leq F", ""), (r"F \leq E_q[\log \frac{P(X,Z)}{q(Z)}]", ""),                           # another sign
+    (r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(1, I)", ""),                    # one of the two is not there
+    (r"G(q) = E_q[\log p(y)] - \underbrace{K(q \| p)}_{\text{reward}}", ""),                            # a label of its own
+])
+def test_a_formula_in_other_steps_than_the_documents(facade, tmp_path, given, shown):
+    """What pages and models made of one formula in live runs: the claim is the page's formula, or refused."""
+    by_system, _ = facade
+    md = tmp_path / "bound.md"
+    md.write_text(_PAGE + "More words follow. " * 20, encoding="utf-8")
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps(
+        {"relevance": 5, "claims": [], "formulas": [{"says": "It", "latex": given}]})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/b", "title": "B", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    claim, = note["claims"]
+    assert (claim["text"], claim["quote_verified"]) == (f"It: ${shown or given}$", bool(shown))
+
+
 def test_digest_verifies_quotes_against_the_document(facade, tmp_path):
     by_system, _ = facade
     by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({

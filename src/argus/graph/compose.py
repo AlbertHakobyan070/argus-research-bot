@@ -163,37 +163,47 @@ def render_notes(evidence: list[dict], note_ids, *, max_chars: int = WRITER_NOTE
     return _notes_within(evidence, note_ids, max_chars=max_chars, pinned=pinned)[0]
 
 
+def _note_block(n: dict, formulas: bool = True) -> str:
+    """One note as a writer gets it, without the claims that end in a formula if not ``formulas``."""
+    claims = "\n".join(
+        f"   • {c.get('text')} (conf: {c.get('confidence', 'medium')})"
+        + (f'\n     quote: "{c.get("quote")}"'
+           if c.get("quote") and c["quote"] not in (c.get("text") or "") else "")      # a formula is its own quote
+        for c in n.get("claims") or []
+        if c.get("quote_verified") is not False and (formulas or not str(c.get("text") or "").endswith("$")))
+    return (f"[{n.get('source_id')}] {n.get('title') or '(untitled)'} — {n.get('source_url')}\n"
+            f"   relevance {n.get('relevance')}/5, stance: {n.get('stance')}\n{claims}")
+
+
 def _notes_within(evidence: list[dict], note_ids, *, max_chars: int = WRITER_NOTES_CHARS,
-                  pinned: frozenset[int] = frozenset()) -> tuple[str, list[int]]:
-    """``render_notes``' block and the ids of the notes it dropped over ``max_chars``."""
+                  pinned: frozenset[int] = frozenset()) -> tuple[str, str]:
+    """``render_notes``' block, and what it leaves out over ``max_chars``, "" for nothing: first the
+    formulas of the less relevant half of the notes (every source of a topic has the same few), then
+    whole notes, the least relevant first."""
     def is_pinned(n: dict) -> bool:
         return _is_local_note(n) or int(n.get("source_id") or 0) in pinned
 
     wanted = None if note_ids is None else set(note_ids)
     picked = [n for n in evidence if wanted is None or int(n.get("source_id") or 0) in wanted or is_pinned(n)]
     picked.sort(key=lambda n: (is_pinned(n), int(n.get("relevance") or 0)), reverse=True)
-    blocks: list[str] = []
-    dropped: list[int] = []
-    total = 0
-    for n in picked:
-        claims = "\n".join(
-            f"   • {c.get('text')} (conf: {c.get('confidence', 'medium')})"
-            + (f'\n     quote: "{c.get("quote")}"'
-               if c.get("quote") and c["quote"] not in (c.get("text") or "") else "")      # a formula is its own quote
-            for c in n.get("claims") or [] if c.get("quote_verified") is not False)
-        block = (f"[{n.get('source_id')}] {n.get('title') or '(untitled)'} — {n.get('source_url')}\n"
-                 f"   relevance {n.get('relevance')}/5, stance: {n.get('stance')}\n{claims}")
-        if dropped or total + len(block) > max_chars:
-            dropped.append(int(n.get("source_id") or 0))
-            continue
-        blocks.append(block)
-        total += len(block)
-    return "\n\n".join(blocks) or "(no evidence notes)", dropped
+    ids = [int(n.get("source_id") or 0) for n in picked]
+    blocks = [_note_block(n) for n in picked]
+    bare: list[int] = []
+    for i in range(len(picked) - 1, (len(picked) - 1) // 2, -1):
+        if sum(map(len, blocks)) <= max_chars:
+            break
+        if (short := _note_block(picked[i], formulas=False)) != blocks[i]:
+            blocks[i] = short
+            bare.insert(0, ids[i])
+    while sum(map(len, blocks)) > max_chars:
+        blocks.pop()
+    left_out = [f"{what}notes [{', '.join(map(str, some))}]" for what, some in (
+        ("", ids[len(blocks):]), ("the formulas of ", [i for i in bare if i in ids[:len(blocks)]])) if some]
+    return "\n\n".join(blocks) or "(no evidence notes)", ", ".join(left_out)
 
 
-def _budget_lines(rnd: int, title: str, dropped: list[int]) -> list[str]:
-    return ([f'[r{rnd}] compose: section "{title}" — notes [{", ".join(map(str, dropped))}] over the writer budget']
-            if dropped else [])
+def _budget_lines(rnd: int, title: str, left_out: str) -> list[str]:
+    return [f'[r{rnd}] compose: section "{title}" — {left_out} over the writer budget'] if left_out else []
 
 
 def _footnote_lines(rnd: int, title: str, ids: list[int]) -> list[str]:
@@ -359,8 +369,8 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
     title = section.title
     covered = "\n".join(f"- {ctx.brief.sub_questions[i].q}" for i in section.sub_qs
                         if i < len(ctx.brief.sub_questions))
-    notes, dropped = _notes_within(ctx.notes, note_ids, pinned=ctx.pinned)
-    lines = _budget_lines(ctx.rnd, title, dropped)
+    notes, left_out = _notes_within(ctx.notes, note_ids, pinned=ctx.pinned)
+    lines = _budget_lines(ctx.rnd, title, left_out)
     human = (
         f"Report topic: {ctx.state.get('user_request')}\n"
         f"Section: {title}\n"
@@ -518,7 +528,7 @@ def _flat(state, ctx: _Ctx, pv: dict, runtime: Runtime | None) -> dict:
     else:
         mode = get_mode(rc.length)
         system = (TLDR_SYSTEM if rc.length == "tldr" else FLAT_SYSTEM) + ctx.grounding_warn
-        notes, dropped = _notes_within(ctx.notes, None, pinned=ctx.pinned)
+        notes, left_out = _notes_within(ctx.notes, None, pinned=ctx.pinned)
         human = (f"Question: {state.get('user_request')}\n"
                  f"Target length: {mode.target_chars_min}-{mode.target_chars_max} chars."
                  f"{_revision_block(ctx.revision_notes)}\n\n"
@@ -532,7 +542,7 @@ def _flat(state, ctx: _Ctx, pv: dict, runtime: Runtime | None) -> dict:
         section = {"title": "Report", "md": md, "note_ids": [int(n["source_id"]) for n in ctx.notes]}
         found, ecalls, eerrors, all_skipped = _extract_all(ctx, {"Report": md}, 1)
         calls.extend(ecalls)
-        errors = [*_budget_lines(ctx.rnd, "Report", dropped), *_footnote_lines(ctx.rnd, "Report", defs), *eerrors]
+        errors = [*_budget_lines(ctx.rnd, "Report", left_out), *_footnote_lines(ctx.rnd, "Report", defs), *eerrors]
         findings = found["Report"]
         if all_skipped:
             raise llm.EngineError(f"compose: the findings extraction was skipped ({eerrors[0]})",

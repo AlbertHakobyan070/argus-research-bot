@@ -368,6 +368,14 @@ _SCRIPTS = re.compile("[\u00b2\u00b3\u00b9\u2070-\u209c\u1d2c-\u1d6a]+")        
 _LETTERS = re.compile("[√∞∑∏∫∂∇∈\u00b5\u0370-\u03ff\u2100-\u214f\U0001d400-\U0001d7ff]")                # signs, Greek, 𝔼
 
 
+_BRACED = re.compile(rf"\\(?:under|over)brace\s*+({_BRACES})(?:\s*+[_^]\s*+(?:\\[A-Za-z]++\s*+)?(?:{_BRACES}|\w))?")
+
+
+def unlabelled(text: str) -> str:
+    """``text`` without the braces under and over its formulas and their labels."""
+    return _BRACED.sub(r"\1", text)
+
+
 def _spelled(m: re.Match) -> str:
     c = unicodedata.normalize("NFKC", m[0])
     if c in _SIGNS:
@@ -388,4 +396,4 @@ def fold(text: str) -> str:
     return _LETTERS.sub(_spelled, text)
 
 
-__all__ = ["Formula", "PLACEHOLDER", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "unmask"]
+__all__ = ["Formula", "PLACEHOLDER", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "unlabelled", "unmask"]
