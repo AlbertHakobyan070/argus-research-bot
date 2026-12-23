@@ -52,7 +52,7 @@ from langgraph.runtime import Runtime
 
 from .. import llm
 from ..engines import fetchers
-from ..engines.formula_reader import printed, printed_in
+from ..engines.formula_reader import printed, printed_in, set_out
 from ..engines.ledger import SpendLedger
 from ..engines.search import run_wave
 from ..engines.urls import canonical_url, domain
@@ -493,9 +493,9 @@ class QuoteIndex:
         return [(t, _formula_words(unlabelled(t)), printed(unlabelled(t))) for t in sorted(dict.fromkeys(texts), key=len)]
 
     @cached_property
-    def plain(self) -> str:
+    def plain(self) -> tuple[str, set[int], set[int]]:
         """What the text prints outside its LaTeX: there a formula stands in plain characters."""
-        return printed(PLACEHOLDER.sub(" ", mask(self.text)[0]))
+        return set_out(PLACEHOLDER.sub(" ", mask(self.text)[0]))
 
 
 def quote_verified(quote: str, idx: QuoteIndex) -> bool | None:
@@ -665,7 +665,7 @@ def _own_formula(formula: str, quote: str, idx: QuoteIndex) -> str:
         wanted = _steps(part)
         return (next((c for c, steps in idx.chains if wanted <= steps), "")
                 or next((tex for tex, _, signs in idx.formulas if printed_in(bare, signs)), "")
-                or (part if printed_in(bare, idx.plain) else ""))
+                or (part if printed_in(bare, *idx.plain) else ""))
 
     parts = [p.strip() for p in re.split(r"\\q?quad(?![A-Za-z])|(?<=,)\s*\\[;, ]", formula[1:-1]) if p.strip()]
     if len(parts) > _MAX_SEGMENTS or any(p.count(a) != p.count(b) or r"\begin" in p for p in parts for a, b in ("{}", "()")):
@@ -755,6 +755,8 @@ def _verified(claim: dict, idx: QuoteIndex) -> dict:
     if not formula:
         return {**c, "quote_verified": quote_verified(quote, idx)}
     own = _own_formula(formula, quote, idx)
+    if not claim["formula"] and _words(own) in idx.words and not quote_verified(own, idx):      # there only after a "not"
+        own = ""
     return {**c, "text": c["text"].replace(formula, own or formula), "quote": own or quote, "quote_verified": bool(own)}
 
 

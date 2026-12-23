@@ -36,7 +36,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from itertools import islice
 from typing import Any, NamedTuple
 
@@ -53,12 +53,13 @@ _RULES = 500                    # thin rules looked at on one page
 _PIXELS = 2000                  # a picture's longer side at most, whatever size the PDF gives its page
 _LOCK = threading.Lock()        # one PDF at a time: a model fills half the CPU
 _NO_MODEL = 3                   # the process's exit code: there is a formula to read, and no model yet
+_download: threading.Thread | None = None       # of the model, for the first formula
 
 # --- the page's glyphs ----------------------------------------------------------------------------------------------
 
 _MATHS = re.compile(r"CM(?:MI|SY|EX|BSY|MIB)|MS[AB]M|EU[FSR][MB]|rsfs|Math|MT(?:MI|SY|EX)|(?:tx|px|newtx|newpx)(?:mi|sy|ex|bmi|bsy)"
                     r"|New[PT]XMI|stmary|esint|bbold|dsrom", re.I)
-_BIG = re.compile(r"EX|esint", re.I)                            # sums and tall brackets, under any letter
+_BIG = re.compile(r"(?:CM|MT|[TP]X)EX|Math-?Ext|esint", re.I)   # sums and tall brackets, under any letter
 _SYMBOLS = re.compile(r"SY|MS[AB]M|stmary", re.I)               # signs under any ASCII code, but its capitals are letters
 _LETTERS = re.compile(r"(?:CM|MT|[TP]X)B?MI|LMMathItalic", re.I)
 _UPRIGHT = re.compile(r"CM(?:R|BX|SS|TI|SL)", re.I)             # text fonts with the capital Greek letters of formulas
@@ -94,7 +95,7 @@ _SIGNS = {"-": "", "+": "", ":": "colon vcentcolon", "=": "doteq", "<": "lt", ">
           "≲": "lesssim", "≳": "gtrsim", "∼": "sim", "≈": "approx", "≃": "simeq", "⋍": "backsimeq", "≍": "asymp", "∝": "propto", "≡": "equiv",
           "∈": "in", "⊂": "subset", "⊆": "subseteq", "∪": "cup", "∩": "cap", "\u0338": "not", "→": "to rightarrow xrightarrow mapsto",
           "⇝": "leadsto rightsquigarrow", "⇒": "Rightarrow", "⇐": "Leftarrow", "|": "mid vert lvert rvert",
-          "∥": "| Vert lVert rVert parallel", "∂": "partial", "∇": "nabla", "∞": "infty", "×": "times", "±": "pm", "⊥": "perp bot"}
+          "∥": "| Vert lVert rVert parallel", "∑": "sum", "∏": "prod", "∫": "int", "∂": "partial", "∇": "nabla", "∞": "infty", "×": "times", "±": "pm", "⊥": "perp bot"}
 _SPELLED = str.maketrans({"−": "-", "⩽": "≤", "⩾": "≥", "❀": "⇝", "‖": "∥", "∣": "|", "⟂": "⊥", "≜": "Δ=", "≅": "∼=", "≐": "=", "–": "-", "∆": "Δ", "△": "Δ", "⊺": "T"})
 
 
@@ -116,7 +117,7 @@ def _prints(ch: str, font: str) -> str:
     for fonts, signs in _CODES:
         if ch in signs and fonts.search(font):
             return _plain(signs[ch])
-    if _BIG.search(font) or (_SYMBOLS.search(font) and ch.isascii() and not (ch.isupper() or ch == "|")):
+    if _BIG.search(font) and ch not in "∑∏∫" or _SYMBOLS.search(font) and ch.isascii() and not (ch.isupper() or ch == "|"):
         return ""
     return _plain(ch)
 
@@ -413,7 +414,7 @@ _FUNCTIONS = ("arccos arcsin arctan arg cos cosh cot coth csc deg det dim exp gc
               "Pr sec sin sinh sup tan tanh").split()
 # what a command prints; the long arrows and some relations are drawn as two signs
 _PRINTED = {name: name for name in _FUNCTIONS} | {name: sign for sign, names in _SIGNS.items() for name in names.split()} | {
-    "ell": "l", "Re": "R", "Im": "I", "hbar": "ħ", "intercal": "T", "triangle": "Δ", "triangleq": "Δ=", "coloneq": ":=", "coloneqq": ":=",
+    "iint": "∬", "iiint": "∭", "ell": "l", "Re": "R", "Im": "I", "hbar": "ħ", "intercal": "T", "triangle": "Δ", "triangleq": "Δ=", "coloneq": ":=", "coloneqq": ":=",
     "eqqcolon": "=:", "neq": "≠", "ne": "≠", "notin": "∉", "cong": "∼=", "models": "|=", "longrightarrow": "-→", "longmapsto": "-→",
     "Longrightarrow": "=⇒", "implies": "=⇒", "Longleftrightarrow": "⇐⇒", "iff": "⇐⇒"}
 for _name in ("alpha beta gamma delta epsilon zeta eta theta iota kappa lamda mu nu xi pi rho sigma tau upsilon phi chi psi omega").split():
@@ -437,8 +438,9 @@ def _pieces(tex: str) -> list[str]:
 # how a PDF's text has them: a large sign as the letter whose code it has in TeX's font. Every "is set to" is an "=",
 # every "is independent of" one sign, and what stands under an operator comes after it
 _IN_TEXT = {"sum": "&X&", "∑": "&X&", "prod": "&Y&", "∏": "&Y&", "int": "&Z&", "∫": "&Z&", "||": "∥",
+            "iint": "&Z&Z&", "∬": "&Z&Z&", "iiint": "&Z&Z&Z&", "∭": "&Z&Z&Z&",
             **dict.fromkeys(["gets", "leftarrow", "coloneqq", "triangleq", "←", "≔", "≜", ":="], "="), "⫫": "⊥"}
-_SIGN_IN_TEXT = re.compile(r"\\(sum|prod|int|gets|leftarrow|coloneqq|triangleq)(?![A-Za-z])|[∑∏∫←≔≜⫫]|:=|(?<!\\)\|\|")
+_SIGN_IN_TEXT = re.compile(r"\\(sum|prod|i{0,2}int|gets|leftarrow|coloneqq|triangleq)(?![A-Za-z])|[∑∏∫∬∭←≔≜⫫]|:=|(?<!\\)\|\|")
 _UNDER = re.compile(r"\\underset\s*+(\{(?:[^{}]++|\{[^{}]*+\})*+\})\s*+(\{(?:[^{}]++|\{[^{}]*+\})*+\})")
 
 
@@ -451,16 +453,43 @@ def _text_pieces(text: str) -> list[str]:
 
 
 def printed(text: str) -> str:
-    """What ``printed_in`` compares of a document's text."""
-    return "".join(_text_pieces(re.sub(r"</?su[bp]>", "", text)))
+    """What ``printed_in`` compares of a document's formula or text."""
+    return "".join(_text_pieces(_TAG.sub("", text)))
 
 
-def printed_in(tex: str, text: str) -> bool:
-    """Is the formula ``tex`` in ``text`` (``printed``), where it stands in plain characters? The text of a
-    PDF has an index, a fraction's parts and a sum's limits in its line, often in another order. So: every
-    piece of the formula is there unbroken, all of them in a stretch hardly longer than the formula and
-    without another plus, minus or relation, and an equation has no other term right before or after it.
-    A sign that the text has lost is not there."""
+# where a formula may begin or end in a text: at a space, after a mark, beside a plus, a minus or a relation. Not beside
+# a sign that binds, nor before a condition or a factor of the same line, if that does not begin a formula of its own
+_RELATED = "=≠<>≤≥⩽⩾≈∼≃≡∝→∈≪≫≲≳≍⇔⇒⇐⊂⊆⫫⊥"
+_BESIDE = rf"+\-−–±{_RELATED}"
+_GAP = re.compile(rf"\s+|(?<=[,;:.!?])(?![\d=])|(?<=[{_BESIDE}])|(?<!:)(?=[{_BESIDE}])|\Z")
+_BINDS = re.compile(r"(?<![ \t])[ \t]++(?=[×·⋅/^⊙⊗∘]|[*∗][ \t])|(?<=[×·⋅/^⊙⊗∘])[ \t]+|(?<=[ \t][*∗])[ \t]+")
+_WORD = r"(?:[^\W\d_]*[a-z]{3}|(?:[Aa]n?|[Aa]s|[Aa]t|[Bb]e|[Bb]y|[Dd]o|[Ii][fnst]|[Nn]o|[Oo][fnr]|[Ss]o|[Tt]o|[Uu]s|[Ww]e)\b)"
+_FACTOR = re.compile(rf"[ \t]+(?:\|[ \t]*)?(?:(?:log|ln|exp|max|min|sin|cos|tan|det|sup|inf|lim)(?![a-z])|(?!{_WORD})[^\W_]"
+                     rf"|[(\[](?!{_WORD}|[A-Z]{{3}}|[A-Z]?\.?[\d.]+[a-z]?[)\]])[^\W_])(?!\S*[ \t]*[{_RELATED}])")
+_TAG = re.compile("</?su[bp]>")
+_BRACE = re.compile(r"\|\s*\{z\s*\}")                              # under a formula, in the glyphs of TeX's font
+_ROW = re.compile(r"^[ \t]*\|[ \t].*[ \t]\|[ \t]*$", re.M)        # of a Markdown table: its bars are borders
+
+
+def set_out(text: str) -> tuple[str, set[int], set[int]]:
+    """``printed`` for a text with formulas in plain characters, and the places in it where one may begin and end."""
+    text = _BINDS.sub("", _ROW.sub(lambda m: m[0].replace("|", ";"), _BRACE.sub(";", _TAG.sub("", text))))
+    signs, starts, ends, place, at = [], {0}, set(), 0, 0
+    for gap in _GAP.finditer(text):
+        signs.append(printed(text[at:gap.start()]))
+        place, at = place + len(signs[-1]), gap.end()
+        starts.add(place)
+        if not _FACTOR.match(text, gap.start()):
+            ends.add(place)
+    return "".join(signs), starts, ends
+
+
+def printed_in(tex: str, text: str, starts: Container[int] | None = None, ends: Container[int] = ()) -> bool:
+    """Is the formula ``tex`` in ``text`` (``printed``, or ``set_out``: whole), where it stands in plain characters?
+    The text of a PDF has an index, a fraction's parts and a sum's limits in its line, often in another
+    order. So: every piece of the formula is there unbroken, all of them in a stretch hardly longer than
+    the formula and without another plus, minus or relation, and an equation has no other term right
+    before or after it. A sign that the text has lost is not there."""
     pieces = sorted(_text_pieces(tex), key=len, reverse=True)
     if not pieces or any(piece not in text for piece in pieces):
         return False
@@ -472,7 +501,8 @@ def printed_in(tex: str, text: str) -> bool:
         have[c] += 1
         while not missing:                                      # the shortest stretch that ends here
             if (right - left < 1.2 * size and all(have[c] == want[c] for c in _RELATIONS + "+-±")
-                    and terms.isdisjoint(text[max(0, left - 1):left] + text[right + 1:right + 2])):
+                    and terms.isdisjoint(text[max(0, left - 1):left] + text[right + 1:right + 2])
+                    and (starts is None or left in starts and right + 1 in ends and have[text[left]] == want[text[left]])):
                 stretch = text[left:right + 1]
                 for piece in pieces:
                     before, there, after = stretch.partition(piece)
@@ -591,12 +621,25 @@ def _files(**how: bool) -> list[str]:
     return [hf_hub_download(MODEL, name, revision=_REVISION, **how) for name in ("encoder_model.onnx", "decoder_model.onnx", "tokenizer.json")]
 
 
+def _fetch_model() -> None:
+    """The model's files. A slow line may take as long as one PDF's process; then the PDFs go
+    without their formulas until the download, which goes on, is done."""
+    global _download
+    if _download is None or not _download.is_alive():
+        _download = threading.Thread(target=_files, daemon=True)
+        _download.start()
+        _download.join(5 * _SECONDS)
+    if _download.is_alive():
+        raise TimeoutError(f"{MODEL} is still being downloaded")
+
+
 def _load() -> _Model:
     """The model, for the process ``read`` starts, which ends here when its files are not there."""
     from huggingface_hub.errors import LocalEntryNotFoundError
     try:
         return _Model(*_files(local_files_only=True))
     except LocalEntryNotFoundError:
+        print("the model is not downloaded", file=sys.stderr)
         sys.exit(_NO_MODEL)
 
 
@@ -608,7 +651,7 @@ def read(body: bytes, pages: int) -> dict[int, list[str]]:
     with _LOCK:
         done = process()
         if done.returncode == _NO_MODEL:
-            _files()                                            # here, where no time limit cuts the download short
+            _fetch_model()
             done = process()
     if done.returncode:
         raise RuntimeError(f"exit {done.returncode}: {(done.stderr.decode('utf-8', 'replace').strip().splitlines() or ['no message'])[-1]}")

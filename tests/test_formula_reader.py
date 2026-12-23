@@ -5,6 +5,7 @@ of TeX's fonts (pypdfium2 is in the dev group)."""
 import json
 import logging
 import subprocess
+import threading
 from collections import Counter
 
 import pytest
@@ -16,7 +17,7 @@ pytest.importorskip("pypdfium2")
 # name → base font, and the names its PDF gives to some codes ("NS": signs with names, "SY": without); one name
 # for all codes makes an embedded font, whose glyphs are all one box: PDFium knows no "G0"
 _FONTS = {"T": ("Times-Roman", ""), "MI": ("CMMI10", "15 /epsilon1 96 /lscript"), "SY": ("CMSY10", ""), "EX": ("CMEX10", ""), "AM": ("MSAM10", ""),
-          "CM": ("CMMI8", "/G0"), "LM": ("LMMathItalic10-Bold", "/G0"), "BX": ("CMBX10", "/G0"), "GS": ("CMSY10", "/G0"),
+          "NX": ("CMEX9", "88 /summation 90 /integral"), "CM": ("CMMI8", "/G0"), "LM": ("LMMathItalic10-Bold", "/G0"), "BX": ("CMBX10", "/G0"), "GS": ("CMSY10", "/G0"),
           "NS": ("CMSY8", "0 /minus 20 /lessequal 24 /similar 33 /arrowright 50 /element 59 /uni21DD")}
 _PROSE = "The estimator solves the moment condition below and it converges at the usual rate"
 
@@ -179,6 +180,25 @@ def test_a_greek_letter_may_have_only_its_fonts_code(model, font, code, reading,
     assert formula_reader._prints("✓", "CMMI10") == "?", "what a Mac's PDF has for θ"
 
 
+@pytest.mark.parametrize("font, code, reading, kept", [
+    ("NX", "X0", r"\sum", True), ("NX", "X0", r"\prod", False), ("NX", "X0", "", False),        # "0": a piece of a tall bracket
+    ("NX", "Z0", r"\int", True), ("NX", "Z0", r"\sum", False),
+    ("EX", "X0", r"\sum", True), ("EX", "X0", r"\prod", True),                     # without a name, no more is known
+])
+def test_a_large_sign_with_a_name_is_compared(model, font, code, reading, kept):
+    model.answers = [f"Y = {reading} D U"]
+    page = [*_text(700, 3), ("MI", 10, 190, 645, "Y"), ("T", 10, 200, 645, "="), (font, 10, 210, 645, code), ("MI", 10, 225, 645, "DU"), *_text(615, 3)]
+    assert bool(model.formulas(page)) is kept
+
+
+@pytest.mark.parametrize("ch, font, counts_for", [
+    ("Y", "CMEX10", ""), ("Y", "LMMathExtension10-Regular", ""), ("Y", "txexs", ""), ("Y", "Fourier-Math-Extension", ""),
+    ("Y", "TeXGyreTermesMath-Regular", "Y"), ("∑", "TeXGyreTermesMath-Regular", "∑"), ("∑", "CMEX10", "∑"), ("∬", "CambriaMath", "∫∫"),
+])
+def test_only_a_font_of_large_signs_has_them_under_letters(ch, font, counts_for):
+    assert formula_reader._prints(ch, font) == counts_for
+
+
 def test_a_reading_that_is_no_whole_latex_is_dropped(model):
     model.answers = [r"\frac { Y } { D = U"]
     assert model.formulas([*_text(700, 3), *_row(645), *_text(615, 3)]) == {}
@@ -242,7 +262,7 @@ def test_a_symbol_fonts_codes_are_no_letters(model):
     (r"v^{\mathsf T}\hat{\theta}", "v⊺θˆ"), (r"v^{\intercal}\hat{\theta}", "v⊺θˆ"), (r"v^{\top}\theta", "v⊤θ"),
     (r"\varphi+\phi+\varepsilon", "φ+ϕ+ϵ"), (r"\log\mathbb{E}_{q}[\mathcal{L}]", "log𝔼q[ℒ]"),
     (r"x\neq y\notin A", "x≠y∉A"), (r"x\neq y\notin A", "x̸=y̸∈A"), (r"x\leqslant y\ge z", "x≤y⩾z"), (r"a\leadsto b", "a❀b"),
-    (r"a\implies b\iff c", "a=⇒b⇐⇒c"), (r"x\mapsto x+1", "x→x+1"), (r"\|x\|\cdot|y|", "∥x∥·|y|"),
+    (r"\sum_i\prod_j\int x\iint y", "∑i∏j∫x∬y"), (r"a\implies b\iff c", "a=⇒b⇐⇒c"), (r"x\mapsto x+1", "x→x+1"), (r"\|x\|\cdot|y|", "∥x∥·|y|"),
 ])
 def test_letters_and_signs_are_the_same_in_any_spelling(tex, page):
     assert Counter("".join(formula_reader._pieces(tex))) == Counter(formula_reader._plain(page))
@@ -252,6 +272,7 @@ def test_letters_and_signs_are_the_same_in_any_spelling(tex, page):
     (r"\bar{y} = \frac{1}{n} \sum_{i=1}^{n} y_i", "the mean ȳ = 1\nn\nnX\ni=1\nyi. (6)", True),            # TeX's fonts have the sum as an X
     (r"\bar{y} = \frac{1}{n} \sum_{i=1}^{n} y_i", "the mean ȳ = 1\nn\nn∑\ni=1\nyi. (6)", True),
     (r"\bar{y} = \frac{1}{n} \sum_{i=1}^{n} z_i", "the mean ȳ = 1\nn\nnX\ni=1\nyi. (6)", False),
+    (r"p = \iint f", "p =\nZZ\nf", True), (r"p = \iint f", "p = ∬ f", True), (r"p = \iint f", "p = ∫ f", False),
     (r"p = \int f(x)\,dx", "p =\nZ\nf(x) dx", True), (r"p = \prod_j f_j", "p =\nY\nj\nfj", True), (r"p = \sum_j f_j", "p =\nY\nj\nfj", False),
     ("a = b + c", "so a = b + c holds", True), ("a = b + c", "so a = b − c holds", False), ("a = b + c", "so a = bc holds", False),
     ("a = b", "so a = b + c holds", False), ("a = b", "− a = b", False), (r"y = \frac{a}{b}", "so y = − a/b", False), ("b + c", "so a = b + c − d", True),       # a term is missing
@@ -261,7 +282,23 @@ def test_letters_and_signs_are_the_same_in_any_spelling(tex, page):
     ("x := y", r"x \coloneqq y", True), ("x = y", "x ≜ y", True), (r"\|x\|", "||x||", True), ("", "a = b", False), (r"\frac{}{}", "a = b", False),
 ])
 def test_a_formula_typeset_from_plain_characters_is_looked_for_in_them(tex, text, there):
-    assert formula_reader.printed_in(tex, formula_reader.printed(text)) is there
+    assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is there
+
+
+@pytest.mark.parametrize("tex, text, whole", [
+    ("E = m", "so E=mc² holds", False), ("E = m", "so E = m c² holds", False), ("E = mc^2", "so E = m c² holds", True),
+    (r"(Y_1, Y_0) \perp D", "given that (Y1, Y0) ⫫ D | X, the", False), (r"(Y_1, Y_0) \perp D \mid X", "given that (Y1, Y0) ⫫ D | X, the", True),
+    ("y = a", "y=ab", False), (r"y = \theta", "y=θx+b", False), (r"y = \theta", "y = θ x + b", False), (r"y = \theta", "y = θ (x - c)", False),
+    ("y = x", "y=x/2", False), ("y = x", "y = x / 2", False), ("y = x", "y = x · z", False), ("y = x", "y = x * z", False), ("y = x", "y = x log z", False), ("y = x", "y = x z + 2", False),
+    ("y = x", "y = x (1 - z)", False), ("y = 2", "y = 2 x", False), ("y = 0", "y = 0.5", False), ("y = x", "y=x²", False), ("y = x", "2y = x", False),
+    # what stands beside a formula and is no part of it: a word, a mark, a bracket's end, a number, the rest of a chain
+    ("y = x", "we have y = x where", True), ("y = x", "if y = x, it", True), ("y = x", "(y = x) is", True), ("y = x", "y = x (2.1)", True), ("y = x", "y = x (see it)", True),
+    ("y = x", "**y = x** is", True), ("y = x^*", "y = x* is", True), ("a = b", "a=b=c", True), ("b = c", "a = b = c", True), ("x = 1", "x = 1 y = 2", True), ("y = 2", "x = 1 y = 2", True),
+    (r"|x| = \log|y|", "|x| = log |y| (4)", True), ("y = x", "| the rule | y = x | 5 |", True), ("y = x", "y = x\nz is", True), ("y = x", "y = x\n* one", True),
+    ("y = p(z)", "y = p(z)| {z }\nELBO", True),                                    # a brace under it, in TeX's glyphs
+])
+def test_a_formula_in_plain_characters_is_there_whole(tex, text, whole):
+    assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is whole
 
 
 def test_the_next_rows_glyphs_are_not_in_a_rows_picture(model):
@@ -313,9 +350,24 @@ def test_the_first_formula_downloads_the_model(monkeypatch, no_model):
     pytest.importorskip("huggingface_hub")
     downloads = []
     monkeypatch.setattr(formula_reader, "_files", lambda: downloads.append("asked"))
-    with pytest.raises(RuntimeError, match=f"exit {formula_reader._NO_MODEL}"):         # it still is not there
+    with pytest.raises(RuntimeError, match=f"exit {formula_reader._NO_MODEL}: the model is not downloaded"):
         formula_reader.read(_pdf([*_text(700, 3), *_row(645), *_text(615, 3)]), 1)
     assert downloads == ["asked"]
+
+
+def test_a_slow_download_goes_on_and_the_pdfs_go_without(monkeypatch, no_model):
+    begun, finish = [], threading.Event()
+    monkeypatch.setattr(formula_reader, "_files", lambda: begun.append("asked") or finish.wait(60))
+    monkeypatch.setattr(formula_reader, "_SECONDS", 0.02)
+    monkeypatch.setattr(formula_reader, "_download", None)
+    monkeypatch.setattr(formula_reader.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
+        cmd, 0 if finish.is_set() else formula_reader._NO_MODEL, b"[{}, 0, 0]", b""))
+    for _ in range(2):
+        with pytest.raises(TimeoutError, match="still being downloaded"):
+            formula_reader.read(b"%PDF", 1)
+    assert begun == ["asked"], "one download, and the second PDF does not wait for it"
+    finish.set()
+    assert formula_reader.read(b"%PDF", 1) == {}
 
 
 def test_a_process_that_fails_says_why(no_model):
@@ -335,9 +387,10 @@ def test_the_real_model_reads_a_formula():
     """Only where the ``ocr`` group is installed and has read a PDF before: no test downloads a model."""
     pytest.importorskip("onnxruntime")
     pytest.importorskip("tokenizers")
-    cached = pytest.importorskip("huggingface_hub").try_to_load_from_cache(
-        formula_reader.MODEL, "encoder_model.onnx", revision=formula_reader._REVISION)
-    if not isinstance(cached, str):
+    errors = pytest.importorskip("huggingface_hub.errors")
+    try:
+        formula_reader._files(local_files_only=True)
+    except errors.LocalEntryNotFoundError:
         pytest.skip("the model is not downloaded")
     [tex] = formula_reader.read(_pdf([*_text(700, 3), *_row(645), *_text(615, 3)]), 1)[0]
     assert Counter("".join(formula_reader._pieces(tex))) == Counter("Y=DU")      # the stand-in font is upright, so is the reading

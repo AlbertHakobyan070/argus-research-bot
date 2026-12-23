@@ -428,7 +428,8 @@ page does the same, one change at a time, and lists the fetchers.
 - `uv pip install -e ".[ocr]"` — the displayed formulas of PDFs as LaTeX: a
   PDF's text has them only as loose letters, so a small model reads them from
   the page's picture (CPU only, up to a minute per PDF). The first formula found
-  downloads the model, about 120 MB.
+  downloads the model, about 120 MB. On a slow line the run waits five minutes
+  for it; until it is there, PDFs come without their formulas.
 - Jina Reader needs nothing; keyless it is rate-limited, so Argus spaces its
   requests — a `JINA_API_KEY` in `.env` lifts that.
 

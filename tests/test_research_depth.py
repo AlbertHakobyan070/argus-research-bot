@@ -517,7 +517,7 @@ It is *y*ˆ = θˆ + *x*<sub>1</sub>, which reads \\[\\hat{y} = \\hat{\\theta} +
     (r"V(s) = \min_a Q(s, a) - b", "The value function is then", False), (r"\eta = 5", "the rate is 0.5 there", False),
     (r"\bar{y} = \frac{1}{n} \sum_{i=1}^{n} y_i", "The mean of the outcomes is", True),
     (r"\bar{y} = \frac{1}{n} \prod_{i=1}^{n} y_i", "The mean of the outcomes is", False),
-    (r"(Y_1, Y_0) \perp\!\!\!\perp D \mid X", "", True), (r"(Y_1, Y_0) \perp D", "Given that", True),
+    (r"(Y_1, Y_0) \perp\!\!\!\perp D \mid X", "", True), (r"(Y_1, Y_0) \perp D", "Given that", False),       # its condition lost
     (r"\theta' \gets \underset{\theta}{\arg\max}\, J(\theta)", "", True), (r"\theta' = \arg\min_\theta J(\theta)", "the policy", False),
     (r"y = \theta + x_1", "", r"\hat{y} = \hat{\theta} + x_1"),                                              # its hats lost
 ])
@@ -553,6 +553,18 @@ and the outcome is $Y=D\theta_{0}+X^{\prime}\beta_{0}+U$. """ + "More words foll
         (r"The hazard: $\lambda(t)=\underset{\delta\rightarrow 0}{\lim}\>\frac{\Pr(t\leq T<t+\delta\>|\>T\geq t)}{\delta}.$", True),
         (r"The bound: $L = L_1 + L_0, \quad \text{where } L_1 = K(q \| p), \quad L_0 = - \log p$", True),
         (r"The outcome: $Y=D\theta_{0}+X^{\prime}\beta_{0}+U$", True), (r"Not on the page: $\mu(t)=0$", False)]
+
+
+def test_a_quote_of_only_a_formula_may_not_cut_a_not_off(facade, tmp_path):
+    by_system, _ = facade
+    md = tmp_path / "not.md"
+    md.write_text("The solution is not $x = 1$ but the bound is $x < 2$. It is not y = 3 here, and we never use $a = b$ alone; still $a = b$ holds. "
+                  + "More words follow. " * 20, encoding="utf-8")
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps(
+        {"relevance": 5, "claims": [{"text": f"The solution is {tex}.", "quote": tex} for tex in ("$x = 1$", "$x < 2$", "$y = 3$", "$a = b$")]})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/n", "title": "N", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    assert [c["quote_verified"] for c in note["claims"]] == [False, True, False, True]
 
 
 def test_digest_verifies_quotes_against_the_document(facade, tmp_path):

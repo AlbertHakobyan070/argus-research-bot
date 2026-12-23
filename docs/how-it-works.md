@@ -88,10 +88,11 @@ that finds, rewrites, masks and shortens them.
   it proves nothing about it. Where the page has it in LaTeX, every letter, number,
   sign and prime counts, and one that a model laid out otherwise, shortened or
   reordered becomes the page's own. Where the page has plain characters (most PDFs),
-  the model's LaTeX must print the same characters as one short stretch of the text;
-  brackets, accents and what is an index cannot be compared there. Of a long
-  document the digest reads parts: its prompt also lists the displayed formulas of
-  what it leaves out.
+  the model's LaTeX must print the same characters as one short stretch of the text
+  that begins and ends where an expression does: `E = m` is not in `E = mc^2`, but
+  `a = b` is in `a = b = c`. Brackets, accents and what is an index cannot be
+  compared there. Of a long document the digest reads parts: its prompt also lists
+  the displayed formulas of what it leaves out.
 - **Into the report.** Writers and judge work with whole formulas in LaTeX, and
   the judge sees the claims nearest to each sentence it checks. Notes too long for
   one writer first lose the formulas of the less relevant half of the sources, then
