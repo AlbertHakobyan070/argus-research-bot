@@ -111,9 +111,21 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
      "With $\\phi$: here $\\phi$ and $\\theta_0$ are weights, $x_i$ data, $p(z)$ a prior, *$\\theta$* free, a β-VAE takes 5 μs."),
     ("With $\\theta$: la loi de θ_0, H₂O at 5 m², NF-κB, a `code span with θ_1\nover two lines` and page(s) [3].",
      "With $\\theta$: la loi de $\\theta_0$, H₂O at 5 m², NF-κB, a `code span with θ_1\nover two lines` and page(s) [3]."),
+    # and a letter with a star, where a formula has that one; a star that ends an emphasis is none
+    ("The bias is $b^* \\propto 1$. The source's b* is the main term; the rest is c*, not the *starred b* or **b**.",
+     "The bias is $b^* \\propto 1$. The source's $b^*$ is the main term; the rest is c*, not the *starred b* or **b**."),
+    # a sign typed between two formulas makes one of them
+    ("the condition $s_g \\cdot s_m$ << $\\sqrt{n}$ holds, as $a$ <= $b$ >= c_1 and $n$ << 9 do",
+     r"the condition $s_g \cdot s_m \ll \sqrt{n}$ holds, as $a \leq b \geq c_1$ and $n$ << 9 do"),
+    ("so $a [1]$ >> $b [2]$, and \ue0008\ue001 << \ue0009\ue001 of its own", "so $a \\gg b$ [1][2], and \ue0008\ue001 << \ue0009\ue001 of its own"),
 ])
 def test_a_formula_typed_in_plain_characters_becomes_latex(raw, want):
     assert fmt(raw) == want
+
+
+def test_formulas_that_would_be_too_long_as_one_stay_two():
+    long = "$" + "a + " * 700 + "b$"
+    assert len(mask(fmt(f"{long} << {long}"))[1]) == 2
 
 
 @pytest.mark.parametrize("raw", [
@@ -264,6 +276,7 @@ def test_space_inside_the_delimiters_of_a_formula(raw, want):
     "\\[" * 10_000, "\\\\(" * 10_000, "\\(\\[" * 5_000, "](" * 10_000, "\\[1\\] " * 3_000, "$ " * 10_000 + "\\alpha",
     "\\alpha + (foo bar) + " * 1_000, "$x_1" + "~" * 20_000 + "$", ("$\\fcolorbox" + " " * 3_900 + "x$ ") * 5, "$\\bbox[" + "border" * 600 + "$",
     "$\\text{$a$ " * 2_000, "$x_1 \\text{$a" * 2_000, "$" + "\\text{a" * 4_000, "$" + "\\text{$a$}" * 2_000 + "\n\n" + "$ \\mbox{a $" * 2_000,
+    "$a$ << $b$ x " * 8_000, "$a$ << " * 3_000,
     *("θ_0 = 1 " + s * (20_000 // len(s)) for s in ("](θ", "[θ](", "p(x|", "KL(q||", "E[", "‖", "|", "√(", "θ*", "Σ_k (", "·|", "|x|", "‖θ", "x* ", "x^((a)"))],
     ids=lambda text: repr(text[:14]))
 def test_no_text_takes_long(text):

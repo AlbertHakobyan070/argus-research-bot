@@ -317,7 +317,7 @@ _STARTS = re.compile(rf"(?P<kept>{_CODE}|(?:\[[^\[\]\n]*+)?\]\([^)\n]{{0,2000}}+
 _GOES_ON = re.compile(rf"[\w\\^@{{${_INLINE}{_DISPLAY}]|\.\w|,\d")  # "n_gpu_layers", "x_1.py", "θ$_0$", "0,05"
 _MARKED = re.compile(r"[^\s*'’]{1,12}[*'’](?= ?[=<>≤≥≠≈∼~∝≡∈∉]|[(\[_^])")                    # "*β* = 0.4", "'β' = 2"
 _HEADLINE = re.compile("[\U0001d400-\U0001d433\U0001d5a0-\U0001d6a3]{3}")                       # 𝗛𝗼𝘄 𝘁𝗼
-_HINT = re.compile(rf"[{_GL}{_FONTS}{_UP}{_DOWN}∑∏∫√∇∂∝∈⊙⊗‖∥∞]|\|\||[A-Za-z][_^]|(?<![A-Za-z])(?:[A-Za-z]|sqrt)[(\[]")
+_HINT = re.compile(rf"[{_GL}{_FONTS}{_UP}{_DOWN}∑∏∫√∇∂∝∈⊙⊗‖∥∞]|\|\||[A-Za-z][_^]|(?<![A-Za-z])(?:(?:[A-Za-z]|sqrt)[(\[]|[A-Za-z]\*(?!\*))")
 
 
 def _typed(masked: str, found: list[Formula]) -> str:
@@ -333,13 +333,15 @@ def _typed(masked: str, found: list[Formula]) -> str:
     if not found and not any(sure for *_, sure in typed):
         return masked
 
-    def greek(texs: Iterable[str]) -> set[str]:
-        return {n.removeprefix("var") for tex in texs for n in re.findall(r"\\([A-Za-z]+)", tex)} & set(_GREEK.split())
+    def symbols_in(texs: Iterable[str]) -> set[str]:            # Greek letters, and letters with a star ("b^")
+        names = {n.removeprefix("var") for tex in texs for n in re.findall(
+            r"(?<=\\)[A-Za-z]+|(?<![A-Za-z\\_])[A-Za-z]\^(?=\{?(?:\*|\\ast|\\star))", tex)}
+        return {n for n in names if n[-1] == "^" or n in _GREEK.split()}
     taken = {run for run in typed if run[2] or _LIKELY.search(masked, run[0], run[1])}
-    symbols = greek([f.tex for f in found] + [typed[run] for run in taken])
-    while more := {run for run in typed.keys() - taken if greek([typed[run]]) & symbols}:
+    symbols = symbols_in([f.tex for f in found] + [typed[run] for run in taken])
+    while more := {run for run in typed.keys() - taken if symbols_in([typed[run]]) & symbols}:
         taken |= more
-        symbols |= greek(typed[run] for run in more)
+        symbols |= symbols_in(typed[run] for run in more)
     out, last = [], 0
     for start, end, sure in sorted(taken):
         found.append(Formula(typed[start, end, sure], False, masked[start:end]))
@@ -373,7 +375,7 @@ def _runs(text: str) -> list[tuple[int, int, bool]]:
                     or "sqrt(" in run and not _CODED.search(text, max(line, pos - 40), end))
         unit = _UNIT.match(run)
         if ((sure or not number and not re.match(rf"-[A-Za-z{_GL}]", text[end:end + 2])                                  # β-VAE
-             and re.search(rf"[{_GL}]|{_LIKELY.pattern}", run)) and not _WORDS.search(run)
+             and re.search(rf"[{_GL}]|(?<![A-Za-z])[A-Za-z]\*|{_LIKELY.pattern}", run)) and not _WORDS.search(run)
                 and not _HEADLINE.search(text, max(line, pos - 40), end + 40)
                 and not (unit and (number or run[0].isdigit() or unit.end() == len(run)))):                              # 5 kΩ
             runs.append((pos, end, sure))
@@ -504,10 +506,25 @@ def _apart(masked: str, found: list[Formula]) -> str:
                       if any(_SUBSTANTIAL.search(f.tex) for f in found[int(m[2]):int(m[2]) + 1]) else m[0], masked)
 
 
+_SIGNED = re.compile(rf"{_INLINE}[0-9]{{1,6}}{_END}(?: ?(?:<<|>>|<=|>=) ?{_INLINE}[0-9]{{1,6}}{_END})+")
+
+
+def _joined(masked: str, found: list[Formula]) -> str:
+    """``mask``'s text with formulas and the signs typed between them ("$a$ << $b$") as one."""
+    def one(m: re.Match) -> str:
+        signed = re.sub(" ?([<>][<>=]) ?", lambda sign: f" {_typeset(sign[1])} ", m[0])
+        tex = unmask(signed, found, lambda f: f.tex)
+        if len(tex) > _LONGEST or PLACEHOLDER.search(tex):          # no formula then, or the text's own private-use characters
+            return m[0]
+        found.append(Formula(tex, False, unmask(m[0], found), "".join(found[int(k)].cites for k in re.findall("[0-9]+", m[0]))))
+        return f"{_INLINE}{len(found) - 1}{_END}"
+    return _SIGNED.sub(one, masked)
+
+
 def _written(md: str) -> str:
     """One pass of ``autoformat``."""
     masked, found = mask(md)
-    masked = _typed(masked, found)
+    masked = _joined(_typed(masked, found), found)
     if not found:
         return md
 
