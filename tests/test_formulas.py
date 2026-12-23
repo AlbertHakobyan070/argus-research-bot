@@ -250,7 +250,7 @@ def test_space_inside_the_delimiters_of_a_formula(raw, want):
     "```math\nx = " + "1" * 60 + " !\n```", "```latex\n" + "\\pi " * 60 + "!\n```",
     "$$" + " " * 20_000 + "x", "\\[" + " " * 20_000 + "x", "$$x" + " " * 20_000 + "y", "$a^2$" + " " * 20_000 + "y $a^2$",
     "\\[" * 10_000, "\\\\(" * 10_000, "\\(\\[" * 5_000, "](" * 10_000, "\\[1\\] " * 3_000, "$ " * 10_000 + "\\alpha",
-    "\\alpha + (foo bar) + " * 1_000, "$x_1" + "~" * 20_000 + "$", ("$\\fcolorbox" + " " * 3_900 + "x$ ") * 5,
+    "\\alpha + (foo bar) + " * 1_000, "$x_1" + "~" * 20_000 + "$", ("$\\fcolorbox" + " " * 3_900 + "x$ ") * 5, "$\\bbox[" + "border" * 600 + "$",
     "$\\text{$a$ " * 2_000, "$x_1 \\text{$a" * 2_000, "$" + "\\text{a" * 4_000, "$" + "\\text{$a$}" * 2_000 + "\n\n" + "$ \\mbox{a $" * 2_000,
     *("θ_0 = 1 " + s * (20_000 // len(s)) for s in ("](θ", "[θ](", "p(x|", "KL(q||", "E[", "‖", "|", "√(", "θ*", "Σ_k (", "·|", "|x|", "‖θ", "x* ", "x^((a)"))],
     ids=lambda text: repr(text[:14]))
@@ -273,6 +273,8 @@ def test_no_text_takes_long(text):
     (r"so $x = 1 \tag{2}$ holds", "so $x = 1$ holds"),
     (r"so ${\color[rgb]{1,0,0}x_1} + \textcolor{red}{y} \color{blue} > 0$", "so ${x_1} + {y} > 0$"),
     (r"so $\textcolor [HTML] {F00}{x} + \colorbox{shade}{$y$} > \fcolorbox{red}{(5,5,5)}{z}$", r"so ${x} + \text{$y$} > \fbox{z}$"),
+    (r"so $\alpha\color{red}b + \colorbox{shade}x > \bbox[red, border: 1px solid]{y} \bbox[5px]{z} \enclose{box}[mathcolor=red]w$",
+     r"so $\alpha b + \text x > \boxed{y} {z} \enclose{box}w$"),
     (r"so $\begin{array}[]{ll}a_1&b\end{array}$ holds", r"so $\begin{array}{ll}a_1&b\end{array}$ holds"),      # arXiv's HTML
     (r"so $\mathbfcal{K}_t \upmodels \nicefrac{1}{n} \dd z$ holds", r"so $\mathcal{K}_t \perp \frac{1}{n} \mathrm{d} z$ holds"),
 ])

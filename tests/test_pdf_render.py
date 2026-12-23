@@ -409,7 +409,9 @@ def test_a_turned_mirrored_or_circled_sign_is_drawn_whole_in_its_place(sign, tmp
 
 @pytest.mark.parametrize("coloured, plain", [
     (r"\style{color:(5,5,5)}{1}", "1"), (r"\bbox[shade,5px]{x}", r"\bbox[5px]{x}"),
-    (r"\enclose{circle}[mathcolor=red]{x}", r"\enclose{circle}{x}"), (r"\bbox[2px,border:2px solid red]{x}", r"\bbox[2px,border:2px solid]{x}"),
+    (r"\enclose{circle}[mathcolor=red]{x}", r"\enclose{circle}{x}"), (r"\bbox[2px,border:4px solid red]{x}", r"\boxed{x}"),
+    (r"\style{color:red}{\rule{1em}{1em}}", r"\rule{1em}{1em}"), (r"\bbox[red]{.}", "{.}"),
+    (r"\enclose{box}[mathbackground=red]{x}", r"\enclose{box}{x}"),
 ])
 def test_a_sources_colours_neither_stop_the_pdf_nor_hide_a_formula(coloured, plain, tmp_path):
     pdfium = pytest.importorskip("pypdfium2")

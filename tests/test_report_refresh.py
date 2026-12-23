@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock
 
 import pypdf
 import pytest
+from pypdf.annotations import FreeText
 
 from argus import tools
 from argus.bot import history, runs
@@ -35,7 +36,7 @@ def drawn(monkeypatch) -> list[str]:
 def _saved(folder, md: str, *, newline: str = "\r\n"):
     folder.mkdir(exist_ok=True)
     (folder / "report.md").write_bytes(md.replace("\n", newline).encode())
-    (folder / "report.pdf").write_bytes(b"%PDF-1.4 as an older Argus rendered it")
+    (folder / "report.pdf").write_bytes(b"%PDF-1.4\n% ReportLab, as an older Argus used it\n%%EOF\n")
     return folder
 
 
@@ -72,6 +73,12 @@ def test_a_report_without_formulas_keeps_its_files(tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "markdown_to_pdf", lambda *a, **k: pytest.fail("rendered"))
     before = _files(_saved(tmp_path, "# Money\n\nFrom $5 to $7, `$x$` in code, \\[a note\\].\n"))
     assert tools.refresh_report(tmp_path, title="Money") == [] and _files(tmp_path) == before
+    viewer = pypdf.PdfWriter()
+    viewer.add_blank_page(100, 100)
+    viewer.add_metadata({"/Keywords": "money"})
+    viewer.write(tmp_path / "report.pdf")
+    before = _files(tmp_path)
+    assert tools.refresh_report(tmp_path, title="Money") == [] and _files(tmp_path) == before, "its keywords are not ours"
 
 
 def test_the_pdf_is_drawn_when_it_is_asked_for(tmp_path, drawn):
@@ -121,6 +128,30 @@ def test_an_edit_saved_while_the_formulas_are_written_is_not_lost(tmp_path, monk
     assert after["report.md"][0].endswith(b"meanwhile.\n") and after["report.pdf"] == pdf and len(after) == 2
     tools.refresh_report(tmp_path, title=TOPIC)
     assert (tmp_path / "report.md").read_bytes() == NEW.encode() + b"Typed $\\eta_0$ meanwhile.\n"
+
+
+def test_a_formula_taken_out_by_hand_leaves_the_pdf_too(tmp_path, drawn):
+    tools.refresh_report(_saved(tmp_path, "The score \\(\\psi\\) is mine.\n"), title=TOPIC)
+    (tmp_path / "report.md").write_bytes(b"The score is mine.\r\n")
+    assert tools.refresh_report(tmp_path, title=TOPIC) == [] and drawn == [r"\psi"]
+    assert "psi" not in "".join(page.extract_text() for page in pypdf.PdfReader(tmp_path / "report.pdf").pages)
+    before = _files(tmp_path)
+    assert tools.refresh_report(tmp_path, title=TOPIC) == [] and _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("appended", [False, True])             # a viewer saves the file anew, or appends what it changed
+def test_a_pdf_with_the_readers_own_notes_stays_beside_the_new_one(tmp_path, appended):
+    pdf = _saved(tmp_path, OLD) / "report.pdf"
+    tools.markdown_to_pdf("As an older Argus rendered it.\n", str(pdf), title=TOPIC)
+    viewer = pypdf.PdfWriter(pdf, incremental=appended)
+    viewer.add_annotation(0, FreeText(text="mine", rect=(50, 50, 200, 90)))
+    viewer.write(pdf)
+    mine = pdf.read_bytes()
+    tools.refresh_report(tmp_path, title=TOPIC)
+    [kept] = tmp_path.glob("report-*.pdf")
+    assert kept.read_bytes() == mine and tools._keywords(pdf)[0].startswith("formulas drawn")
+    before = _files(tmp_path)
+    assert tools.refresh_report(tmp_path, title=TOPIC) == [] and _files(tmp_path) == before
 
 
 def test_a_missing_file_is_not_made_up(tmp_path, drawn):

@@ -84,10 +84,8 @@ class Drawn:
             for part, _ in parts:
                 if part.tag == _SVG + "use":
                     self._glyph(path, part)
-                elif part.tag == _SVG + "rect":
-                    box = [float(part.get(k)) for k in ("x", "y", "width", "height")]
-                    if not fill or min(box[2:]) < 200:          # else a coloured ground, thicker than any rule or frame
-                        path.rect(*box)
+                elif part.tag == _SVG + "rect":                 # a rule or a frame: ``formulas`` leaves no coloured ground
+                    path.rect(*(float(part.get(k)) for k in ("x", "y", "width", "height")))
                 elif part.tag == _SVG + "line":                 # \cancel
                     canvas.setLineWidth(float(part.get("stroke-width")))
                     canvas.line(*(float(part.get(k)) for k in ("x1", "y1", "x2", "y2")))

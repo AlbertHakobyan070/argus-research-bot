@@ -378,9 +378,10 @@ Sends a run's report again: the message, `report.md` and `report.pdf`. A report
 from before Argus drew formulas is brought up to date first: in `report.md` its
 formulas are rewritten as `$…$` and `$$…$$` (nothing else changes, so your own
 edits stay), and `report.pdf` is rendered again with the formulas drawn. That is
-also how a formula you add to `report.md` gets into the PDF. The console's
-**Send to chat** does the same. If the PDF is open in a program that locks it,
-Argus says so and sends it as it is: close it and ask again.
+also how a formula you add to `report.md` gets into the PDF. A PDF with notes of
+your own in it stays beside the new one, as `report-<when you saved it>.pdf`. The
+console's **Send to chat** does the same. If the PDF is open in a program that
+locks it, Argus says so and sends it as it is: close it and ask again.
 
 ### `/cancel [run-id|all]`
 Stop a run. A run that is working **finishes its current step**, saves its

@@ -353,17 +353,20 @@ def markdown_to_pdf(md_text: str, pdf_path: str, *, title: str = "") -> list[str
 
 def _drawn(found: Sequence[Formula]) -> str:
     """The first line of the keywords of a PDF that has these formulas drawn. Below it stands what could not be drawn."""
+    if not found:
+        return ""
     return "formulas drawn " + hashlib.sha256("\n".join(f"{f.display} {f.tex}" for f in found).encode()).hexdigest()[:12]
 
 
 def _keywords(pdf_path: Path) -> list[str]:
-    """The lines of a PDF's keywords. One that pypdf cannot read has none."""
+    """The lines of the keywords that Argus gave a PDF (``_drawn``). One that pypdf cannot read has none."""
     import pypdf
     try:
         meta = pypdf.PdfReader(pdf_path).metadata
     except pypdf.errors.PyPdfError:
         return [""]
-    return (meta and meta.keywords or "").split("\n")
+    keywords = meta and meta.keywords or ""
+    return keywords.split("\n") if keywords.startswith("formulas drawn ") else [""]
 
 
 @contextmanager
@@ -384,9 +387,10 @@ def _replacing(path: Path) -> Iterator[Path]:
 def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
     """A saved report as a new one is, before it is sent again: its formulas in the
     canonical form in report.md, where nothing else changes, and with ``pdf`` drawn in
-    report.pdf, which is rendered anew unless it has them. A report without a formula
-    keeps its files. Returns what the PDF could not draw (``markdown_to_pdf``); a
-    failure is raised, and leaves the file it concerns whole.
+    report.pdf, which is rendered anew unless it has them and no other. One with the
+    reader's own notes in it stays beside the new one, named after the time they were
+    saved. A report without a formula keeps its files. Returns what the PDF could not
+    draw (``markdown_to_pdf``); a failure is raised, and leaves the file it concerns whole.
     """
     md_path, pdf_path = folder / "report.md", folder / "report.pdf"
     if not md_path.exists():
@@ -394,9 +398,8 @@ def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
     saved = md_path.read_bytes()
     text = saved.decode("utf-8").replace("\r\n", "\n")
     fresh = autoformat(text)
-    if not (found := mask(fresh)[1]):
-        return []
-    if fresh != text:                   # at once: rendering takes seconds, and an edit made meanwhile stays
+    found = mask(fresh)[1]
+    if found and fresh != text:         # at once: rendering takes seconds, and an edit made meanwhile stays
         with _replacing(md_path) as new:
             new.write_text(fresh, encoding="utf-8", newline="\r\n" if b"\r\n" in saved else "\n")
             if md_path.read_bytes() != saved:
@@ -407,7 +410,12 @@ def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
     if mark == _drawn(found):
         return problems
     with _replacing(pdf_path) as new:
-        return markdown_to_pdf(fresh, str(new), title=title)
+        problems = markdown_to_pdf(fresh, str(new), title=title)
+        old = pdf_path.read_bytes()
+        if b"ReportLab" not in old[:99] or old.count(b"%%EOF") > 1:     # another program has saved it: a viewer, with notes
+            saved_at = time.strftime("%Y%m%d_%H%M%S", time.localtime(pdf_path.stat().st_mtime))
+            pdf_path.with_name(f"report-{saved_at}.pdf").write_bytes(old)
+        return problems
 
 
 # ---------------------------------------------------------------------------
