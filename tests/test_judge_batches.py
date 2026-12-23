@@ -117,6 +117,23 @@ def test_the_judge_sees_the_claims_each_finding_rests_on(monkeypatch):
     assert [k for k, t in enumerate(texts) if t in shown] == [0, 1, 2, 3, 4]
 
 
+def test_function_words_do_not_choose_the_claims_the_judge_sees(monkeypatch):
+    """A finding that restates a formula shares the most words with the claims that say the least."""
+    texts = ["The method was the first that could be used with the data from all of the sites, and it has not been changed since",
+             "The authors say that the code and the data are available, and that they will not be changed for this version",
+             "This is the one of the two that has been used with the most of the data, and the other has not been used",
+             "It is the case that the second of these was not as good as the first, which the authors did not expect",
+             r"Latent sample: $z = \mu + \sigma \odot \epsilon$"]
+    sentence = (r"With the trick the noise is drawn from a distribution that has not been changed by the parameters, and the "
+                r"latent is $z = \mu + \sigma \odot \epsilon$ [1].")
+    finding = {"id": "f0", "claim": sentence, "citation_urls": [], "section": "Alpha", "source_ids": [1], "sentence": sentence,
+               "status": "kept"}
+    seen = fake_llm(monkeypatch, _judge())
+    panel_node(_state([finding], [_note(1, [(t, f"quote {k}") for k, t in enumerate(texts)])]))
+    (_, prompt, *_), = seen
+    assert texts[4] in prompt[prompt.index("CITED SOURCES:"):]
+
+
 def test_an_oversized_batch_is_halved_until_it_fits(monkeypatch):
     evidence = [_note(i, [("long claim " + "x" * 1400, "q" * 250)] * 3) for i in range(1, 9)]
     findings = _findings({"Alpha": 10}, n_notes=8)

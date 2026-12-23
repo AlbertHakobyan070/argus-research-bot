@@ -167,13 +167,13 @@ def render_notes(evidence: list[dict], note_ids, *, max_chars: int = WRITER_NOTE
 
 
 def _note_block(n: dict, formulas: bool = True) -> str:
-    """One note as a writer gets it, without the claims that end in a formula if not ``formulas``."""
+    """One note as a writer gets it, without the claims that are a formula ("The bound: $…$") if not ``formulas``."""
     claims = "\n".join(
         f"   • {c.get('text')} (conf: {c.get('confidence', 'medium')})"
         + (f'\n     quote: "{c.get("quote")}"'
            if c.get("quote") and c["quote"] not in (c.get("text") or "") else "")      # a formula is its own quote
         for c in n.get("claims") or []
-        if c.get("quote_verified") is not False and (formulas or not str(c.get("text") or "").endswith("$")))
+        if c.get("quote_verified") is not False and (formulas or not re.search(r": \$.+\$$", str(c.get("text") or ""))))
     return (f"[{n.get('source_id')}] {n.get('title') or '(untitled)'} — {n.get('source_url')}\n"
             f"   relevance {n.get('relevance')}/5, stance: {n.get('stance')}\n{claims}")
 

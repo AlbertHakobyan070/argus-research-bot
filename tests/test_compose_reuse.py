@@ -164,8 +164,9 @@ def test_render_notes_keeps_24000_chars_dropping_the_lowest_relevance_first():
 
 def test_over_the_writer_budget_a_notes_formulas_go_before_a_note(monkeypatch):
     """Every source of a mathematical topic has the same few formulas: they must not cost another source its place."""
-    bound = "$" + r"\mathcal{L}(x) + " * 75 + "0$"
-    notes = [{**n, "claims": [*n["claims"], {"text": f"The bound: {bound}", "quote": bound, "quote_verified": True}]}
+    bound = "$" + r"\mathcal{L}(x) + " * 55 + "0$"
+    others = [{"text": t, "quote_verified": True} for t in ("A run costs 20 US$", r"The level was $\alpha = 0.1$")]
+    notes = [{**n, "claims": [*n["claims"], *others, {"text": f"The bound: {bound}", "quote": bound, "quote_verified": True}]}
              for n in (_big(2, 5), _big(3, 4), _big(6, 3), _big(1, 3))]
     seen = _llm(monkeypatch)
     outline = {"sections": [{"title": "A", "sub_qs": [0, 1, 2], "note_ids": [1, 2, 3, 6]}], "changed_sections": ["A"]}
@@ -173,6 +174,7 @@ def test_over_the_writer_budget_a_notes_formulas_go_before_a_note(monkeypatch):
     (_, prompt), = _writes(seen)
     blocks = {int(b.split("]")[0]): b for b in re.split(r"^\[(?=\d+\] )", prompt, flags=re.M)[1:]}
     assert {i: bound in b for i, b in blocks.items()} == {2: True, 3: True, 6: False}, "the least relevant one's first"
+    assert all(c["text"] in blocks[6] for c in others), "a claim that ends in a price or a value stays"
     assert '[r1] compose: section "A" — the formulas of notes [6] over the writer budget' in out["errors"]
     seen.clear()
     out = compose_node(_state(evidence=notes, outline=outline))

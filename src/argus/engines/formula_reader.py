@@ -95,7 +95,7 @@ _SIGNS = {"-": "", "+": "", ":": "colon vcentcolon", "=": "doteq", "<": "lt", ">
           "∈": "in", "⊂": "subset", "⊆": "subseteq", "∪": "cup", "∩": "cap", "\u0338": "not", "→": "to rightarrow xrightarrow mapsto",
           "⇝": "leadsto rightsquigarrow", "⇒": "Rightarrow", "⇐": "Leftarrow", "|": "mid vert lvert rvert",
           "∥": "| Vert lVert rVert parallel", "∂": "partial", "∇": "nabla", "∞": "infty", "×": "times", "±": "pm", "⊥": "perp bot"}
-_SPELLED = str.maketrans({"−": "-", "⩽": "≤", "⩾": "≥", "❀": "⇝", "‖": "∥", "∣": "|", "⟂": "⊥", "≜": "Δ=", "∆": "Δ", "△": "Δ", "⊺": "T"})
+_SPELLED = str.maketrans({"−": "-", "⩽": "≤", "⩾": "≥", "❀": "⇝", "‖": "∥", "∣": "|", "⟂": "⊥", "≜": "Δ=", "≅": "∼=", "≐": "=", "–": "-", "∆": "Δ", "△": "Δ", "⊺": "T"})
 
 
 def _plain(text: str) -> str:
@@ -488,9 +488,12 @@ def printed_in(tex: str, text: str) -> bool:
 
 
 def _same(tex: str, row: _Group) -> bool:
-    """Does ``tex`` print the row's letters and digits, a Greek one for each without a name,
-    and at least the signs the PDF names there?"""
+    """Does ``tex`` print the row's letters and digits, a Greek one for each without a name, at
+    least the signs the PDF names there, and no plus, minus or equals sign that it does not have?"""
     page, read = Counter("".join(g.prints for g in row.own)), Counter("".join(_pieces(tex)))
+    maybe = Counter(g.ch for g in row.own if not g.prints)      # a "+" of a font of signs; and any sign may have the code 0
+    if any(read[c] > page[c] + maybe[c] + maybe["\0"] for c in "+-="):
+        return False
     if page["→"]:
         del page["-"]                                           # an arrow over a word is drawn with minus signs
     nameless = page.pop("?", 0)

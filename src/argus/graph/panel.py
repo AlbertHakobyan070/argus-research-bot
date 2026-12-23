@@ -44,6 +44,7 @@ from ..engines.registry import family
 from ..formulas import clip, fold
 from . import precision, run_config
 from .assemble import ANALYSIS_SECTION
+from .insight import _STOP
 from .jsonx import parse_json_obj
 from .outline import _ints
 from .research import _round
@@ -158,8 +159,8 @@ def gap_signal(state, rc: run_config.RunConfig, missing_sub_qs) -> list[int]:
 # ---------------------------------------------------------------------------
 
 def _words(text: str) -> set[str]:
-    """The words of three letters or more, a formula's letters by name (LaTeX or Unicode alike)."""
-    return {w for w in re.findall(r"\w+", fold(text or "").lower()) if len(w) >= 3}
+    """The words of three letters or more but "the" and its like, a formula's letters by name (LaTeX or Unicode alike)."""
+    return {w for w in re.findall(r"\w+", fold(text or "").lower()) if len(w) >= 3 and w not in _STOP}
 
 
 def _shown(claims: list[dict], findings: list[set[str]]) -> list[dict]:

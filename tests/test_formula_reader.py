@@ -110,7 +110,8 @@ def test_text_without_a_maths_font_is_not_looked_at(model):
     assert model.formulas(page) == {} and not model.pictures
 
 
-@pytest.mark.parametrize("reading", ["Y = D", "Y = D U U", "Y = D V", r"Y = \mathrm { D U a n d }", r"Y = D U _ { 1 }"])
+@pytest.mark.parametrize("reading", ["Y = D", "Y = D U U", "Y = D V", r"Y = \mathrm { D U a n d }", r"Y = D U _ { 1 }",
+                                     "Y = D + U", "Y = - D U", "Y = D = U"])
 def test_a_reading_with_other_letters_than_the_page_is_dropped(model, reading):
     model.answers = [reading]
     assert model.formulas([*_text(700, 3), *_row(645), *_text(615, 3)]) == {}
@@ -142,7 +143,7 @@ def test_a_reading_with_another_sign_than_the_page_names_is_dropped(model, sign,
     ("GS", r"\024", r"\leq", True), ("GS", r"\024", "<", False), ("SY", r"\241", "-", True), ("SY", r"\241", "+", False),
     ("SY", "!", r"\to", True), ("SY", "!", r"\sim", False), ("SY", "2", r"\in", True), ("SY", "2", "2", False),
     ("AM", "6", r"\leqslant", True), ("AM", "6", "<", False), ("AM", "w", r"\backsimeq", True), ("AM", "w", r"\succeq", False),
-    ("GS", r"\000", "+", True), ("SY", ";", "+", True),         # any sign may have the code 0; ∅ is not compared
+    ("GS", r"\000", "+", True), ("SY", "+", "+", True), ("SY", ";", "+", False),       # any sign may have the code 0; ∅ is none of them
     ("MI", ":", ".", True), ("T", ":", ":", True), ("T", ":", ",", False), ("T", ":", r"\colon", True),
 ])
 def test_a_sign_may_have_only_its_fonts_code(model, font, code, reading, kept):
