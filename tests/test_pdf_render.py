@@ -358,6 +358,15 @@ def test_lines_of_tall_formulas_keep_apart_over_page_breaks(tmp_path, monkeypatc
         assert MARGIN - 0.5 <= y % PAGE_HEIGHT and y % PAGE_HEIGHT + height <= PAGE_HEIGHT - MARGIN + 0.5, (y, height, tex)
 
 
+@pytest.mark.parametrize("above, formula", [("x", r"\sqrt{\frac{p(1-p)}{b}}"), (r"\sqrt{\frac{p(1-p)}{b}}", "x")], ids=["tall", "small"])
+def test_a_line_that_starts_with_a_formula_is_as_high_as_one_that_has_it_later(above, formula, tmp_path, monkeypatch):
+    boxes = _drawings("\n\n".join(f"${above}$ {'word ' * n}${formula}$ ends it." for n in range(14, 24)), tmp_path, monkeypatch)
+    lines = [(x, y - y2) for (_, y, *_), (x, y2, *_) in zip(boxes[::2], boxes[1::2], strict=True)]
+    first = next(n for n, (x, _) in enumerate(lines) if x < MARGIN + 1)
+    later = next(step for x, step in lines[first:] if x > MARGIN + 9)           # with a word before it in the second line
+    assert lines[first][1] == pytest.approx(later, abs=0.01)
+
+
 @pytest.mark.parametrize("line", [r"A bound $\frac{\frac{a}{b}}{\frac{c}{d}}$ holds.", "Words of a long quotation."], ids=["formulas", "words"])
 def test_a_quote_longer_than_a_page_goes_on_over_the_next(tmp_path, line):
     markdown_to_pdf("Before.\n\n" + "\n".join(f"> {n}: {line}" for n in range(120)) + "\n\nAfter.\n", str(tmp_path / "r.pdf"), title="t")

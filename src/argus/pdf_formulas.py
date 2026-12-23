@@ -17,7 +17,7 @@ from itertools import groupby
 import mathra
 from reportlab.lib.colors import HexColor
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfbase.pdfmetrics import getAscentDescent, stringWidth
 from reportlab.pdfgen.canvas import FILL_NON_ZERO, Canvas
 from reportlab.platypus import Flowable, Paragraph
 
@@ -159,6 +159,14 @@ class _Paragraph(Paragraph):
     with images shorter than it stacks them, and puts the first baseline one font size below
     the top whatever stands in that line: tall formulas would reach into the neighbours."""
     _lower = 0.0
+
+    def breakLines(self, width):
+        broken = super().breakLines(width)
+        for line in broken.lines if broken.kind == 1 else ():   # one that starts with an image comes with the height of the last
+            spans = [(word.cbDefn.valign, word.cbDefn.valign + word.cbDefn.height) if hasattr(word, "cbDefn")
+                     else getAscentDescent(word.fontName, word.fontSize)[::-1] for word in line.words]
+            line.descent, line.ascent = min(low for low, _ in spans), max(high for _, high in spans)
+        return broken
 
     def wrap(self, width, height):
         width, self.height = super().wrap(width, height)
