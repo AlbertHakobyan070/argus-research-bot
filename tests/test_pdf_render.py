@@ -300,6 +300,18 @@ def test_formulas_are_drawn_and_their_latex_stays_searchable(tmp_path):
         assert formula in text, formula
 
 
+def test_a_formula_in_a_line_opens_no_address(tmp_path, monkeypatch):
+    """What a paragraph may open differs between ReportLab's versions: 5.0 refuses even ``data:``."""
+    def files_only(name, mode="b", _open=reportlab.lib.utils.open_for_read):
+        if isinstance(name, str) and not Path(name).is_file():
+            raise OSError(f"Cannot open resource {name!r}")
+        return _open(name, mode)
+
+    monkeypatch.setattr(reportlab.lib.utils, "open_for_read", files_only)
+    text, problems = _read("So $z = \\mu$ here.\n", tmp_path / "r.pdf")
+    assert problems == [] and r"So $z = \mu$ here." in text
+
+
 def _drawings(md: str, tmp_path, monkeypatch) -> list:
     """Every formula drawn: (x, y, width, height, LaTeX) of its box, y up from the first page's foot,
     each further page below the one before."""

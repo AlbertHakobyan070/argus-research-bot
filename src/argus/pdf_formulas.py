@@ -27,7 +27,6 @@ _SVG = "{http://www.w3.org/2000/svg}"
 _TALLEST = 600                                  # points: less than a page's text column, whatever the formula
 _UNKNOWN = "#c0392b"                            # the engine's red for LaTeX that it does not know
 _NUMBER = re.compile(r"-?[\d.]+(?:e-?\d+)?")
-_BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"      # ReportLab reads an <img>'s source
 # a formula with what must not part from it at the end of a line: "(" before, "th," after
 _IN_LINE = re.compile(rf"([(\[“‘\"']*){PLACEHOLDER.pattern}([\w)\]”’\"'.,;:!?%/-]*)")
 
@@ -123,12 +122,11 @@ class Drawn:
 
     # --- in a paragraph's line: what ReportLab takes for an inline image ---
 
-    def box(self) -> str:
-        """The ``<img>`` that keeps its place in the line; a tall one keeps off the lines around it."""
+    def place(self) -> dict:
+        """What a paragraph knows of an ``<img>``: its room in the line; a tall one keeps off the lines around it."""
         around = 0.12 * self.style.fontSize if self.height > 1.25 * self.style.fontSize else 0.0
         width = self.width + sum(stringWidth(s, self.style.fontName, self.style.fontSize) for s in (self.before, self.after))
-        return (f'<img src="{_BLANK}" width="{width:.4f}" height="{self.height + 2 * around:.4f}" '
-                f'valign="{-self.descent - around:.4f}"/>')
+        return {"kind": "img", "image": self, "width": width, "height": self.height + 2 * around, "valign": -self.descent - around}
 
     def in_line(self, canvas: Canvas, text_object, x: float, bottom: float, height: float) -> None:
         """Drawn into the paragraph whose ``text_object`` stands at ``x``."""
@@ -202,11 +200,11 @@ def paragraph(html: str, style: ParagraphStyle, draw: Callable[[int], Drawn | st
             return m[1] + drawn + m[3]
         drawn.before, drawn.after = m[1], m[3]
         boxes.append(drawn)
-        return drawn.box()
+        return '<ondraw name="formula"/>'       # not <img>: that opens its source, and ReportLab 5.0 refuses every address
 
     out = _Paragraph(_IN_LINE.sub(box, html), ParagraphStyle(style.name, parent=style, autoLeading="max"), **kwargs)
-    for image, drawn in zip([f.cbDefn for f in out.frags if hasattr(f, "cbDefn")], boxes, strict=True):
-        image.image = drawn
+    for place, drawn in zip([f.cbDefn for f in out.frags if hasattr(f, "cbDefn")], boxes, strict=True):
+        vars(place).update(drawn.place())
     return out
 
 
