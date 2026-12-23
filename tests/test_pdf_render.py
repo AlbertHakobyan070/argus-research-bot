@@ -302,6 +302,7 @@ def test_formulas_are_drawn_and_their_latex_stays_searchable(tmp_path):
 
 def test_a_formula_in_a_line_opens_no_address(tmp_path, monkeypatch):
     """What a paragraph may open differs between ReportLab's versions: 5.0 refuses even ``data:``."""
+    reportlab.lib.utils.open_for_read(__file__).close()     # up to 5.0 the first call sets the function anew
     def files_only(name, mode="b", _open=reportlab.lib.utils.open_for_read):
         if isinstance(name, str) and not Path(name).is_file():
             raise OSError(f"Cannot open resource {name!r}")
