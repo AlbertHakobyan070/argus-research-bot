@@ -578,7 +578,7 @@ _BRACED = re.compile(rf"\\(?:under|over)brace\s*+({_BRACES})(?:\s*+[_^]\s*+(?:\\
 
 def unlabelled(text: str) -> str:
     """``text`` without the braces under and over its formulas and their labels."""
-    return _BRACED.sub(r"\1", text)
+    return _BRACED.sub(lambda m: m[1][1:-1], text)
 
 
 def _spelled(m: re.Match) -> str:
@@ -601,4 +601,30 @@ def fold(text: str) -> str:
     return _LETTERS.sub(_spelled, text)
 
 
-__all__ = ["Formula", "PLACEHOLDER", "SIGNS", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "unlabelled", "unmask"]
+# commands that draw the same; what sets only sizes and spaces; the signs that a part of a formula ends at; what stands between two
+_ALIKE = {name: sign for sign, names in {
+    "|": "mid vert lvert rvert", r"\|": "Vert lVert rVert parallel", r"\leq": "le leqslant", r"\geq": "ge geqslant", r"\neq": "ne",
+    r"\to": "rightarrow", r"\frac": "dfrac tfrac", r"\dots": "ldots cdots", r"\top": "intercal", "*": "ast star", "'": "prime"
+}.items() for name in names.split()}
+_SIZES = re.compile(r"\\(?:left|right)\.|\\(?:left|right|middle|[bB]igg?[lrm]?|(?:display|text|script)style|(?:no)?limits|nonumber)"
+                    r"(?![A-Za-z])|\\(?:begin|end|tag\*?|label)\{[^{}]*\}(?:\{[lcr| ]*\})?|\\\\(?:\[[^\]]*\])?|\\[,;:!> ]|[&~]")
+_EDGE = r"(?:[-+=<>≤≥≠,;:.]|\\(?:leq|geq|neq|equiv|approx|sim|simeq|propto|to|in|coloneqq|triangleq|pm)(?![A-Za-z]))"
+_JOINT = re.compile(r"\\q?quad(?![A-Za-z])|\\(?:text|mathrm|mbox)\{\s*(?:where|and|with|for|if|when|or|such that)(?![A-Za-z])[^{}]*\}"
+                    rf"|\\\\(?:\[[^\]]*\])?(?![\s&]*{_EDGE})")      # a line that begins with a sign goes on with the last one
+
+
+def _laid_out(tex: str) -> str:
+    """The signs of a formula's LaTeX, a space between any two, in one spelling and with all of its layout."""
+    tex = _SIZES.sub(" ", _JOINT.sub(",", tex)).replace("...", r"\dots ")
+    out = " ".join(_ALIKE.get(sign[1:], sign) for sign in re.findall(r"\\[A-Za-z]+|\\.|\d+|\S", tex))
+    for _ in range(4):
+        out = re.sub(r"\{ (\S+) \}", r"\1", out)                  # x_{i} is x_i
+    return re.sub(r",(?: ,)+", ",", out.replace("^ '", "'")).strip(" .,;")
+
+
+def stands_in(part: str, tex: str) -> bool:
+    """Is ``part`` the formula ``tex``, or a part of it from one relation, sign or comma to the next, laid out alike?"""
+    return bool(re.search(rf"(?:^|{_EDGE} ){re.escape(_laid_out(part))}(?: {_EDGE}|$)", _laid_out(tex)))
+
+
+__all__ = ["Formula", "PLACEHOLDER", "SIGNS", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "stands_in", "unlabelled", "unmask"]

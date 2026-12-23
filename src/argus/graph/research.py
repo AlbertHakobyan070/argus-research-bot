@@ -52,10 +52,11 @@ from langgraph.runtime import Runtime
 
 from .. import llm
 from ..engines import fetchers
+from ..engines.formula_reader import printed, printed_in
 from ..engines.ledger import SpendLedger
 from ..engines.search import run_wave
 from ..engines.urls import canonical_url, domain
-from ..formulas import PLACEHOLDER, autoformat, clip, displayed, fold, mask, unlabelled
+from ..formulas import PLACEHOLDER, autoformat, clip, displayed, fold, mask, stands_in, unlabelled
 from ..tools import normalize_to_markdown
 from . import run_config
 from .credibility import (CREDIBILITY_FLOOR, authority_prior, credibility_score, note_authority,
@@ -463,8 +464,8 @@ def _words(text: str, token: re.Pattern[str] = _TOKEN) -> str:
 
 
 def _formula_words(text: str) -> str:
-    """``_words`` for comparing formulas: ``+``, ``-`` and primes count too, wherever they stand."""
-    return _words(re.sub(r"['’′]|\\prime(?![A-Za-z])", " prime ", text), _MATH_TOKEN)
+    """``_words`` for comparing formulas: ``+``, ``-`` and primes count too, wherever they stand, and no bracket is a link's."""
+    return _words(re.sub(r"['’′]|\\prime(?![A-Za-z])", " prime ", re.sub(r"[][]", " ", text)), _MATH_TOKEN)
 
 
 class QuoteIndex:
@@ -486,10 +487,15 @@ class QuoteIndex:
                 for c in sorted(dict.fromkeys(_chains(self.text)), key=len)]
 
     @cached_property
-    def formulas(self) -> list[tuple[str, str]]:
-        """The same and the blocks of lines they stand in, each with its words."""
+    def formulas(self) -> list[tuple[str, str, str]]:
+        """The same and the blocks of lines they stand in, each with its words and what it prints."""
         texts = [_in_text(f.tex)[1:-1] for f in mask(self.text)[1]] + [c for c, _ in self.chains]
-        return [(t, _formula_words(unlabelled(t))) for t in sorted(dict.fromkeys(texts), key=len)]
+        return [(t, _formula_words(unlabelled(t)), printed(unlabelled(t))) for t in sorted(dict.fromkeys(texts), key=len)]
+
+    @cached_property
+    def plain(self) -> str:
+        """What the text prints outside its LaTeX: there a formula stands in plain characters."""
+        return printed(PLACEHOLDER.sub(" ", mask(self.text)[0]))
 
 
 def quote_verified(quote: str, idx: QuoteIndex) -> bool | None:
@@ -570,7 +576,6 @@ Return ONLY JSON:
 """
 _PROMPT_CHARS = 12_000          # a digest prompt's length, at most
 _RELATION = re.compile("(?<= )(?:[<>≤≥≠=]|equiv|simeq|propto)(?= )")       # between a formula's steps, among its ``_words``
-_IN_PDF = {r"\int": " Z ", r"\sum": " X ", r"\prod": " Y "}      # TeX's font has these signs under the codes of the letters
 
 
 def _head_and_middle(text: str, head: int, mid: int) -> str:
@@ -645,31 +650,35 @@ def _in_any_spacing(tex: str, whole: bool = False) -> re.Pattern[str]:
 
 
 def _own_formula(formula: str, quote: str, idx: QuoteIndex) -> str:
-    """``formula`` as the document has it, "" for one that it does not have. Notation and spacing are
-    free: then it stays as it is. A model also leaves out the labels of the braces, puts two formulas
-    in one with a space between them, leaves out steps (``a = c`` for the page's ``a = b = c``) or
-    changes their order: then the document's own takes its place. The last resort is the document's
+    """``formula`` as the document has it, "" for one that it does not have. It stays as it is where the
+    document's LaTeX lays it out alike, or where its text has it in plain characters, typeset by the
+    model. A model also changes the layout or loses a hat, leaves out the labels of the braces, puts two
+    formulas in one with a space between them, leaves out steps (``a = c`` for the page's ``a = b = c``)
+    or changes their order: then the document's own takes its place. The last resort is the document's
     formula that holds ``quote``, the place the model copied it from before it tidied it up."""
-    parts = [p.strip() for p in re.split(r"\\q?quad(?![A-Za-z])|(?<=,)\s*\\[;, ]", formula[1:-1]) if p.strip()]
-    if len(parts) > _MAX_SEGMENTS or any(p.count(a) != p.count(b) or r"\begin" in p for p in parts for a, b in ("{}", "()")):
-        parts = [formula[1:-1]]                                 # a space inside a formula, not between two
-
     def own(part: str) -> str:
         bare = re.sub(r"^\\text\{[^{}]*\}", "", part)          # "where"
-        in_pdf = re.sub(r"\\(?:int|sum|prod)(?![A-Za-z])", lambda m: _IN_PDF[m[0]], bare)
-        if any(_in_any_spacing(p, whole=True).search(idx.formula_words) for p in (part, bare, in_pdf)):
-            return part
+        for p in (part, bare):
+            place = _in_any_spacing(p, whole=True)
+            if theirs := [tex for tex, words, _ in idx.formulas if place.search(words)]:
+                return part if any(stands_in(p, t) for tex in theirs for t in (tex, unlabelled(tex))) else theirs[0]
         wanted = _steps(part)
-        return next((c for c, steps in idx.chains if wanted <= steps), "")
+        return (next((c for c, steps in idx.chains if wanted <= steps), "")
+                or next((tex for tex, _, signs in idx.formulas if printed_in(bare, signs)), "")
+                or (part if printed_in(bare, idx.plain) else ""))
 
-    owned = [own(p) for p in parts]
-    if all(owned):
-        return "$" + r" \quad ".join(owned) + "$"
+    parts = [p.strip() for p in re.split(r"\\q?quad(?![A-Za-z])|(?<=,)\s*\\[;, ]", formula[1:-1]) if p.strip()]
+    if len(parts) > _MAX_SEGMENTS or any(p.count(a) != p.count(b) or r"\begin" in p for p in parts for a, b in ("{}", "()")):
+        parts = []                                              # a space inside a formula, not between two
+    for pieces in (parts, [formula[1:-1]]):
+        owned = dict.fromkeys(map(own, pieces))
+        if owned and all(owned):                                # a part that another one's formula holds: once
+            return "$" + r" \quad ".join(p for p in owned if not any(p != q and stands_in(p, q) for q in owned)) + "$"
     copied = unlabelled(max((f.tex for f in mask(quote)[1]), key=len, default=quote))
     if not _RELATION.search(_formula_words(copied)):            # a symbol, not a formula
         return ""
     place = _in_any_spacing(copied)
-    return next((f"${tex}$" for tex, words in idx.formulas if place.search(words)), "")
+    return next((f"${tex}$" for tex, words, _ in idx.formulas if place.search(words)), "")
 
 
 def _in_block(tex: str) -> list[str]:
@@ -716,14 +725,17 @@ def _digest_reply(text: str) -> dict:
     as the page has it. Both are cut between words: a quote ending in a word fragment
     never verifies."""
     data = parse_json_obj(text, require_any=("relevance", "claims"))
-    formulas = [_formula_claim(f) for f in (data.get("formulas") or [])[:4] if isinstance(f, dict)]
+    given = data.get("formulas")
+    given = [given] if isinstance(given, dict) else given if isinstance(given, list) else []        # damaged, they cost no claim
+    found = [{**c, "formula": ""} for c in (data.get("claims") or [])[:5] if isinstance(c, dict)]
+    found += [c for f in given[:4] if isinstance(f, dict) and (c := _formula_claim(f))]
     claims = []
-    for c in [*(data.get("claims") or [])[:5], *formulas]:
-        if not isinstance(c, dict) or not str(c.get("text") or "").strip():
+    for c in found:
+        if not str(c.get("text") or "").strip():
             continue
         conf = c.get("confidence") if c.get("confidence") in ("high", "medium", "low") else "medium"
         claims.append({"text": clip(autoformat(str(c["text"])), 500), "quote": clip(str(c.get("quote") or ""), 250),
-                       "formula": c.get("formula") or "", "confidence": conf})
+                       "formula": c["formula"], "confidence": conf})
     try:
         relevance = max(0, min(5, int(data.get("relevance", 0))))
     except (TypeError, ValueError):
@@ -737,13 +749,13 @@ def _digest_reply(text: str) -> dict:
 
 def _verified(claim: dict, idx: QuoteIndex) -> dict:
     """A claim with ``quote_verified``. A formula (the claim's ``formula``, or its whole quote) is looked
-    for itself, and stands as the document has it. One that the document has in plain characters only,
-    typeset by the model, rests on their quote."""
+    for itself and stands as the document has it: a sentence quoted with it proves nothing about it."""
     c, quote = {k: v for k, v in claim.items() if k != "formula"}, claim["quote"]
-    formula = claim.get("formula") or (quote if re.fullmatch(r"\$[^$]+\$", quote) else "")
-    if formula and (own := _own_formula(formula, quote, idx)):
-        return {**c, "text": c["text"].replace(formula, own), "quote": own, "quote_verified": True}
-    return {**c, "quote_verified": False if formula and "\\" in quote else quote_verified(quote, idx)}
+    formula = claim["formula"] or (quote if re.fullmatch(r"\$[^$]+\$", quote) else "")
+    if not formula:
+        return {**c, "quote_verified": quote_verified(quote, idx)}
+    own = _own_formula(formula, quote, idx)
+    return {**c, "text": c["text"].replace(formula, own or formula), "quote": own or quote, "quote_verified": bool(own)}
 
 
 def digest_one(item: dict, source_id: int, brief: ResearchBrief, user_request: str, *,

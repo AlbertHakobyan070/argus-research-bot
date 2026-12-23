@@ -244,7 +244,21 @@ def test_a_symbol_fonts_codes_are_no_letters(model):
     (r"a\implies b\iff c", "a=⇒b⇐⇒c"), (r"x\mapsto x+1", "x→x+1"), (r"\|x\|\cdot|y|", "∥x∥·|y|"),
 ])
 def test_letters_and_signs_are_the_same_in_any_spelling(tex, page):
-    assert formula_reader._printed(tex) == Counter(formula_reader._plain(page))
+    assert Counter("".join(formula_reader._pieces(tex))) == Counter(formula_reader._plain(page))
+
+
+@pytest.mark.parametrize("tex, text, there", [
+    (r"\bar{y} = \frac{1}{n} \sum_{i=1}^{n} y_i", "the mean ȳ = 1\nn\nnX\ni=1\nyi. (6)", True),            # TeX's fonts have the sum as an X
+    (r"\bar{y} = \frac{1}{n} \sum_{i=1}^{n} y_i", "the mean ȳ = 1\nn\nn∑\ni=1\nyi. (6)", True),
+    (r"\bar{y} = \frac{1}{n} \sum_{i=1}^{n} z_i", "the mean ȳ = 1\nn\nnX\ni=1\nyi. (6)", False),
+    (r"p = \int f(x)\,dx", "p =\nZ\nf(x) dx", True), (r"p = \prod_j f_j", "p =\nY\nj\nfj", True), (r"p = \sum_j f_j", "p =\nY\nj\nfj", False),
+    ("a = b + c", "so a = b + c holds", True), ("a = b + c", "so a = b − c holds", False), ("a = b + c", "so a = bc holds", False),
+    ("a = b", "so a = b + c holds", False), ("a = b", "− a = b", False), (r"y = \frac{a}{b}", "so y = − a/b", False), ("b + c", "so a = b + c − d", True),       # a term is missing
+    ("a = b + c", "a word, then = and, much later, b + c", False), ("a_1 = b", "so a<sub>1</sub> = b", True),
+    ("x := y", r"x \coloneqq y", True), ("x = y", "x ≜ y", True), (r"\|x\|", "||x||", True), ("", "a = b", False), (r"\frac{}{}", "a = b", False),
+])
+def test_a_formula_typeset_from_plain_characters_is_looked_for_in_them(tex, text, there):
+    assert formula_reader.printed_in(tex, formula_reader.printed(text)) is there
 
 
 def test_the_next_rows_glyphs_are_not_in_a_rows_picture(model):
@@ -323,7 +337,7 @@ def test_the_real_model_reads_a_formula():
     if not isinstance(cached, str):
         pytest.skip("the model is not downloaded")
     [tex] = formula_reader.read(_pdf([*_text(700, 3), *_row(645), *_text(615, 3)]), 1)[0]
-    assert formula_reader._printed(tex) == Counter("Y=DU")      # the stand-in font is upright, so is the reading
+    assert Counter("".join(formula_reader._pieces(tex))) == Counter("Y=DU")      # the stand-in font is upright, so is the reading
 
 
 # --- in the fetcher -------------------------------------------------------------------------------------------------

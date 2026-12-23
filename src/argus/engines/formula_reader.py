@@ -83,7 +83,7 @@ class _Glyph(NamedTuple):
     y1: float
     maths: bool | None          # in a font that holds only maths; None: a fraction's bar
     ch: str = ""
-    prints: str = ""            # what it counts for against ``_printed``
+    prints: str = ""            # what it counts for against ``_pieces``
     base: float | None = None
     size: float = 0.0
     prose: bool = False         # a letter of a word
@@ -421,16 +421,76 @@ for _name in ("alpha beta gamma delta epsilon zeta eta theta iota kappa lamda mu
     _PRINTED |= {_command: _letter, f"var{_command}": _letter, _command.capitalize(): _letter.upper()}
 
 
-def _printed(tex: str) -> Counter:
-    """The letters, digits and signs a formula prints, counted."""
-    tex = re.sub(r"\\(?:begin|end)\{[^{}]*\}(?:\{[lcr|]*\})?", " ", tex)
-    return Counter(_plain(re.sub(r"\\([A-Za-z]+|.)", lambda m: _PRINTED.get(m[1], ""), tex)))
+_IN_FONT = re.compile(r"\\(?:math[a-z]+|text[a-z]*|boldsymbol|bm|operatorname\*?)\s*\{([^{}]*)\}")
+
+
+def _pieces(tex: str) -> list[str]:
+    """The letters, digits and signs that ``tex`` prints, a new piece wherever it leaves its line:
+    at an index, a fraction, a root, a tall bracket, an accent."""
+    tex = re.sub(r"\\(?:begin|end)\{[^{}]*\}(?:\{[lcr|]*\})?", "&", tex)
+    for _ in range(3):
+        tex = _IN_FONT.sub(r" \1 ", tex)
+    tex = re.sub(r"\\([A-Za-z]+|.)", lambda m: _PRINTED.get(m[1], "&" if m[1].isalpha() or m[1] == "\\" else ""), tex)
+    return [piece for part in re.split("[_^{}&]", tex) if (piece := _plain(part))]
+
+
+# how a PDF's text has them: a large sign as the letter whose code it has in TeX's font. Every "is set to" is an "=",
+# every "is independent of" one sign, and what stands under an operator comes after it
+_IN_TEXT = {"sum": "&X&", "∑": "&X&", "prod": "&Y&", "∏": "&Y&", "int": "&Z&", "∫": "&Z&", "||": "∥",
+            **dict.fromkeys(["gets", "leftarrow", "coloneqq", "triangleq", "←", "≔", "≜", ":="], "="), "⫫": "⊥"}
+_SIGN_IN_TEXT = re.compile(r"\\(sum|prod|int|gets|leftarrow|coloneqq|triangleq)(?![A-Za-z])|[∑∏∫←≔≜⫫]|:=|(?<!\\)\|\|")
+_UNDER = re.compile(r"\\underset\s*+(\{(?:[^{}]++|\{[^{}]*+\})*+\})\s*+(\{(?:[^{}]++|\{[^{}]*+\})*+\})")
+
+
+_RELATIONS = "=<>≤≥≠≈≃≡∼∝→∈"
+
+
+def _text_pieces(text: str) -> list[str]:
+    text = _SIGN_IN_TEXT.sub(lambda m: _IN_TEXT[m[1] or m[0]], _UNDER.sub(r"\2_\1", text))
+    return [re.sub("⊥+", "⊥", piece) for piece in _pieces(text)]
+
+
+def printed(text: str) -> str:
+    """What ``printed_in`` compares of a document's text."""
+    return "".join(_text_pieces(re.sub(r"</?su[bp]>", "", text)))
+
+
+def printed_in(tex: str, text: str) -> bool:
+    """Is the formula ``tex`` in ``text`` (``printed``), where it stands in plain characters? The text of a
+    PDF has an index, a fraction's parts and a sum's limits in its line, often in another order. So: every
+    piece of the formula is there unbroken, all of them in a stretch hardly longer than the formula and
+    without another plus, minus or relation, and an equation has no other term right before or after it.
+    A sign that the text has lost is not there."""
+    pieces = sorted(_text_pieces(tex), key=len, reverse=True)
+    if not pieces or any(piece not in text for piece in pieces):
+        return False
+    want, have, left = Counter("".join(pieces)), Counter(), 0
+    missing = size = sum(want.values())
+    terms = set() if want.keys().isdisjoint(_RELATIONS) else {*"+-±"}
+    for right, c in enumerate(text):
+        missing -= have[c] < want[c]
+        have[c] += 1
+        while not missing:                                      # the shortest stretch that ends here
+            if (right - left < 1.2 * size and all(have[c] == want[c] for c in _RELATIONS + "+-±")
+                    and terms.isdisjoint(text[max(0, left - 1):left] + text[right + 1:right + 2])):
+                stretch = text[left:right + 1]
+                for piece in pieces:
+                    before, there, after = stretch.partition(piece)
+                    if not there:
+                        break
+                    stretch = f"{before} {after}"
+                else:
+                    return True
+            have[text[left]] -= 1
+            missing += have[text[left]] < want[text[left]]
+            left += 1
+    return False
 
 
 def _same(tex: str, row: _Group) -> bool:
     """Does ``tex`` print the row's letters and digits, a Greek one for each without a name,
     and at least the signs the PDF names there?"""
-    page, read = Counter("".join(g.prints for g in row.own)), _printed(tex)
+    page, read = Counter("".join(g.prints for g in row.own)), Counter("".join(_pieces(tex)))
     if page["→"]:
         del page["-"]                                           # an arrow over a word is drawn with minus signs
     nameless = page.pop("?", 0)

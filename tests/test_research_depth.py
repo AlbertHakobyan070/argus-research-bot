@@ -413,6 +413,10 @@ ${\rm KL}(q \parallel p) = {a \over b}$ and $\int f(x) d x = 1$ hold, so $-\math
 
 $$\begin{aligned} s(x) &= u(x) - v(x) \\ &= - c (e(x, y) - e(x)) \\ \bar{e}(x) &= e(x, y) + w (e(x, y) - e(x)) \\[4pt]
 &= (w + 1) e(x, y) - w e(x) \end{aligned}$$
+
+At last $a = 1 \quad b = 2$ and $$\begin{array}{l} y_1 = a \\ y_2 = b \end{array}$$ hold, and $m = E[x] \left(a - b\right)$.
+Treatment is ignorable, $(Y_1, Y_0) \perp\!\!\!\perp D \mid X$, the policy is $a^* = \underset{a}{\arg\max}\, Q(s, a)$,
+its step $\theta \leftarrow \theta - \alpha \nabla J$ and the mean $\bar{v} = \frac{1}{J} \sum_{j=1}^{J} v_j$.
 """
 
 
@@ -428,10 +432,22 @@ $$\begin{aligned} s(x) &= u(x) - v(x) \\ &= - c (e(x, y) - e(x)) \\ \bar{e}(x) &
     (r"p_{\theta}(x) = \int p_{\theta}(x|z)p(z)\,dz", r"p_{\theta}(x) = \int p_{\theta}(x|z)p(z)\,dz"),   # "Z" is the integral
     (r"p_{\theta}(x) = \sum p_{\theta}(x|z)p(z)\,dz", ""),
     (r"y = r + \gamma \max_{a'} Q(s', a'; \theta^*) - 2b", r"y = r + \gamma \max_{a'} Q(s', a'; \theta^*) - 2b"),    # notation only
-    (r"\mathrm{KL}(q \| p) = \frac{a}{b}", r"\mathrm{KL}(q \| p) = \frac{a}{b}"),
+    (r"\mathrm{KL}(q \| p) = \frac{a}{b}", r"{\rm KL}(q \parallel p) = {a \over b}"),                    # laid out otherwise: the page's own
+    (r"\mathrm{KL}(q \| p) = a^b", r"{\rm KL}(q \parallel p) = {a \over b}"),
+    (r"p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)",                # its first word lost
+     r"\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)"),
+    (r"\log p(X) \geq E_q[\log p(X|z)] - D(q(z|X) \| p(z)) \equiv \mathcal{L}(\theta, \phi)",           # other letters
+     r"\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)"),
+    (r"y = r + \gamma \max_{a'} Q(s', a'; \theta) - 2b",                                                # a star lost
+     r"y = r + \gamma \max_{a^{\prime}} Q(s^{\prime}, a^{\prime}; \theta^{\star}) -2 b"),
+    (r"f(x) dx = 1", r"\int f(x) d x = 1"), (r"e(x) = e(x, y) + w (e(x, y) - e(x))",                    # an integral, a bar
+     r"\begin{aligned} \bar{e}(x) &= e(x, y) + w (e(x, y) - e(x)) \\ &= (w + 1) e(x, y) - w e(x) \end{aligned}"),
+    (r"\epsilon \approx \mathcal{N}(0, I)", r"\begin{aligned} \text{where} \quad z &= \mu + \sigma \odot \epsilon \quad"
+     r" \text{and} \quad \epsilon \sim \mathcal{N}(0, I) \end{aligned}"),
     (r"\int f(x)\,dx = 1", r"\int f(x)\,dx = 1"),
     (r"y = r - \gamma \max_{a'} Q(s', a'; \theta^*) - 2b", ""),                                         # a flipped sign
-    (r"y = r + \gamma \max_{a} Q(s', a'; \theta^*) - 2b", ""),                                          # a lost prime
+    (r"y = r + \gamma \max_{a} Q(s', a'; \theta^*) - 2b",                                               # a prime lost
+     r"y = r + \gamma \max_{a^{\prime}} Q(s^{\prime}, a^{\prime}; \theta^{\star}) -2 b"),
     (r"G(q) = E_q[\log p(y)] + K(q \| p)", ""), (r"z = \mu - \sigma \odot \epsilon", ""),
     (r"\bar{e}(x) = (w+1) e(x, y) - w e(x)",
      r"\begin{aligned} \bar{e}(x) &= e(x, y) + w (e(x, y) - e(x)) \\ &= (w + 1) e(x, y) - w e(x) \end{aligned}"),
@@ -440,6 +456,14 @@ $$\begin{aligned} s(x) &= u(x) - v(x) \\ &= - c (e(x, y) - e(x)) \\ \bar{e}(x) &
      r"y = r + \gamma \max_{a^{\prime}} Q(s^{\prime}, a^{\prime}; \theta^{\star}) -2 b"),
     (r"\frac{1}{2} \sum_j w_j = 0", ""), (r"\mathcal{L}(\phi) = E_q[r]", r"-\mathcal{L}(\phi) = E_q[r] + 1"),       # its first sign lost
     (r"D(q(z|x) \| p(z))", r"D(q(z|x) \| p(z))"),                                                       # a term may stand alone
+    (r"z = \mu + \sigma \epsilon, \quad \epsilon \sim \mathcal{N}(0, I)", r"\begin{aligned} \text{where} \quad z"       # both parts of one: once
+     r" &= \mu + \sigma \odot \epsilon \quad \text{and} \quad \epsilon \sim \mathcal{N}(0, I) \end{aligned}"),
+    (r"a = 1, \quad b = 2", r"a = 1, \quad b = 2"), (r"a = 1", "a = 1"), (r"b = 2, \quad y_1 = a", r"b = 2, \quad y_1 = a"),
+    (r"(Y_1, Y_0) \perp D \mid X", r"(Y_1, Y_0) \perp\!\!\!\perp D \mid X"),                             # one sign, one formula, spelled otherwise
+    (r"a^* = \arg\max_a Q(s, a)", r"a^* = \underset{a}{\arg\max}\, Q(s, a)"), (r"a^* = \arg\min_a Q(s, a)", ""),
+    (r"\theta \gets \theta - \alpha \nabla J", r"\theta \leftarrow \theta - \alpha \nabla J"),
+    (r"\bar{v} \coloneqq \frac{1}{J} \sum^{J}_{j=1} v_j", r"\bar{v} = \frac{1}{J} \sum_{j=1}^{J} v_j"),
+    (r"m = E[x](a - b)", r"m = E[x](a - b)"), (r"m = E[x](a + b)", ""),                                  # no Markdown link
     (r"s(x) = (w+1) e(x, y) - w e(x)", ""),                                                             # one's left, the other's right side
     (r"\log P(X) \leq F", ""), (r"F \leq E_q[\log \frac{P(X,Z)}{q(Z)}]", ""),                           # another sign
     (r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(1, I)", ""),                    # one of the two is not there
@@ -457,6 +481,57 @@ def test_a_formula_in_other_steps_than_the_documents(facade, tmp_path, given, sh
                                          1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
     claim, = note["claims"]
     assert (claim["text"], claim["quote_verified"]) == (f"It: ${shown or given}$", bool(shown))
+
+
+_IN_PLAIN = """The latent is then sampled as
+
+z = µ + σ ⊙ ϵ, ϵ ∼ N (0, I) (4)
+
+and the loss that gradient descent minimises is the sum
+
+L(θ, φ) = −Eq[log pθ(x|z)] + DKL(qφ(z|x)||p(z)). (5)
+
+The value function is then V (s) = max
+a
+Q(s, a) − b and the rate is 0.5 there. The mean of the outcomes is
+
+ȳ = 1
+n
+nX
+i=1
+yi. (6)
+
+Given that (Y1, Y0) ⫫ D | X, the policy θ′ ← arg maxθ J(θ) is the best and p ≠ q.
+
+It is *y*ˆ = θˆ + *x*<sub>1</sub>, which reads \\[\\hat{y} = \\hat{\\theta} + x_1\\]
+"""
+
+
+@pytest.mark.parametrize("given, quote, shown", [
+    (r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(0, I)", "The latent is then sampled as", True),
+    (r"z = \mu - \sigma^2 / \epsilon", "The latent is then sampled as", False),                              # a sentence of the page proves nothing
+    (r"\mathcal{L}(\theta, \phi) = -\mathbb{E}_q[\log p_\theta(x|z)] + D_{KL}(q_\phi(z|x) \| p(z))", "", True),
+    (r"\mathcal{L}(\theta, \phi) = -\mathbb{E}_q[\log p_\theta(z|x)] + D_{KL}(q_\phi(z|x) || p(z))", "the loss that gradient descent minimises", False),
+    (r"\mathcal{L}(\theta, \phi) = -\mathbb{E}_q[\log p_\theta(x|z)] - D_{KL}(q_\phi(z|x) || p(z))", "the loss that gradient descent minimises", False),
+    (r"V(s) = \max_a Q(s, a) - b", "", True), (r"V(s) = \max_a Q(s, a)", "The value function is then", False),        # its last term lost
+    (r"V(s) = \min_a Q(s, a) - b", "The value function is then", False), (r"\eta = 5", "the rate is 0.5 there", False),
+    (r"\bar{y} = \frac{1}{n} \sum_{i=1}^{n} y_i", "The mean of the outcomes is", True),
+    (r"\bar{y} = \frac{1}{n} \prod_{i=1}^{n} y_i", "The mean of the outcomes is", False),
+    (r"(Y_1, Y_0) \perp\!\!\!\perp D \mid X", "", True), (r"(Y_1, Y_0) \perp D", "Given that", True),
+    (r"\theta' \gets \underset{\theta}{\arg\max}\, J(\theta)", "", True), (r"\theta' = \arg\min_\theta J(\theta)", "the policy", False),
+    (r"y = \theta + x_1", "", r"\hat{y} = \hat{\theta} + x_1"),                                              # its hats lost
+])
+def test_a_formula_in_plain_characters_is_looked_for_itself(facade, tmp_path, given, quote, shown):
+    """The text of a PDF: what the model typeset from it stands for its letters, digits and signs, in its place."""
+    by_system, _ = facade
+    md = tmp_path / "plain.md"
+    md.write_text(_IN_PLAIN + "More words follow. " * 20, encoding="utf-8")
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps(
+        {"relevance": 5, "claims": [], "formulas": [{"says": "It", "latex": given, "quote": quote}]})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/p", "title": "P", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    claim, = note["claims"]
+    assert (claim["text"], claim["quote_verified"]) == (f"It: ${shown if isinstance(shown, str) else given}$", bool(shown))
 
 
 def test_a_formula_is_found_by_the_place_it_was_copied_from(facade, tmp_path):

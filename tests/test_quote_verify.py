@@ -388,3 +388,12 @@ def test_a_digest_reply_has_slots_for_formulas_apart_from_its_claims():
     page = QuoteIndex(r"the bound \[\mathcal{L}=\mathbb{E}_{q}\left[\log p(x|z)\right]-D_{KL}(q\|p)\tag{3}\] holds")
     assert quote_verified(claims[5]["quote"], page) is True
     assert _digest_reply('{"relevance": 1, "claims": [], "formulas": null}')["claims"] == []
+
+
+@pytest.mark.parametrize("formulas, found", [
+    ({"says": "It", "latex": "a = b"}, ["It: $a = b$"]), ([[{"says": "It", "latex": "a = b"}]], []), ("a = b", []), (["a = b"], []),
+    (3, []), (True, []), (None, [])])
+def test_damaged_formulas_cost_a_digest_reply_none_of_its_claims(formulas, found):
+    reply = {"relevance": 4, "claims": [{"text": "A fact", "quote": "q", "formula": "$x = 1$"}], "formulas": formulas}
+    claims = _digest_reply(json.dumps(reply))["claims"]
+    assert [c["text"] for c in claims] == ["A fact", *found] and claims[0]["formula"] == "", "a key of the model's own is none of ours"

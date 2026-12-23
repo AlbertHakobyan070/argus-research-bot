@@ -84,8 +84,12 @@ that finds, rewrites, masks and shortens them.
   gets two more looks. It is then part of the source's text, for the quote check
   as well.
 - **Into the notes.** A source's formulas have places of their own in its note,
-  beside its claims, and pass the same quote check; one that a model hands back
-  with steps left out or in another order becomes the page's own. Of a long
+  beside its claims. Each is looked for on the page itself; a sentence quoted with
+  it proves nothing about it. Where the page has it in LaTeX, every letter, number,
+  sign and prime counts, and one that a model laid out otherwise, shortened or
+  reordered becomes the page's own. Where the page has plain characters (most PDFs),
+  the model's LaTeX must print the same characters as one short stretch of the text;
+  brackets, accents and what is an index cannot be compared there. Of a long
   document the digest reads parts: its prompt also lists the displayed formulas of
   what it leaves out.
 - **Into the report.** Writers and judge work with whole formulas in LaTeX, and
@@ -109,7 +113,8 @@ that finds, rewrites, masks and shortens them.
 Not covered: in a PDF, a formula inside a line of text or in rows too long for the
 model, a scanned page, and maths fonts under names of the publisher's own; on a
 web page, MathML without its LaTeX; and a page that refuses the fetcher (Exa's
-text stays).
+text stays). A PDF whose text lacks some of a formula's signs cannot confirm it:
+that formula is refused.
 
 ## Run configuration
 
