@@ -98,7 +98,8 @@ def test_salvage_findings_empty_when_none():
 
 @pytest.mark.parametrize("tex", [
     r"\frac{a}{b}", r"\beta", r"\bar{x}", r"\theta", r"\text{if }", r"\nu", r"\nabla f", r"\neq 0", r"\rho", r"\right)",
-    r"\sum_{i}", r"\mathbb{E}", r"\{x\}", r"\| x \|", r"\, dx", r"\underbrace{a}_{b}", r"\_", r"\%", r"\(x\)"])
+    r"\sum_{i}", r"\mathbb{E}", r"\{x\}", r"\| x \|", r"\, dx", r"\underbrace{a}_{b}", r"\_", r"\%", r"\(x\)",
+    r"{\textstyle\sum}", r"\textsc{ate}"])
 def test_a_latex_command_with_one_backslash_survives_the_parse(tex):
     """``\\frac`` parsed as a form feed and "rac"; ``\\sum`` made the whole reply unparseable."""
     got = jsonx.parse_json_obj('{"claims": [{"text": "It is %s here."}]}' % tex, require_any=("claims",))

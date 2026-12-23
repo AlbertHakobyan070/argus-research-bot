@@ -16,7 +16,7 @@ import re
 # that are no English word after a line break ("\nexists", "\nless" and "\nmid" are left out).
 _LATEX_NRT = frozenset(
     "nu nabla ne neq neg not notin nolimits nonumber notag newline natural ngeq nleq nsim "
-    "tan tanh tag tau tbinom text textbf textit textrm textsf texttt tfrac therefore theta thetasym tilde times to "
+    "tan tanh tag tau tbinom text textbf textit textrm textsc textsf textstyle texttt tfrac therefore theta thetasym tilde times to "
     "top triangle triangleq "
     "rVert rangle rbrace rbrack rceil rfloor rho right rightarrow rightharpoonup rm root rvert".split())
 # These three are also a line break before "u", "e.g." and "eq. (7)": LaTeX only where a formula can stand.
