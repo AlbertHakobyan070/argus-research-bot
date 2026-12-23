@@ -34,6 +34,7 @@ from argus.graph import nodes as nodes_mod
 from argus.graph.compose import (EXTRACT_SYSTEM, FLAT_SYSTEM, OUTLINE_SYSTEM, SECTION_SYSTEM, compose_node,
                                  extract_findings, render_notes)
 from argus.graph.nodes import revise_prep_node
+from argus.graph.report_builder_helpers import render_degradation_notes
 from argus.graph.run_config import RunConfig
 from helpers import fake_llm, make_run_config
 
@@ -101,8 +102,8 @@ def _llm(monkeypatch, *, fail=lambda title, human: False, write=None, extract=No
             title = re.search(r"^Section: (.+)$", human, re.M).group(1)
             if fail(title, human):
                 raise DriverError("provider fake: boom")
-            if write and title in write:
-                return write[title]
+            if write and title in write:                                # a list: one reply per call
+                return write[title].pop(0) if isinstance(write[title], list) else write[title]
             return " ".join(_sentence(int(i)) for i in re.findall(r"^\[(\d+)\] ", human, re.M))
         if system == EXTRACT_SYSTEM:
             title = re.match(r"Section: (.+)", human).group(1)
@@ -796,3 +797,54 @@ def test_a_flat_body_holding_a_json_block_later_on_is_the_body(monkeypatch, bloc
                               outline={"sections": [], "changed_sections": []}))
     assert out["sections"][0]["md"] == body
     assert len([m for m in seen if m[0].startswith(FLAT_SYSTEM)]) == 1, "the first reply is the body"
+
+# ---------------------------------------------------------------------------
+# A writer's reply cut off at the token limit (the second call itself: test_llm_facade.py)
+# ---------------------------------------------------------------------------
+
+CUT_OFF = ("Graphs pause at interrupts [1]. Checkpoints persist the", "length")
+
+
+def test_a_section_cut_off_twice_ships_with_a_note_the_reader_sees(monkeypatch):
+    _llm(monkeypatch, write={"A": CUT_OFF})
+    out = compose_node(_state())
+    assert next(s for s in out["sections"] if s["title"] == "A")["md"] == CUT_OFF[0]
+    line = '[r1] compose: section "A" — written from a reply cut off at the token limit'
+    assert out["errors"] == [line], "none for the complete sections"
+    assert f"- {line}" in render_degradation_notes(out["errors"], 1)
+
+
+def test_a_section_its_second_call_completed_has_no_note(monkeypatch):
+    whole = f"{_sentence(1)} {_sentence(2)}"
+    _llm(monkeypatch, write={"A": [CUT_OFF, whole]})
+    out = compose_node(_state())
+    assert next(s for s in out["sections"] if s["title"] == "A")["md"] == whole and out["errors"] == []
+
+
+def test_an_empty_cut_off_reply_is_the_attempt_marked_not_the_failed_second_call(monkeypatch):
+    replies = [("Graphs", "length")]
+    _llm(monkeypatch, write={"C": replies}, fail=lambda title, human: title == "C" and not replies)
+    out = compose_node(_state())
+    assert out["errors"] == ["[r1] skip: compose.section C (empty reply)"], "a skipped reply was not shipped cut off"
+    assert [(c["ok"], c["error"]) for c in out["model_calls"] if (c["role"], c["item"]) == ("compose.section", "C")] == [
+        (False, "empty reply"), (False, "DriverError: provider fake: boom")]
+
+
+@pytest.mark.parametrize("chars, budget", [(3000, 4000), (15000, 10000)])
+def test_the_extractor_has_room_for_a_text_its_second_call_made_long(monkeypatch, chars, budget):
+    """It copies the cited sentences: with 4000 tokens the findings of such a text are lost, and with them a flat run."""
+    fake_llm(monkeypatch, lambda system, human: '{"findings": []}')
+    sent, answer = [], llm._driver.complete
+    monkeypatch.setattr(llm._driver, "complete", lambda *a, **kw: sent.append(kw["max_tokens"]) or answer(*a, **kw))
+    extract_findings("A", "x" * chars, [], engines=RunConfig.model_validate(make_run_config("medium")).engines, rnd=1)
+    assert sent == [budget]
+
+
+def test_a_flat_body_cut_off_twice_ships_with_a_note(monkeypatch):
+    fake_llm(monkeypatch, lambda system, human: CUT_OFF if system.startswith(FLAT_SYSTEM)
+             else json.dumps({"findings": [{"claim": "Graphs pause", "sentence": "Graphs pause at interrupts [1].",
+                                            "source_ids": [1]}]}))
+    out = compose_node(_state(length="short", run_config=make_run_config("short"),
+                              outline={"sections": [], "changed_sections": []}))
+    assert out["sections"][0]["md"] == CUT_OFF[0]
+    assert out["errors"] == ['[r1] compose: section "Report" — written from a reply cut off at the token limit']

@@ -305,6 +305,93 @@ def test_a_config_error_at_call_time_fails_that_engine_visibly(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# a report text cut off at the token limit: one second call with twice the
+# room, and the first reply when that one brings nothing better
+# ---------------------------------------------------------------------------
+
+CUT = "Graphs pause at interrupts [1]. The estimator stays consistent when the"
+WHOLE = "Graphs pause at interrupts [1]. The estimator stays consistent when the folds are disjoint [2]."
+TRACE = "Okay, let's tackle this section. The user wants the estimator explained."
+TEXT_ROLES = ["compose.section", "compose.flat", "compose.analyst"]
+
+
+def _cut(text: str) -> DriverResponse:
+    return _resp(text, finish="length")
+
+
+def _write(monkeypatch, *replies, role="compose.section", max_tokens=1200, rot=True):
+    """One report text over the scripted replies: (its LLMResult, the calls made for it)."""
+    d = _drive(monkeypatch, p1=replies, p2=[])
+    return llm.complete(role, MSGS, engines=_snap(role, rot=rot), max_tokens=max_tokens), d.calls
+
+
+@pytest.mark.parametrize("role", TEXT_ROLES)
+def test_a_complete_report_text_is_asked_for_once(monkeypatch, role):
+    out, calls = _write(monkeypatch, _resp(WHOLE), role=role)
+    assert out.text == WHOLE and len(calls) == 1, "the free proxy has a quota"
+
+
+@pytest.mark.parametrize("role", TEXT_ROLES)
+def test_a_cut_off_report_text_is_asked_for_once_more_with_twice_the_budget(monkeypatch, role):
+    out, calls = _write(monkeypatch, _cut(CUT), _resp(WHOLE), role=role)
+    assert [c.max_tokens for c in calls] == [1200, 2400]
+    assert calls[1].messages == MSGS, "the same question, no nudge"
+    assert out.text == WHOLE and out.record is out.records[1]
+    assert [(r.ok, r.error, r.retry_reason) for r in out.records] == [
+        (False, "truncated (finish_reason=length)", ""), (True, "", "truncated")]
+
+
+@pytest.mark.parametrize("asked, sent", [(1200, [2048, 4096]), (2200, [2200, 4096]), (None, [None, 4096]), (4096, [4096])])
+def test_the_second_call_doubles_the_budget_that_was_sent(monkeypatch, asked, sent):
+    """The provider's floor counts, and the JSON roles' cap (a model may refuse more): no call without more room."""
+    floor = ProviderSpec(name="p1", base_url="http://p1/v1", min_max_tokens=2048)
+    monkeypatch.setattr(registry, "provider", {**PROVIDERS, "p1": floor}.__getitem__)
+    _, calls = _write(monkeypatch, _cut(CUT), _resp(WHOLE), max_tokens=asked)
+    assert [c.max_tokens for c in calls] == sent
+
+
+@pytest.mark.parametrize("second, kept", [(f"{CUT} folds are", 1), (CUT.removesuffix(" when the"), 0)], ids=["second", "first"])
+def test_of_two_cut_off_replies_the_longer_one_is_kept(monkeypatch, second, kept):
+    out, calls = _write(monkeypatch, _cut(CUT), _cut(second))
+    assert len(calls) == 2, "at most one more call per text"
+    assert out.text == (CUT, second)[kept] and out.record is out.records[kept]
+    assert [r.ok for r in out.records] == [kept == 0, kept == 1], "one ok record per text"
+    assert out.record.finish_reason == "length", "what the callers' note line goes by"
+
+
+@pytest.mark.parametrize("second", [
+    _status(429), _status(503), _status(400), openai.APITimeoutError(request=_REQ), _resp(TRACE), _resp(""),
+    _resp(CUT[:-9], finish="content_filter")],
+    ids=["429", "503", "400", "timeout", "rejected", "empty", "filtered"])
+def test_a_second_call_that_brings_nothing_leaves_the_first_reply(monkeypatch, sleeps, second):
+    out, calls = _write(monkeypatch, _cut(CUT), second)
+    assert out.text == CUT and [c.provider for c in calls] == ["p1", "p1"]
+    assert sleeps == [] and not llm._quota_out, "a text is in hand: no waiting, no latch, no fallback"
+    assert [(r.ok, bool(r.error)) for r in out.records] == [(True, False), (False, True)]
+    assert out.record is out.records[0]
+
+
+@pytest.mark.parametrize("chars, kept", [(600, 1), (400, 0)])
+def test_a_complete_but_shorter_second_reply_wins_unless_over_half_the_text_is_gone(monkeypatch, chars, kept):
+    out, _ = _write(monkeypatch, _cut("a" * 1000), _resp("b" * chars))
+    assert out.text[0] == "ab"[kept] and out.record is out.records[kept]
+
+
+@pytest.mark.parametrize("first, budgets", [(_cut(TRACE), [1200, 2400]), (_resp(TRACE), [1200, 1200])],
+                         ids=["cut", "complete"])
+def test_a_rejected_reply_has_its_second_call_in_the_nudge(monkeypatch, first, budgets):
+    out, calls = _write(monkeypatch, first, _cut(CUT))
+    assert [c.max_tokens for c in calls] == budgets, "twice the room when it was cut off; never a third call"
+    assert calls[1].messages[-1].content == "Reply with only the complete markdown text."
+    assert out.text == CUT and [r.ok for r in out.records] == [False, True]
+
+
+def test_the_bindings_switch_turns_the_second_call_off(monkeypatch):
+    out, calls = _write(monkeypatch, _cut(CUT), rot=False)
+    assert out.text == CUT and out.record.ok and len(calls) == 1
+
+
+# ---------------------------------------------------------------------------
 # the openai-SDK driver on a mock transport
 # ---------------------------------------------------------------------------
 

@@ -36,7 +36,7 @@ from .archetypes import AGREEMENT, IMPLICATIONS, OPEN_QUESTIONS, SCENARIOS, TAKE
 from .assemble import (ANALYSIS_SECTION, CITE_RE, assemble_draft, normalize_cite_markers, strip_fences,
                        strip_footnote_definitions)
 from .calc import worked_numbers
-from .compose import _footnote_lines, extract_findings
+from .compose import _cut_lines, _footnote_lines, extract_findings
 from .research import _round
 from .state import ResearchBrief
 
@@ -282,6 +282,16 @@ def _split(md: str) -> tuple[list[str], list[list]]:
     return before, parts
 
 
+def _analysis_chars(reply: str) -> int:
+    """What a reply holds of the analysis: the chars under its fixed headings, none if a reasoning trace drafts them."""
+    lines = [line for _, part in _split(reply)[1] for line in part]
+    try:
+        llm.reject_reasoning(reply if llm._REASONING_OPEN.match(reply) else "\n".join(lines))
+    except ValueError:
+        return 0
+    return sum(map(len, lines))
+
+
 def _bullets(lines: list[str]) -> tuple[list[str], list[str]]:
     """(bullet texts, the other non-blank lines); a line right after a bullet
     continues it."""
@@ -380,7 +390,7 @@ def _analyse(state, runtime: Runtime | None = None) -> dict:
         res = llm.complete("compose.analyst", [
             SystemMessage(content=ANALYST_SYSTEM),
             HumanMessage(content=_prompt(state, brief, base, smap, evidence, fetched, heads, short))],
-            engines=rc.engines, temperature=0.3, max_tokens=900 if short else 1800)
+            engines=rc.engines, temperature=0.3, max_tokens=900 if short else 1800, size=_analysis_chars)
     except llm.EngineDegraded as e:
         return degraded(str(e), [a.model_dump() for a in e.attempts])
     calls = [r.model_dump() for r in res.records]
@@ -391,7 +401,8 @@ def _analyse(state, runtime: Runtime | None = None) -> dict:
     if not parts:
         return degraded("no analysis headings", calls)
 
-    errors: list[str] = _footnote_lines(_round(state), ANALYSIS_SECTION, defs)     # as compose records them
+    errors: list[str] = [*_cut_lines(_round(state), ANALYSIS_SECTION, res),        # as compose records them
+                         *_footnote_lines(_round(state), ANALYSIS_SECTION, defs)]
     if "\n".join(before).strip():
         errors.append("analysis: dropped text before the first heading")
     bullets: list[str] = []

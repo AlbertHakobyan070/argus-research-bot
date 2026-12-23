@@ -210,6 +210,11 @@ def _budget_lines(rnd: int, title: str, left_out: str) -> list[str]:
     return [f'[r{rnd}] compose: section "{title}" — {left_out} over the writer budget'] if left_out else []
 
 
+def _cut_lines(rnd: int, title: str, res: llm.LLMResult) -> list[str]:
+    cut = res.record.finish_reason == "length"                 # still, after the second call llm.complete makes for it
+    return [f'[r{rnd}] compose: section "{title}" — written from a reply cut off at the token limit'] if cut else []
+
+
 def _footnote_lines(rnd: int, title: str, ids: list[int]) -> list[str]:
     return [f'[r{rnd}] cite: removed footnote definition [^{i}] in section "{title}"' for i in ids]
 
@@ -256,8 +261,10 @@ def extract_findings(title: str, md: str, fetched: list[dict], *, engines, rnd: 
         res = llm.complete("compose.findings_extract", [
             SystemMessage(content=EXTRACT_SYSTEM),
             HumanMessage(content=f"Section: {title}\n\n{md}\n\nReturn the findings JSON.")],
-            # 4000: the proxy's reasoning models spend part of the budget thinking; at 2000 the JSON was cut off
-            engines=engines, temperature=0.1, max_tokens=4000, validate=_parse_findings, item=title)
+            # 4000: the proxy's reasoning models spend part of the budget thinking; at 2000 the JSON was cut off.
+            # It copies the cited sentences: a text over 6000 chars needs more, in the same proportion.
+            engines=engines, temperature=0.1, max_tokens=max(4000, len(md) * 2 // 3), validate=_parse_findings,
+            item=title)
     except llm.EngineSkipped as e:
         logger.warning("compose.findings_extract skipped for %r (%s)", title, e)
         return [], [a.model_dump() for a in e.attempts], [f"[r{rnd}] skip: compose.findings_extract {title} ({e})"]
@@ -393,14 +400,15 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
     except llm.EngineSkipped as e:
         logger.warning("compose.section skipped for %r (%s)", title, e)
         return None, [a.model_dump() for a in e.attempts], [*lines, f"[r{ctx.rnd}] skip: compose.section {title} ({e})"]
-    records = [r.model_dump() for r in res.records]
     md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(
         strip_duplicate_heading(strip_fences(res.text), title))))
     md = md.strip()
     if len(md) < _MIN_CHARS:
-        records[-1].update(ok=False, error="empty reply")
-        return None, records, [*lines, f"[r{ctx.rnd}] skip: compose.section {title} (empty reply)"]
-    return md, records, [*lines, *_footnote_lines(ctx.rnd, title, defs)]      # a written reply's repairs only
+        res.record.ok, res.record.error = False, "empty reply"
+        lines.append(f"[r{ctx.rnd}] skip: compose.section {title} (empty reply)")
+        return None, [r.model_dump() for r in res.records], lines
+    lines += [*_cut_lines(ctx.rnd, title, res), *_footnote_lines(ctx.rnd, title, defs)]       # of a written reply only
+    return md, [r.model_dump() for r in res.records], lines
 
 
 # ---------------------------------------------------------------------------
@@ -547,7 +555,8 @@ def _flat(state, ctx: _Ctx, pv: dict, runtime: Runtime | None) -> dict:
         section = {"title": "Report", "md": md, "note_ids": [int(n["source_id"]) for n in ctx.notes]}
         found, ecalls, eerrors, all_skipped = _extract_all(ctx, {"Report": md}, 1)
         calls.extend(ecalls)
-        errors = [*_budget_lines(ctx.rnd, "Report", left_out), *_footnote_lines(ctx.rnd, "Report", defs), *eerrors]
+        errors = [*_budget_lines(ctx.rnd, "Report", left_out), *_cut_lines(ctx.rnd, "Report", res),
+                  *_footnote_lines(ctx.rnd, "Report", defs), *eerrors]
         findings = found["Report"]
         if all_skipped:
             raise llm.EngineError(f"compose: the findings extraction was skipped ({eerrors[0]})",

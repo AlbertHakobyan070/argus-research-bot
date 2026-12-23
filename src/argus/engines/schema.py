@@ -80,7 +80,7 @@ class RoleBinding(BaseModel):
     fallbacks: list[EngineSpec] = []                                 # explicit, ordered; empty = none
     on_exhausted: Literal["raise", "skip_item", "degrade"] = "raise" # skip_item only for SKIPPABLE_ROLES; degrade only for DEGRADABLE_ROLES;
                                                                      # MUST_RAISE_ROLES must be "raise" (validators)
-    retry_on_truncation: bool = True                                 # finish_reason=="length" on a JSON role → one retry with 2× max_tokens (cap 4096), recorded
+    retry_on_truncation: bool = True                                 # finish_reason=="length" on a JSON role or a report text → one retry with 2× max_tokens (cap 4096), recorded
 
 
 def _check_roles(roles: dict[str, RoleBinding]) -> None:

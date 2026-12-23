@@ -46,7 +46,8 @@ def as_stream(response):
 
 def fake_llm(monkeypatch, reply):
     """The real ``llm.complete`` on a fake driver (no network): every attempt
-    answers ``reply(system, human)`` — the text of its first two messages — and
+    answers ``reply(system, human)`` — the text of its first two messages; a
+    ``(text, finish_reason)`` pair for a reply that did not simply stop — and
     the returned list records each attempt's message texts (a validate retry
     adds the role's nudge as a third: the JSON object, or the markdown text)."""
     from argus import llm
@@ -58,8 +59,9 @@ def fake_llm(monkeypatch, reply):
     class _Driver:
         def complete(self, engine, provider, messages, **kw):
             seen.append([m.content for m in messages])
-            return DriverResponse(text=reply(messages[0].content, messages[1].content),
-                                  served_model="fake-model", routed_via="", finish_reason="stop",
+            text = reply(messages[0].content, messages[1].content)
+            text, finish = text if isinstance(text, tuple) else (text, "stop")
+            return DriverResponse(text=text, served_model="fake-model", routed_via="", finish_reason=finish,
                                   usage={}, headers={}, raw=None)
 
     monkeypatch.setattr(registry, "provider", lambda name: ProviderSpec(name=name, base_url="http://fake/v1"))

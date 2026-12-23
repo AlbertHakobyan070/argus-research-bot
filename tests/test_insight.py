@@ -508,3 +508,30 @@ def test_the_analysts_footnote_definitions_are_removed_and_recorded(monkeypatch,
     assert out["analysis"]["takeaways"][0]["text"] == (
         "Model X reaches about 90 percent accuracy on reasoning tasks [1][3]")
     assert out["errors"] == ['[r1] cite: removed footnote definition [^1] in section "Analysis"'], "as compose does"
+
+
+CUT_REPLY = (REPLY.split(" can trial")[0], "length")                                # ends in "### Implications\n\nTeams"
+CUT_EARLY = (REPLY.split("### Implications")[0], "length")
+CUT_TRACE = ("The stance map shows two sources for the accuracy claim. " * 40, "length")       # long, but no analysis
+CUT_NOTE = '[r1] compose: section "Analysis" — written from a reply cut off at the token limit'
+
+
+@pytest.mark.parametrize("first, second, whole", [
+    (CUT_REPLY, REPLY, True), (CUT_REPLY, f"Okay, let me write it.\n\n{REPLY}", True),
+    (CUT_REPLY, CUT_EARLY, False), (CUT_EARLY, CUT_REPLY, False),
+    (CUT_TRACE, REPLY, True), ((f"{CUT_TRACE[0]}\n\n{CUT_REPLY[0]}", "length"), REPLY, True),
+    (CUT_REPLY, CUT_TRACE, False),
+    (CUT_REPLY, (f"<think>\n{REPLY}\nWait, is [3] independent of [1]?", "length"), False),
+    (CUT_REPLY, f"Okay, let me draft it.\n{REPLY}" + "\nLet me check [3] again." * 3, False),
+    ((f"<think>\nA plan.\n{CUT_REPLY[0]}", "length"), ("", "length"), False)],
+    ids=["completed", "completed-after-a-preamble", "longer-first", "longer-second", "after-a-trace",
+         "after-a-trace-and-its-start", "before-a-trace", "before-a-tagged-draft", "before-an-untagged-draft",
+         "before-nothing"])
+def test_a_cut_off_analysis_ships_the_reply_that_holds_more_analysis(monkeypatch, extracted, first, second, whole):
+    left = iter([first, second])
+    seen = fake_llm(monkeypatch, lambda system, human: next(left))
+    out = analyst_node(_state())
+    md = out["analysis"]["md"]
+    assert len(seen) == 2 and (CUT_NOTE in out["errors"]) is not whole
+    assert TAKEAWAY in md and "### Implications\n\nTeams" in md
+    assert ("Teams can trial it cheaply [5]." in md) is whole
