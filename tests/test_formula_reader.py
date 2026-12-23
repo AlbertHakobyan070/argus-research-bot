@@ -18,13 +18,15 @@ pytest.importorskip("pypdfium2")
 # for all codes makes an embedded font, whose glyphs are all one box: PDFium knows no "G0"
 _FONTS = {"T": ("Times-Roman", ""), "MI": ("CMMI10", "15 /epsilon1 96 /lscript"), "SY": ("CMSY10", ""), "EX": ("CMEX10", ""), "AM": ("MSAM10", ""),
           "NX": ("CMEX9", "88 /summation 90 /integral"), "CM": ("CMMI8", "/G0"), "LM": ("LMMathItalic10-Bold", "/G0"), "BX": ("CMBX10", "/G0"), "GS": ("CMSY10", "/G0"),
+          "PZ": ("PazoMath-Italic", ""),
           "NS": ("CMSY8", "0 /minus 20 /lessequal 24 /similar 33 /arrowright 50 /element 59 /uni21DD")}
 _PROSE = "The estimator solves the moment condition below and it converges at the usual rate"
 
 
-def _pdf(*pages: list[tuple], bars: str = "path", form: str = "") -> bytes:
+def _pdf(*pages: list[tuple], bars: str = "path", form: str = "", crop: str = "") -> bytes:
     """A PDF of pages, each a list of runs ``(font, size, x, y, text)`` and thin rules ``(x, y, width)``,
-    which are paths or images; with ``form`` (a matrix) each page is one form under it."""
+    which are paths or images; with ``form`` (a matrix) each page is one form under it, with
+    ``crop`` (a box) only that part of it is shown."""
     first = len(_FONTS) + 4                                     # the catalogue, the page tree, the fonts, the box
     forms: list[str] = []
     objects = ["<< /Type /Catalog /Pages 2 0 R >>",
@@ -46,7 +48,8 @@ def _pdf(*pages: list[tuple], bars: str = "path", form: str = "") -> bytes:
             forms.append(f"<< /Type /XObject /Subtype /Form /BBox [0 0 600 800] /Resources << {inner} >> /Length {len(ops)} >>\n"
                          f"stream\n{ops}\nendstream")
             inner, ops = f"/XObject << /F {first + 2 * len(pages) + n} 0 R >>", f"q {form} cm /F Do Q"
-        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << {inner} >> /Contents {len(objects) + 2} 0 R >>")
+        objects.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /CropBox [{crop or '0 0 600 800'}]"
+                       f" /Resources << {inner} >> /Contents {len(objects) + 2} 0 R >>")
         objects.append(f"<< /Length {len(ops)} >>\nstream\n{ops}\nendstream")
     objects += forms
     out, places = "%PDF-1.4\n", []
@@ -146,6 +149,7 @@ def test_a_reading_with_another_sign_than_the_page_names_is_dropped(model, sign,
     ("AM", "6", r"\leqslant", True), ("AM", "6", "<", False), ("AM", "w", r"\backsimeq", True), ("AM", "w", r"\succeq", False),
     ("GS", r"\000", "+", True), ("SY", "+", "+", True), ("SY", ";", "+", False),       # any sign may have the code 0; ∅ is none of them
     ("MI", ":", ".", True), ("T", ":", ":", True), ("T", ":", ",", False), ("T", ":", r"\colon", True),
+    ("PZ", r"\267", r"\infty", True), ("PZ", r"\267", "", False),                                     # ∞ under a bullet's code
 ])
 def test_a_sign_may_have_only_its_fonts_code(model, font, code, reading, kept):
     model.answers = [f"Y {reading} D U = 0"]
@@ -170,6 +174,7 @@ def test_a_definitions_sign_is_a_colon_and_an_equals_sign(model):
     ("CM", r"\036", r"\varphi", True), ("CM", r"\014", r"\beta", True),         # two codes that Python takes for a space
     ("CM", "!", r"\omega", True), ("LM", r"\017", r"\epsilon", True), ("LM", r"\017", r"\delta", False),
     ("BX", r"\010", r"\mathbf { \Phi }", True), ("T", r"\010", r"\Phi", False),
+    ("PZ", "q", r"\theta", True), ("PZ", "q", "q", False), ("PZ", "S", r"\Sigma", True), ("T", "q", r"\theta", False),
     ("CM", r"\000", r"\theta", True), ("CM", r"\000", r"\phi", True),           # no name, no code: some Greek letter, no more is known
     ("CM", r"\000", "a", False), ("CM", r"\000", "", False), ("CM", r"\000", r"\theta \theta", False),
 ])
@@ -194,6 +199,7 @@ def test_a_large_sign_with_a_name_is_compared(model, font, code, reading, kept):
 @pytest.mark.parametrize("ch, font, counts_for", [
     ("Y", "CMEX10", ""), ("Y", "LMMathExtension10-Regular", ""), ("Y", "txexs", ""), ("Y", "Fourier-Math-Extension", ""),
     ("Y", "TeXGyreTermesMath-Regular", "Y"), ("∑", "TeXGyreTermesMath-Regular", "∑"), ("∑", "CMEX10", "∑"), ("∬", "CambriaMath", "∫∫"),
+    ("Â", "PazoMath", "∑"), ("E", "PazoMathBlackboardBold", "E"), ("•", "PazoMath", "∞"), ("•", "CMSY9", ""),
 ])
 def test_only_a_font_of_large_signs_has_them_under_letters(ch, font, counts_for):
     assert formula_reader._prints(ch, font) == counts_for
@@ -212,8 +218,32 @@ def test_rows_under_each_other_are_one_formula_read_row_by_row(model):
     assert model.formulas(page) == {}
 
 
+def test_what_follows_a_low_index_belongs_to_its_row(model):
+    model.answers = ["Y = D U _ { X } = 0"]                 # like a derivative at a point: ∂ψ|_{η=η₀} = 0
+    page = [*_text(700, 3), *_row(645), ("MI", 7, 237, 636, "X"), ("T", 10, 247, 645, "= 0"), ("T", 10, 270, 645, "(3)"), *_text(610, 3)]
+    assert model.formulas(page) == {0: ["Y=DU_{X}=0"]}
+
+
+def test_the_left_side_a_wide_space_away_belongs_to_its_row(model):
+    model.answers = ["K = X D U"]                            # as eqnarray sets it, the K in a font that says nothing
+    page = [*_text(700, 3), ("T", 10, 187, 645, "K"), ("T", 10, 207, 645, "="), ("MI", 10, 218, 645, "XDU"), *_text(615, 3)]
+    assert model.formulas(page) == {0: ["K=XDU"]}
+
+
+def test_the_label_of_a_drawing_is_no_part_of_the_formula_beside_it(model):
+    model.answers = ["Y = D U"]
+    page = [*_text(700, 3), ("MI", 10, 182, 649, "g"), *_row(645), ("MI", 10, 246, 649, "g"), *_text(615, 3)]
+    assert model.formulas(page) == {0: ["Y=DU"]}
+
+
+def test_a_formula_without_its_left_side_is_not_read(model):
+    model.answers = ["= X D U"]
+    page = [*_text(700, 3), ("T", 10, 150, 645, "K"), ("T", 10, 207, 645, "="), ("MI", 10, 218, 645, "XDU"), *_text(615, 3)]
+    assert model.formulas(page) == {} and not model.pictures
+
+
 def test_a_formula_with_a_row_too_long_for_the_model_is_not_read(model):
-    page = [*_text(700, 3), *_row(645), *_row(632, "X", "DU" * 62, x=100), *_text(600, 3)]
+    page = [*_text(700, 3), *_row(645), *_row(632, "X", "il" * 62, x=72), *_text(600, 3)]
     assert formula_reader._formulas(_pdf(page), 1, lambda: model) == ({}, 1, 0) and not model.pictures
 
 
@@ -308,6 +338,13 @@ def test_the_next_rows_glyphs_are_not_in_a_rows_picture(model):
     margin = 8                                                  # pixels: 3 points at the picture's scale, all but one
     assert first.crop((0, first.height - margin, first.width, first.height)).getextrema()[0] > 250
     assert second.crop((0, 0, second.width, margin)).getextrema()[0] > 250
+
+
+@pytest.mark.parametrize("crop", ["0 480 600 800", "0 449 600 800", "0 0 225 800"])
+def test_a_formula_not_wholly_on_the_visible_part_of_its_page_is_not_read(model, crop):
+    model.answers = ["Y = D U"]
+    page = [*_text(700, 3), *_row(645, x=180), *_text(615, 3), *_text(500, 3), *_row(445, "X", "AB"), *_text(415, 3)]
+    assert model.formulas(page, crop=crop) == {0: ["Y=DU"]} and len(model.pictures) == 1
 
 
 def test_the_time_for_one_pdf_is_limited(model, monkeypatch):

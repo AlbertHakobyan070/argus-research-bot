@@ -65,12 +65,14 @@ _LETTERS = re.compile(r"(?:CM|MT|[TP]X)B?MI|LMMathItalic", re.I)
 _UPRIGHT = re.compile(r"CM(?:R|BX|SS|TI|SL)", re.I)             # text fonts with the capital Greek letters of formulas
 _GREEK = "ΓΔΘΛΞΠΣΥΦΨΩαβγδεζηθικλμνξπρστυφχψωεθπρσφ"             # TeX's codes 0 to 39 in ``_LETTERS``, 0 to 10 in ``_UPRIGHT``
 _NAMELESS = re.compile("[\0\xa1-\xb4\xb6-\xc3↵⇠-⇣⌘⌫✓◆\uf8ff]")     # what older and Mac-made PDFs have for a letter of ``_LETTERS``
-# the signs of other codes, by font: ℓ and a point in the maths italic; CMSY's under TeX's codes, an older PDF's and a Mac's; MSAM's
+# the signs of other codes, by font: ℓ and a point in the maths italic; CMSY's under TeX's codes, an older PDF's and a Mac's; MSAM's;
+# those of mathpazo, which has its Greek where Adobe's Symbol font has it, in a Mac's PDF
 _CODES = [(re.compile(fonts, re.I), dict(zip(codes, signs, strict=True))) for fonts, codes, signs in (
     (_LETTERS.pattern, "`:", "l."),
     ("(?:CM|MT)B?SY|LMMathSymbols", "\2\6\x10\x11\x12\x14\x15\x18\x19\x1a!'()/126?[jkr" "¡£´¸»¼½" "⇠",
      "×±≍≡⊆≤≥∼≈⊂→≃⇐⇒∝∞∈\u0338⊥∪|∥∇" "-×≡≥∼≈⊂" "∼"),
-    ("MSAM", ",6>w", "≜≤≥⋍"))]
+    ("MSAM", ",6>w", "≜≤≥⋍"),
+    ("PazoMath(?!Black)", "abgdezhqJiklmnxpvrsVtufjcywGDQLXPSUFYWÂ•", "αβγδεζηθθικλμνξππρσστυφφχψωΓΔΘΛΞΠΣΥΦΨΩ∑∞"))]
 _NAMES = frozenset("log exp max min arg argmax argmin sup inf lim limsup liminf sin cos tan tanh det dim ker var cov corr diag sign "
                    "sgn rank span prob for and all where otherwise else with subject softmax sigmoid mod gcd such that".split())
 _BULLETS = "•▶►★■◦‣▪●"
@@ -152,7 +154,7 @@ def _glyphs(page) -> list[_Glyph]:
         font = name.raw[:length].decode("utf-8", "replace").strip("\0").split("+")[-1] if length <= len(name) else ""
         maths = bool(_MATHS.search(font))
         prints = _prints(ch, font) if maths or _UPRIGHT.match(font) else _plain(ch)
-        if ch in _BULLETS or ch.isspace() and not prints or pdfium.FPDFText_IsGenerated(text, i):    # the code of φ is a space
+        if (ch in _BULLETS or ch.isspace()) and not prints or pdfium.FPDFText_IsGenerated(text, i):    # φ can have a space's code, ∞ a bullet's
             close()
             continue
         x0, x1, y0, y1, x, base = box
@@ -196,7 +198,8 @@ def _glyphs(page) -> list[_Glyph]:
 
 # --- finding the displayed formulas -----------------------------------------------------------------------------------
 
-_RELATION = re.compile("[=≤≥⩽⩾≲≳<>∼≈∝→⇝≡∈≠⇒⇔≜↦←↔]")
+_COMPARE = tuple("=≤≥⩽⩾≲≳∼≈∝≡∈≠≜")                          # a formula does not begin with one of them
+_RELATION = re.compile(f"[{''.join(_COMPARE)}<>→⇝⇒⇔↦←↔]")
 _LABEL = re.compile(r"\((?:[A-Za-z]|[ivx]+|[A-Z]{0,4}[\d.]+[a-z]?)\)[.:]?")
 
 
@@ -303,6 +306,7 @@ def _displays(glyphs: list[_Glyph]) -> list[list[_Group]]:
     groups = _groups(glyphs, 1.1 * em, 0.45 * em)
     rows = [g for g in groups if g.maths >= 3 and g.prose <= (0.3 if g.worded() else 0.5) * len(g.full)]
     lines = [line for g in groups if g not in rows for line in g.lines(prose=0.3)]
+    bits = sorted((g for g in groups if g not in rows and not g.prose), key=lambda g: g.x0)
 
     def gap(x0: float, x1: float, base: float) -> float:
         """From this baseline to the nearest text line's, above or below."""
@@ -334,6 +338,14 @@ def _displays(glyphs: list[_Glyph]) -> list[list[_Group]]:
             whole[whole.index(left)] = _Group(left.own + between + g.own)
         else:
             whole.append(g)
+    # what stands beside a row on its line, up to a \quad away: the left side in an eqnarray; the "= 0" after
+    # ∂ψ|_{η=η₀}, which is too high above the index to have been joined with it
+    for g in bits:
+        bases = [x.base for x in g.full if x.base is not None]
+        row = next((m for m in whole if max(g.x0 - m.x1, m.x0 - g.x1) <= 1.5 * em
+                    and any(x.base is not None and abs(x.base - base) < 0.1 * em for x in m.full for base in bases)), None)
+        if row:
+            whole[whole.index(row)] = _Group(row.own + g.own)
     whole = [_unlabelled(row, em) for block in whole for row in _rows(block)]
     whole = [row for row in whole if not _LABEL.fullmatch(row.text)]        # a number under its formula
 
@@ -346,7 +358,8 @@ def _displays(glyphs: list[_Glyph]) -> list[list[_Group]]:
             above.append(g)
         elif g in whole:
             formulas.append([g])
-    formulas = [f for f in formulas if any(_RELATION.search(g.text) or sum(bool(x.maths) and (x.prints or x.ch).isalpha() for x in g.own) >= 6 for g in f)]
+    formulas = [f for f in formulas if not f[0].text.startswith(_COMPARE)
+                and any(_RELATION.search(g.text) or sum(bool(x.maths) and (x.prints or x.ch).isalpha() for x in g.own) >= 6 for g in f)]
     # all that stands in a row's place: a sign can be too far from its neighbours to have been joined with them
     return [[_Group([x for x in glyphs if g.x0 <= (x.x0 + x.x1) / 2 <= g.x1 and g.y0 <= (x.y0 + x.y1) / 2 <= g.y1]) for g in f] for f in formulas]
 
@@ -593,8 +606,10 @@ def _formulas(body: bytes, pages: int, load: Callable[[], Any]) -> tuple[dict[in
     for n in range(min(pages, len(pdf))):
         page = pdf[n]
         glyphs = [] if page.get_rotation() else _glyphs(page)
+        left, bottom, right, top = page.get_bbox()              # its visible part: PDFium has the signs outside it, too
         for rows in _displays(glyphs):
-            if any(sum(bool(g.ch) for g in row.own) > _LONG for row in rows):
+            if any(sum(bool(g.ch) for g in row.own) > _LONG or row.x0 < left or row.x1 > right or row.y0 < bottom or row.y1 > top
+                   for row in rows):
                 dropped += 1
                 continue
             if time.monotonic() - start >= _SECONDS:
@@ -658,7 +673,8 @@ def read(body: bytes, pages: int) -> dict[int, list[str]]:
     out, dropped, stopped = json.loads(done.stdout)
     if stopped:
         logger.warning("%s: %d s were over at page %d of %d, the formulas after it are not read", MODEL, _SECONDS, stopped, pages)
-    logger.info("%s: %d formulas read, %d dropped (too long, or read as something else than the page has)", MODEL, sum(map(len, out.values())), dropped)
+    logger.info("%s: %d formulas read, %d dropped (too long, cut off by the page's edge, or read as something else than the page has)",
+                MODEL, sum(map(len, out.values())), dropped)
     return {int(n): formulas for n, formulas in out.items()}
 
 
