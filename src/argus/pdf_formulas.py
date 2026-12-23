@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterator
 from itertools import groupby
 
 import mathra
-from reportlab.lib.colors import toColor
+from reportlab.lib.colors import HexColor
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import FILL_NON_ZERO, Canvas
@@ -25,6 +25,7 @@ from .formulas import PLACEHOLDER, Formula
 
 _SVG = "{http://www.w3.org/2000/svg}"
 _TALLEST = 600                                  # points: less than a page's text column, whatever the formula
+_UNKNOWN = "#c0392b"                            # the engine's red for LaTeX that it does not know
 _NUMBER = re.compile(r"-?[\d.]+(?:e-?\d+)?")
 _BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"      # ReportLab reads an <img>'s source
 # a formula with what must not part from it at the end of a line: "(" before, "th," after
@@ -76,7 +77,7 @@ class Drawn:
             canvas.saveState()
             for turn in turns:
                 canvas.transform(*turn)
-            colour = toColor(fill, self.style.textColor) if fill else self.style.textColor
+            colour = HexColor(fill) if fill == _UNKNOWN else self.style.textColor      # a source's colour may be any text
             canvas.setFillColor(colour)
             canvas.setStrokeColor(colour)
             path = canvas.beginPath()
@@ -84,7 +85,9 @@ class Drawn:
                 if part.tag == _SVG + "use":
                     self._glyph(path, part)
                 elif part.tag == _SVG + "rect":
-                    path.rect(*(float(part.get(k)) for k in ("x", "y", "width", "height")))
+                    box = [float(part.get(k)) for k in ("x", "y", "width", "height")]
+                    if not fill or min(box[2:]) < 200:          # else a coloured ground, thicker than any rule or frame
+                        path.rect(*box)
                 elif part.tag == _SVG + "line":                 # \cancel
                     canvas.setLineWidth(float(part.get("stroke-width")))
                     canvas.line(*(float(part.get(k)) for k in ("x1", "y1", "x2", "y2")))

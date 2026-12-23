@@ -56,7 +56,7 @@ _ENDS_LINE = _GAP + r"|\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]"      # or a list item
 
 
 # words with formulas of their own in a formula: "\text{if $x > 0$}"
-_WORDS = (r"\\(?:text[a-z]*|[mhf]box|(?:rotate|scale|resize|raise|reflect)box)(?:\[[^\[\]$\n]*\]|\{[^{}$\n]*\})*+"
+_WORDS = (r"\\(?:text[a-z]*|[mhf]box|(?:rotate|scale|resize|raise|reflect|f?color)box)(?:\[[^\[\]$\n]*\]|\{[^{}$\n]*\})*+"
           r"\{(?:[^{}$\\\n]|\\.){0,200}+(?:\$(?:[^$\\\n]|\\.){1,200}+\$(?:[^{}$\\\n]|\\.){0,200}+){1,9}+\}")
 
 
@@ -436,6 +436,7 @@ _SPELLED_OUT = ({n: rf"\mathbb{{{n[0]}}}" for n in "E EE R RR N NN Z ZZ Q QQ C C
                    "mbox": r"\text", "textsc": r"\text", "indep": r"\perp", "upmodels": r"\perp", "mathbfcal": r"\mathcal",
                    "nicefrac": r"\frac", "dd": r"\mathrm{d}"})
 _CITES_IN = re.compile(r"(.*?\S)(?:\\[,;: ]|\\q?quad(?![A-Za-z])|~|\s)++((?:\[\d{1,3}\]\s*)+)")
+_COLOUR = r"\s*+(?:\[\w+\]\s*+)?\{[^{}]*\}"                     # after \color: "{red}", "[HTML]{FF0000}"
 
 
 def _spell_out(tex: str) -> str:
@@ -454,7 +455,9 @@ def _clean(body: str) -> tuple[str, str]:
         tex = re.sub(r"(?<!\\)\\\\(?=[A-Za-z]{2}|\|)", r"\\", tex)
     tex = re.sub(r"(?<!\\)\\([\[\]])", r"\1", tex)                  # brackets escaped as in prose
     tex = re.sub(r"\\label\{[^{}]*\}|\\(?:nonumber|notag)(?![A-Za-z])", "", tex)
-    tex = re.sub(r"\\(?:text)?color(?:\[\w+\])?\s*\{[^{}]*\}", "", tex)   # a page's black is no ink for a dark screen
+    tex = re.sub(rf"\\(?:text)?color{_COLOUR}", "", tex)             # a page's black is no ink for a dark screen,
+    tex = re.sub(rf"\\colorbox{_COLOUR}(?=\s*\{{)", r"\\text", tex)     # and its yellow no ground for a light one
+    tex = re.sub(rf"\\fcolorbox{_COLOUR}{_COLOUR}(?=\s*\{{)", r"\\fbox", tex)
     tex = re.sub(r"(\\begin\{array\})\s*\[[tbc]?\]", r"\1", _spell_out(tex))
     tex = _NUMBERED.sub(lambda m: f"\\{m[1]}{{{name}}}" if (name := _ENV_NAMES[m[2]]) else "", tex)
     tex = re.sub(r"^\\displaystyle(?![A-Za-z])\s*", "", " ".join(tex.split())).rstrip("\\ ")     # "\$" would escape

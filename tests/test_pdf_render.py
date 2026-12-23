@@ -407,6 +407,19 @@ def test_a_turned_mirrored_or_circled_sign_is_drawn_whole_in_its_place(sign, tmp
     assert right - left > 0.7 * width and lower - upper > 0.7 * height, "and the box is full"
 
 
+@pytest.mark.parametrize("coloured, plain", [
+    (r"\style{color:(5,5,5)}{1}", "1"), (r"\bbox[shade,5px]{x}", r"\bbox[5px]{x}"),
+    (r"\enclose{circle}[mathcolor=red]{x}", r"\enclose{circle}{x}"), (r"\bbox[2px,border:2px solid red]{x}", r"\bbox[2px,border:2px solid]{x}"),
+])
+def test_a_sources_colours_neither_stop_the_pdf_nor_hide_a_formula(coloured, plain, tmp_path):
+    pdfium = pytest.importorskip("pypdfium2")
+    pages = []
+    for name, tex in {"coloured": coloured, "plain": plain}.items():
+        assert markdown_to_pdf(f"$${tex}$$\n", str(tmp_path / f"{name}.pdf")) == []
+        pages.append(pdfium.PdfDocument(tmp_path / f"{name}.pdf")[0].render(scale=2).to_pil().tobytes())
+    assert pages[0] == pages[1]
+
+
 def test_a_formula_broken_over_lines_keeps_every_symbol(tmp_path):
     def curves(times: int) -> int:
         markdown_to_pdf("$$" + r"\alpha + \beta = " * times + "0$$\n", str(tmp_path / "r.pdf"), title="t")
