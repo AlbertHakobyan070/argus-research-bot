@@ -124,6 +124,8 @@ def _is_formula(tex: str, kind: str) -> bool:
         return True
     if (letters := re.sub(r"^[A-Za-z]\(([A-Za-z]+)\)$", r"\1", tex)).isalpha():        # "x", "OLS", "O(nkd)"
         return len(letters) <= 5
+    if kind != "paren" and re.fullmatch(r"[A-Za-z(]\S*[-+*/|]\S*", tex) and not _PROSE.search(tex):
+        words = [w for w in words if len(w) > 3]                # "YZ/e(X)", "TP/(TP+FP)": a product, a short name
     return (not words and tex[-1] not in ",.;:/|(-+"
             and not (kind == "paren" and re.fullmatch(r"(?:1[89]|20)\d\d", tex)))        # "et al. \(2018\)"
 
@@ -213,8 +215,8 @@ def unmask(text: str, found: list[Formula], write: Callable[[Formula], str] = la
 # --- typed in plain characters: "p_θ(x|z)", "z = μ + σ⊙ε" -----------------------------------------------------------
 
 SIGNS = {c: t + " " * t[-1].isalpha() for c, t in zip(           # in LaTeX; a command ends before the next letter
-    "−’′·⋅×÷±≤≥≠≈∼~∝≡∈∉∞∂∇∑∏∫→←↦⊙⊗⊕∘‖∥∣…⋯µϕϵ∆ℓ", (
-        r"- ' ' \cdot \cdot \times \div \pm \leq \geq \neq \approx \sim \sim \propto \equiv \in \notin \infty \partial \nabla "
+    "−’′·⋅×÷±≤≥≪≫≠≈∼~∝≡∈∉∞∂∇∑∏∫→←↦⊙⊗⊕∘‖∥∣…⋯µϕϵ∆ℓ", (
+        r"- ' ' \cdot \cdot \times \div \pm \leq \geq \ll \gg \neq \approx \sim \sim \propto \equiv \in \notin \infty \partial \nabla "
         r"\sum \prod \int \to \leftarrow \mapsto \odot \otimes \oplus \circ \| \| | \ldots \cdots \mu \phi \epsilon \Delta \ell"
     ).split(), strict=True)}
 SIGNS |= {unicodedata.lookup(f"GREEK {'SMALL' if n.islower() else 'CAPITAL'} LETTER {n.upper().replace('BDA', 'DA')}"):
@@ -248,7 +250,7 @@ _FUNCTIONS = re.compile(rf"(?:{_FUNCTION}{_INDEXED} ?){{0,5}}+")
 _OPERANDS = [re.compile(rf"(?:{_NAME}|{_CALLED}|{_LETTER}|{_LETTERS}|{_NUMBER}{more}){_INDEXED}")
              for more in ("", r"|…|\.{3}|·")]                   # inside brackets also "f(·)" and "(x_1, …, x_n)"
 _APART = [re.compile(                                           # what stands between two operands
-    rf" ?(?:<=|>=|:=|<(?!/?[A-Za-z][^<>\n]{{0,200}}>)|[+=>≤≥≠≈∼∝≡∈∉⊙⊗⊕∘·⋅×÷±/→←↦−]|~(?!~)|{more}) ?[-−]?(?=\S)"
+    rf" ?(?:<=|>=|<<|>>|:=|<(?!/?[A-Za-z][^<>\n]{{0,200}}>)|[+=>≤≥≪≫≠≈∼∝≡∈∉⊙⊗⊕∘·⋅×÷±/→←↦−]|~(?!~)|{more}) ?[-−]?(?=\S)"
     rf"| (?={_FUNCTION}|{_NAME}[_^(\[{_UP}]|d[b-df-hj-np-tv-z](?![A-Za-z]))"
     rf"|(?<!\d) (?={_LETTER}[_^{_UP}{_DOWN}]|[{_GL}](?![\w-]))|(?=[^\d\s(\[])")
     for more in (rf"(?<= )[-*](?= )|(?<! )\*(?={_FACTOR})|-(?=[\d(])|(?<=[\w)\]])\|(?=[\w(])", "[-*]")]
@@ -300,7 +302,8 @@ def _group_end(text: str, pos: int, depth: int, bars: str = "") -> int:
 # what only a formula has: a Greek index, a condition ("p(x|z)"), N(0, 1), a sum — or a relation between symbols
 _SURE = re.compile(rf"[_^](?:\{{[^{{}}]*)?[{_GL}{_FONTS}]|_{_GREEK_WORD}|[NU]\( ?(?:0|[{_GL}]|mu(?!\w)) ?[^,()]?,"
                    rf"|(?:{_LETTER}|{_NAME}){_INDEXED}[(\[](?:[^()\[\]]|\([^()]*\))*[|;‖∥]|[∑∏∫√∇∂⊙⊗∝∈∉‖∥{_FONTS}]")
-_RELATED = re.compile(r"[=≤≥≠≈∼~∝≡<>+·⊙×→]| [-−] ")
+_CODED = re.compile(r"[A-Za-z]{2}_[A-Za-z]{3}\w*[ =][^,;.\n]{0,12}sqrt\(")                       # "max_features=sqrt(p)"
+_RELATED = re.compile(r"[=≤≥≪≫≠≈∼~∝≡<>+·⊙×→]| [-−] ")
 _SYMBOL = re.compile(rf"[{_GL}{_UP}{_DOWN}∞^]|_\w(?![A-Za-z])")
 # what is one in a text that has a formula: an index, a call of one letter; and the Greek letters of its formulas
 _LIKELY = re.compile(rf"[{_UP}{_DOWN}^]|_(?:\{{|\w{{1,2}}(?!\w))|(?<![A-Za-z])(?:[A-Z]_\w|[A-Za-z]['’′]?\((?!n\))|[EPV]\[)"
@@ -314,7 +317,7 @@ _STARTS = re.compile(rf"(?P<kept>{_CODE}|(?:\[[^\[\]\n]*+)?\]\([^)\n]{{0,2000}}+
 _GOES_ON = re.compile(rf"[\w\\^@{{${_INLINE}{_DISPLAY}]|\.\w|,\d")  # "n_gpu_layers", "x_1.py", "θ$_0$", "0,05"
 _MARKED = re.compile(r"[^\s*'’]{1,12}[*'’](?= ?[=<>≤≥≠≈∼~∝≡∈∉]|[(\[_^])")                    # "*β* = 0.4", "'β' = 2"
 _HEADLINE = re.compile("[\U0001d400-\U0001d433\U0001d5a0-\U0001d6a3]{3}")                       # 𝗛𝗼𝘄 𝘁𝗼
-_HINT = re.compile(rf"[{_GL}{_FONTS}{_UP}{_DOWN}∑∏∫√∇∂∝∈⊙⊗‖∥∞]|\|\||[A-Za-z][_^]|(?<![A-Za-z])[A-Za-z][(\[]")
+_HINT = re.compile(rf"[{_GL}{_FONTS}{_UP}{_DOWN}∑∏∫√∇∂∝∈⊙⊗‖∥∞]|\|\||[A-Za-z][_^]|(?<![A-Za-z])(?:[A-Za-z]|sqrt)[(\[]")
 
 
 def _typed(masked: str, found: list[Formula]) -> str:
@@ -366,7 +369,8 @@ def _runs(text: str) -> list[tuple[int, int, bool]]:
         mark, line = text[end - 1], text.rfind("\n", 0, pos) + 1                        # *θ*, 'the θ'
         end -= mark in "*'" and bool(re.compile(rf"(?<![\w\\{mark}])\{mark}(?=[^\s{mark}])").search(text, max(line, pos - 300), pos + 1))
         run, number = text[pos:end], re.search(r"\d ?$", text[max(0, pos - 2):pos])
-        sure = bool(_SURE.search(run) or _RELATED.search(run) and _SYMBOL.search(run))
+        sure = bool(_SURE.search(run) or _RELATED.search(run) and _SYMBOL.search(run)
+                    or "sqrt(" in run and not _CODED.search(text, max(line, pos - 40), end))
         unit = _UNIT.match(run)
         if ((sure or not number and not re.match(rf"-[A-Za-z{_GL}]", text[end:end + 2])                                  # β-VAE
              and re.search(rf"[{_GL}]|{_LIKELY.pattern}", run)) and not _WORDS.search(run)
@@ -398,7 +402,8 @@ def _typeset(run: str) -> str:
         return f"{m[1]}{{{m[2] if m[2][1:-1].isalnum() else m[2][1:-1]}}}"
     tex = re.sub(r"\\([_*])", r"\1", run).replace(r"\|\|", "‖").replace("||", "‖")
     tex = tex.replace(r"\|", "‖" if re.search(r"KL|D[_({]", tex) and not re.search("[‖∥]", tex) else "|")    # else an escaped "|"
-    tex = tex.replace("<=", "≤").replace(">=", "≥").replace("...", "…")
+    tex = tex.replace("<=", "≤").replace(">=", "≥").replace("<<", "≪").replace(">>", "≫").replace("...", "…")
+    tex = re.sub(r"(?<![A-Za-z])sqrt(?=\()", "√", tex)
     tex = re.sub(r"(?<![\w(\[,.])[1-9]\d{0,2}(?:,\d{3})+(?!\d)", lambda m: m[0].replace(",", "{,}"), tex)
     tex = re.sub(r"(?<![\w.])(\d+(?:\.\d+)?)[eE]([-−]?)\+?0*(\d+)(?![\w.])", r"\1 × 10^{\2\3}", tex)
     tex = re.sub("[¼½¾⅓⅔]", lambda m: r"\frac{%s}{%s}" % tuple(plain(m).split("\u2044")), tex)
@@ -416,7 +421,7 @@ def _typeset(run: str) -> str:
     tex = re.sub(r"√ ?(?:\(((?:[^()]|\([^()]*\))*)\)|((?:\\\w+\{\w\}|\d+|\w)(?:[_^]\{[^{}]*\})*))", r"\\sqrt{\1\2}", tex)
     tex = re.sub(rf"(?<![A-Za-z\\]){_GREEK_WORD}", r"\\\g<0>" + "\0", tex)
     tex = re.sub(r"(?<![A-Za-z\\])arg ?(max|min)(?![A-Za-z])", r"\\arg\\\1" + "\0", tex)
-    tex = re.sub(r"(?<![A-Za-z\\{])(?!d[a-z](?![A-Za-z])|[a-z][A-Z]_|[A-Z]{2}\^)[A-Za-z]{2,}(?![A-Za-z}])",
+    tex = re.sub(r"(?:(?<![A-Za-z\\{])|(?<=\\sqrt\{))(?!d[a-z](?![A-Za-z])|[a-z][A-Z]_|[A-Z]{2}\^)[A-Za-z]{2,}(?![A-Za-z}])",
                  lambda m: f"\\{m[0]}\0" if m[0] in _FUNCTION_WORDS else rf"\operatorname{{{m[0]}}}", tex)
     tex = "".join(c if c == " " else SIGNS.get(c, c).replace(" ", "\0") for c in tex.replace("*}", "\1").replace("*", "⋅"))
     tex = re.sub(r"(?<!\\)%", r"\\%", tex.replace("\1", "*}"))

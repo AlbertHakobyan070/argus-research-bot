@@ -36,6 +36,11 @@ def test_a_product_of_letters_in_a_call_is_a_formula():
     assert [f.tex for f in mask(text)[1]] == ["O(nkd)", "O(nmr)"]
 
 
+def test_letters_side_by_side_in_a_ratio_are_a_formula():
+    text = "The $YZ/e(X)$ estimator, a precision of $TP/(TP+FP)$, an accuracy of $(TP+TN)/n$ and\n\n$$RSS/(n-p)$$"
+    assert [f.tex for f in mask(text)[1]] == ["YZ/e(X)", "TP/(TP+FP)", "(TP+TN)/n", "RSS/(n-p)"]
+
+
 @pytest.mark.parametrize("raw, want", [
     (r"converge faster than \sqrt{n} [9].", r"converge faster than $\sqrt{n}$ [9]."),
     (r"the space \mathbb{R}^{d} is", r"the space $\mathbb{R}^{d}$ is"),
@@ -58,6 +63,10 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
     ("P(X|z;θ)=N(X|f(z;θ),σ²I), which allows", r"$P(X|z;\theta)=N(X|f(z;\theta),\sigma^2 I)$, which allows"),
     ("so p_θ(x) = ∫ p_θ(x|z)p(z)dz has no", r"so $p_\theta(x) = \int p_\theta(x|z)p(z)dz$ has no"),
     ("where q_theta(z|x_i) and mu_theta(z) are", r"where $q_\theta(z|x_i)$ and $\mu_\theta(z)$ are"),
+    ("the condition s_pi * s_r << sqrt(n)/log p, weaker than (s^g)^2 + (s^m)^2 ≪ n, holds",
+     r"the condition $s_\pi \cdot s_r \ll \sqrt{n}/\log p$, weaker than $(s^g)^2 + (s^m)^2 \ll n$, holds"),
+    ("at rate 1/sqrt(n), so sqrt(n)-consistent, with sqrt(log(1/r_n)) >> 1",
+     r"at rate $1/\sqrt{n}$, so $\sqrt{n}$-consistent, with $\sqrt{\log(1/r_n)} \gg 1$"),
     ("the model y = Xβ + ε and R² = 0.93", r"the model $y = X\beta + \epsilon$ and $R^2 = 0.93$"),
     ("returns G_t = ∑_{k=0}^∞ γ^k r_{t+k+1} (discounted)", r"returns $G_t = \sum_{k=0}^\infty \gamma^k r_{t+k+1}$ (discounted)"),
     ("θ̂ = argmin_θ ‖y − Xθ‖₂² / √n", r"$$\hat{\theta} = \arg\min_\theta \|y - X\theta\|_2^2 / \sqrt{n}$$"),
@@ -206,6 +215,8 @@ def test_a_multi_line_formula_in_a_quote_or_list_loses_the_line_prefix():
     "Rates $~~_59943_**BCH**04:49~~$~~_210_ of the day",
     "The $user_id or the US$ 5 fee, the $org_id, rates $~~5, the $file_name variable, $(pwd) and $ alone",
     "echo $$ > run.pid; kill $$",
+    "Set max_features=sqrt(p) or max_features = sqrt(n), call np.sqrt(x) and sqrt(), cout << x, 1 << 20, run >> log.txt",
+    "The US$/EUR$ rate, $AND/OR$, $home/dir$, echo $(pwd)$HOME, $5M/yr$ and \\(yes/no\\) or \\(Fig.2\\) stay.",
     "fit = Model$new(x_1, y)\nprint(fit$coef)\nprint(fit$std_err)\nsummary(fit)$r_squared",
     "$train_ids\n  - 6\n  - 13\n  - $x",
     "$$ and $$$ mark cheap and dear places",
