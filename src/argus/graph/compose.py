@@ -508,15 +508,16 @@ def _flat_body(text: str) -> tuple[str, list[int]]:
     footnote definitions (and their ids), at least as long as a section's and
     no JSON object — bare, or behind a leading ```json fence line, closed or
     not (either is retried, then the role raises)."""
-    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(strip_fences(text))))
+    reply = strip_fences(text)
+    obj = strip_footnote_definitions(reply)[0].strip()      # as it came: written anew, a formula or [1, 2] in it is no JSON
+    if fence := _JSON_FENCE.match(obj):         # strip_fences keeps a fence it finds no match for
+        obj = re.sub(r"\n[ \t]*```[ \t]*\Z", "", obj[fence.end():]).strip()
+    if obj.startswith("{") and _json_object(obj):
+        raise ValueError("a JSON object is no report body")
+    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(reply)))
     md = md.strip()
     if len(md) < _MIN_CHARS:
         raise ValueError(f"a {len(md)}-char reply is no report body (at least {_MIN_CHARS})")
-    obj = md
-    if fence := _JSON_FENCE.match(md):          # strip_fences keeps a fence it finds no match for
-        obj = re.sub(r"\n[ \t]*```[ \t]*\Z", "", md[fence.end():]).strip()
-    if obj.startswith("{") and _json_object(obj):
-        raise ValueError("a JSON object is no report body")
     return md, defs
 
 

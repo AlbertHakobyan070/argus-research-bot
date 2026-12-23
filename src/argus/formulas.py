@@ -55,9 +55,14 @@ _GAP = r"\n[ \t\r>]*\n"                                         # a blank line, 
 _ENDS_LINE = _GAP + r"|\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]"      # or a list item: a formula in a line ends there
 
 
+# words with formulas of their own in a formula: "\text{if $x > 0$}"
+_WORDS = (r"\\(?:text[a-z]*|[mhf]box|(?:rotate|scale|resize|raise|reflect)box)(?:\[[^\[\]$\n]*\]|\{[^{}$\n]*\})*+"
+          r"\{(?:[^{}$\\\n]|\\.){0,200}+(?:\$(?:[^$\\\n]|\\.){1,200}+\$(?:[^{}$\\\n]|\\.){0,200}+){1,9}+\}")
+
+
 def _body(never: str = _GAP) -> str:
-    """What stands between two delimiters: no "$", no blank line and nothing of ``never`` in it."""
-    return rf"(?:(?!{never})(?:[^$\\]|\\.)){{1,{_LONGEST}}}?"
+    """What stands between two delimiters: no "$" but in ``_WORDS``, no blank line and nothing of ``never`` in it."""
+    return rf"(?:(?!{never})(?>{_WORDS}|[^$\\]|\\.)){{1,{_LONGEST}}}?"
 
 
 _END_PAD = r"(?<![^\\]\s)\s*+"                                  # any space before a closing delimiter ("\ " is LaTeX's)
@@ -168,13 +173,15 @@ def mask(md: str) -> tuple[str, list[Formula]]:
                 end += 1
             out.append(prose("".join(lines[k:end])))
         else:
+            body = None
             if fence := re.match(r" {0,3}(`{3,}|~{3,})", lines[k]):
                 close = re.compile(rf" {{0,3}}{fence[1][0]}{{{len(fence[1])},}}\s*")
                 while end < len(lines) and code[end] and not close.fullmatch(lines[end]):
                     end += 1
-                end = min(end + 1, len(lines))
+                if end < len(lines):                            # else nothing closes it: no formula
+                    end += 1
+                    body = _fenced(lines[k:end])
             block = "".join(lines[k:end])
-            body = _fenced(lines[k:end])
             newline = "\n" if block.endswith("\n") else ""
             out.append(block if body is None else put(body, True, block.removesuffix("\n")) + newline)
         k = end

@@ -149,6 +149,7 @@ def test_an_attribute_keeps_its_text():
 def test_a_page_quote_keeps_its_text_and_marks_its_formulas():
     assert render.with_formulas("From <b> $5 & \\(x_1\\)") == 'From &lt;b&gt; $5 &amp; <span class="tex">x_1</span>'
     assert render.with_formulas("From $5 to $7 & `$x_1$`") is None, "nothing to draw"
+    assert render.with_formulas(r"as \(L_1 [3][4]\) & later") == 'as <span class="tex">L_1</span> [3][4] &amp; later'
 
 
 def test_the_console_draws_with_the_vendored_katex():

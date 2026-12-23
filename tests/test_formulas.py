@@ -123,6 +123,18 @@ def test_a_formula_inside_its_line_touches_no_other_dollar(raw, want):
     assert fmt(raw) == want
 
 
+@pytest.mark.parametrize("raw", [
+    r"$$f(x) = \begin{cases} 1 & \text{if $x > 0$ or $y \in \{1, 2\}$} \\ 0 & \text{else} \end{cases}$$",
+    r"$$Y \mathrel{\rotatebox[origin=c]{90}{$\models$}} D$$", r"so $Y \mathrel{\text{\scalebox{1.07}{$\perp$}}} D$ holds",
+])
+def test_a_formula_goes_on_after_the_dollars_in_its_words(raw):
+    masked, [formula] = mask(raw)
+    assert formula.raw in raw and "$" not in masked
+    assert fmt(raw) == raw
+    assert fmt(r"\[a = b \text{ if $x > 0$}\]") == r"$$a = b \text{ if $x > 0$}$$"
+    assert [f.tex for f in mask(r"from $\text{\$5}$ to $\text{\$6}$")[1]] == [r"\text{\$5}", r"\text{\$6}"]
+
+
 def test_numbered_environments_become_the_ones_every_renderer_draws():
     assert fmt("\\begin{align}\na &= b \\nonumber \\\\\nc &= d\n\\end{align}") == (
         r"$$\begin{aligned} a &= b \\ c &= d \end{aligned}$$")
@@ -183,6 +195,7 @@ def test_a_multi_line_formula_in_a_quote_or_list_loses_the_line_prefix():
     "```python\nprice = \"$x_1$\"\n```",
     "```latex\n\\documentclass{article}\n\\begin{document}$x$\\end{document}\n```",
     "```markdown\n```math\nx^2\n```",
+    "```math\nx = 1\ny = 2", "```math\nx = 1\ny = 2\n", "Text\n\n~~~latex\n$$x = \\beta$$\nand more", "````math\nx = 1\n```", "```math",     # never closed
     "    indented = '$x_1$'",
     "[a link](https://x.org/$a_1$/b) and https://x.org/$a_1$",
     "Path C:\\temp\\new, \\Assets\\Argus\\text\\ and regex \\d+ \\w, \\citep raptor2024, C:\\beta",
@@ -238,6 +251,7 @@ def test_space_inside_the_delimiters_of_a_formula(raw, want):
     "$$" + " " * 20_000 + "x", "\\[" + " " * 20_000 + "x", "$$x" + " " * 20_000 + "y", "$a^2$" + " " * 20_000 + "y $a^2$",
     "\\[" * 10_000, "\\\\(" * 10_000, "\\(\\[" * 5_000, "](" * 10_000, "\\[1\\] " * 3_000, "$ " * 10_000 + "\\alpha",
     "\\alpha + (foo bar) + " * 1_000, "$x_1" + "~" * 20_000 + "$",
+    "$\\text{$a$ " * 2_000, "$x_1 \\text{$a" * 2_000, "$" + "\\text{a" * 4_000, "$" + "\\text{$a$}" * 2_000 + "\n\n" + "$ \\mbox{a $" * 2_000,
     *("θ_0 = 1 " + s * (20_000 // len(s)) for s in ("](θ", "[θ](", "p(x|", "KL(q||", "E[", "‖", "|", "√(", "θ*", "Σ_k (", "·|", "|x|", "‖θ", "x* ", "x^((a)"))],
     ids=lambda text: repr(text[:14]))
 def test_no_text_takes_long(text):

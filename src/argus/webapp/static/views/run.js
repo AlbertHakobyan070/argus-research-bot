@@ -535,7 +535,7 @@ async function showCite(s, cite) {
   placeCite(p, cite);
   s.cite = cite;
   try {
-    if (await drawFormulas(p) && s.cite === cite) placeCite(p, cite);      // drawn, they take another height
+    if (await drawFormulas(p) && !s.stopped && s.cite === cite) placeCite(p, cite);      // drawn, they take another height
   } catch (e) { showProblem(s.notice, e); }
 }
 

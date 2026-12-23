@@ -713,8 +713,12 @@ def test_a_too_short_flat_reply_is_retried_for_markdown_never_json(monkeypatch):
     assert out["sections"][0]["md"] == body, "the body is the markdown, never a JSON object"
 
 
-def test_a_json_reply_is_never_the_flat_body(monkeypatch):                          # re-review probe (item 20)
-    replies = iter(["", '{"report": "X is true, as the source states it plainly [1]. More text here."}'])
+@pytest.mark.parametrize("reply", [
+    '{"report": "X is true, as the source states it plainly [1]. More text here."}',
+    '{"report": "The bound is $$a=b$$ and holds, as the source states it plainly [1]."}',             # set on a line of its own,
+    '{"report": "X is true, as the source states it plainly [1]. More.", "sources": [1, 2]}'])        # or as [1][2], it is no JSON
+def test_a_json_reply_is_never_the_flat_body(monkeypatch, reply):                   # re-review probe (item 20)
+    replies = iter(["", reply])
     seen = fake_llm(monkeypatch, lambda system, human: next(replies) if system.startswith(FLAT_SYSTEM)
                     else pytest.fail("no extraction without a body"))
     with pytest.raises(llm.EngineError, match="unparseable"):
