@@ -393,6 +393,9 @@ def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
     draw (``markdown_to_pdf``); a failure is raised, and leaves the file it concerns whole.
     """
     md_path, pdf_path = folder / "report.md", folder / "report.pdf"
+    for path in (md_path, pdf_path):
+        if path.is_symlink():           # it may lead out of the folder that the caller has checked
+            raise RuntimeError(f"{path.name} is a link to another file")
     if not md_path.exists():
         return []
     saved = md_path.read_bytes()

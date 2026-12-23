@@ -194,6 +194,16 @@ def test_a_failed_render_leaves_the_old_pdf_whole(tmp_path, monkeypatch):
     assert after["report.md"][0] == NEW.replace("\n", "\r\n").encode(), "report.md has its formulas all the same"
 
 
+@pytest.mark.parametrize("linked", ["report.md", "report.pdf"])
+def test_a_report_file_that_is_a_link_is_left_alone(tmp_path, monkeypatch, drawn, linked):
+    """It may lead out of the folder that the caller has checked."""
+    before = _files(_saved(tmp_path, OLD))
+    monkeypatch.setattr(Path, "is_symlink", lambda path: path.name == linked)     # a real one needs rights on Windows
+    with pytest.raises(RuntimeError, match=f"{linked} is a link to another file"):
+        tools.refresh_report(tmp_path, title=TOPIC)
+    assert _files(tmp_path) == before and drawn == []
+
+
 @pytest.mark.parametrize("held", ["report.md", "report.pdf"])
 def test_a_file_another_program_holds_is_named(tmp_path, monkeypatch, held):
     def replace(src, dst, _replace=os.replace):
