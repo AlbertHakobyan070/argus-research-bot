@@ -43,6 +43,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -440,6 +441,7 @@ _BLOCKQUOTE = re.compile(r"^[ \t]*(?:>[ \t]?)+", re.M)    # blockquote markers a
 # word ("50m", "2nd", "10x"), so "$50" ≠ "$50M" — a decimal too, never split at its separator: "2.5ghz"
 # (atomic groups: a number that a letter follows never backtracks into a shorter one, so "at 2" ≠ "at 2.5GHz")
 _TOKEN = re.compile(r"(?<!\w)[-+]?(?>\d+(?:[.,:]\d+)*)%?(?!\w)|(?>\d+(?:[.,:]\d+)*)\w+|[<>≤≥≠±=]|\w+")
+_MATH_TOKEN = re.compile(r"[-+<>≤≥≠±=]|\d+(?:[.,:]\d+)*|[^\W\d_]+")      # a formula's: every sign one of its own, + and - too
 _NEGATORS = frozenset("not never cannot cant dont doesnt isnt arent wasnt werent wont wouldnt shouldnt "
                       "couldnt didnt hasnt havent hadnt aint mustnt neednt mightnt shant oughtnt without"
                       .split())                           # the fold deletes apostrophes: don't → dont
@@ -448,7 +450,7 @@ _SEGMENT_GAP = 3000          # chars from one ellipsis segment's end to the next
 _MAX_SEGMENTS = 8            # a quote with more ellipsis segments never verifies (bounds the occurrence scan)
 
 
-def _words(text: str) -> str:
+def _words(text: str, token: re.Pattern[str] = _TOKEN) -> str:
     """``text`` normalised — a formula's letters and signs by their LaTeX names
     (``formulas.fold``), ``<=`` ``>=`` ``!=`` as ``≤`` ``≥`` ``≠`` (before the markers, so a
     ``>=`` opening a line is no blockquote marker), markdown links and images
@@ -457,14 +459,37 @@ def _words(text: str) -> str:
     each and after the last. A ``>`` anywhere else stays a symbol token."""
     text = _MD_LINK.sub(r"\1", _FOOTNOTE.sub("", fold(text).replace("<=", "≤").replace(">=", "≥").replace("!=", "≠")))
     text = _LIST_MARKER.sub("", _BLOCKQUOTE.sub("", text))    # blockquote markers first: "> 1. x" is a list item
-    return " " + "".join(t + " " for t in _TOKEN.findall(text.translate(_QUOTE_FOLD).lower()))
+    return " " + "".join(t + " " for t in token.findall(text.translate(_QUOTE_FOLD).lower()))
+
+
+def _formula_words(text: str) -> str:
+    """``_words`` for comparing formulas: ``+``, ``-`` and primes count too, wherever they stand."""
+    return _words(re.sub(r"['’′]|\\prime(?![A-Za-z])", " prime ", text), _MATH_TOKEN)
 
 
 class QuoteIndex:
-    """One document's normalised tokens (``_words``), built once per document."""
+    """One document's normalised tokens (``_words``), built once per document; what its
+    formulas are compared by is made when the first one is claimed."""
 
     def __init__(self, text: str):
-        self.words = _words(text or "")
+        self.text = text or ""
+        self.words = _words(self.text)
+
+    @cached_property
+    def formula_words(self) -> str:
+        return _formula_words(unlabelled(self.text))
+
+    @cached_property
+    def chains(self) -> list[tuple[str, set[str]]]:
+        """The document's formulas (``_chains``), shortest first, each with its steps."""
+        return [(c, set().union(*map(_steps, {c, unlabelled(c)})))
+                for c in sorted(dict.fromkeys(_chains(self.text)), key=len)]
+
+    @cached_property
+    def formulas(self) -> list[tuple[str, str]]:
+        """The same and the blocks of lines they stand in, each with its words."""
+        texts = [_in_text(f.tex)[1:-1] for f in mask(self.text)[1]] + [c for c, _ in self.chains]
+        return [(t, _formula_words(unlabelled(t))) for t in sorted(dict.fromkeys(texts), key=len)]
 
 
 def quote_verified(quote: str, idx: QuoteIndex) -> bool | None:
@@ -475,7 +500,8 @@ def quote_verified(quote: str, idx: QuoteIndex) -> bool | None:
     negation off); an ellipsis (``...`` / ``…``) splits it into at most
     ``_MAX_SEGMENTS`` segments that must each occur so, in order, each one's first
     character at most ``_SEGMENT_GAP`` chars (of the normalised document) after the
-    previous one's end. A substituted, added or dropped word, number or symbol fails."""
+    previous one's end. A substituted, added or dropped word, number or symbol fails,
+    and in the quote's formulas a ``+``, ``-`` or prime as well."""
     segments = [w for w in (_words(part) for part in _ELLIPSIS.split(quote or "")) if w != " "]
     if not segments:
         return None
@@ -495,7 +521,8 @@ def quote_verified(quote: str, idx: QuoteIndex) -> bool | None:
         if not starts:
             return False
         ends = [s + len(seg) - 1 for s in starts]     # the trailing space, where the next segment may start
-    return True
+    formulas = (part for f in mask(quote)[1] for part in _ELLIPSIS.split(unlabelled(f.tex)) if _formula_words(part) != " ")
+    return all(_in_any_spacing(part).search(idx.formula_words) for part in formulas)
 
 
 # ---------------------------------------------------------------------------
@@ -592,38 +619,72 @@ def _in_text(tex: str) -> str:
 
 def _formula_claim(f: dict) -> dict | None:
     """One of a reply's formulas as a claim: what it is, then the formula, whatever
-    delimiters it came with. The formula is its own quote unless the model typeset
-    it from plain characters. None for no formula."""
+    delimiters it came with, and the place it was copied from. None for no formula."""
     tex = " ".join(re.sub(r"\$|(?<!\\)\\[][()]", " ", str(f.get("latex") or "")).split())
     found = mask(f"$${tex}$$")[1]
     if not found:
         return None
-    formula, quote = _in_text(found[0].tex), str(f.get("quote") or "").strip()
+    formula = _in_text(found[0].tex)
     says = clip(str(f.get("says") or "").strip().rstrip(".:"), 400) or "Formula"
-    return {"text": f"{says}: {formula}", "quote": formula if not quote or "\\" in quote else quote, "confidence": "high"}
+    return {"text": f"{says}: {formula}", "quote": str(f.get("quote") or "").strip() or formula, "formula": formula,
+            "confidence": "high"}
 
 
-def _own_formula(formula: str, text: str) -> str:
-    """A formula that ``text`` does not have word for word, as it has it, "" for none. A model
-    leaves out the labels of its braces, puts two formulas in one with a ``\\quad`` between
-    them, leaves out steps (``a = c`` for the page's ``a = b = c``) or changes their order."""
-    plain, chains = QuoteIndex(unlabelled(text)), sorted(_chains(text), key=len)
-    parts = [p for p in re.split(r"\\q?quad(?![A-Za-z])", formula[1:-1]) if p.strip()]
-    if len(parts) > _MAX_SEGMENTS or any(p.count("{") != p.count("}") or r"\begin" in p for p in parts):
+def _steps(tex: str) -> set[str]:
+    """What stands between a formula's relation signs, and those signs."""
+    words = _formula_words(tex)
+    return {"".join(step.split()) for step in _RELATION.split(words)} | {*_RELATION.findall(words)}
+
+
+def _in_any_spacing(tex: str, whole: bool = False) -> re.Pattern[str]:
+    """Finds a formula among ``_formula_words``, wherever its spaces stand; one without words nowhere,
+    and a ``whole`` equation not where a term before or after it belongs to it as well."""
+    words = _formula_words(tex)
+    find = " " + " ?".join(map(re.escape, "".join(words.split()))) + " "
+    return re.compile(rf"(?<! [-+±]){find}(?![-+±])" if whole and _RELATION.search(words) else find)
+
+
+def _own_formula(formula: str, quote: str, idx: QuoteIndex) -> str:
+    """``formula`` as the document has it, "" for one that it does not have. Notation and spacing are
+    free: then it stays as it is. A model also leaves out the labels of the braces, puts two formulas
+    in one with a space between them, leaves out steps (``a = c`` for the page's ``a = b = c``) or
+    changes their order: then the document's own takes its place. The last resort is the document's
+    formula that holds ``quote``, the place the model copied it from before it tidied it up."""
+    parts = [p.strip() for p in re.split(r"\\q?quad(?![A-Za-z])|(?<=,)\s*\\[;, ]", formula[1:-1]) if p.strip()]
+    if len(parts) > _MAX_SEGMENTS or any(p.count(a) != p.count(b) or r"\begin" in p for p in parts for a, b in ("{}", "()")):
         parts = [formula[1:-1]]                                 # a space inside a formula, not between two
 
-    def steps(tex: str) -> set[str]:
-        return {*_RELATION.split(words := _words(tex)), *_RELATION.findall(words)}
-
     def own(part: str) -> str:
-        if quote_verified(part, plain) or quote_verified(
-                re.sub(r"\\(?:int|sum|prod)(?![A-Za-z])", lambda m: _IN_PDF[m[0]], part), plain):
+        bare = re.sub(r"^\\text\{[^{}]*\}", "", part)          # "where"
+        in_pdf = re.sub(r"\\(?:int|sum|prod)(?![A-Za-z])", lambda m: _IN_PDF[m[0]], bare)
+        if any(_in_any_spacing(p, whole=True).search(idx.formula_words) for p in (part, bare, in_pdf)):
             return part
-        wanted = steps(part)
-        return next((c for c in chains if wanted <= steps(c) | steps(unlabelled(c))), "")
+        wanted = _steps(part)
+        return next((c for c, steps in idx.chains if wanted <= steps), "")
 
     owned = [own(p) for p in parts]
-    return "$" + r"\quad".join(owned) + "$" if all(owned) else ""
+    if all(owned):
+        return "$" + r" \quad ".join(owned) + "$"
+    copied = unlabelled(max((f.tex for f in mask(quote)[1]), key=len, default=quote))
+    if not _RELATION.search(_formula_words(copied)):            # a symbol, not a formula
+        return ""
+    place = _in_any_spacing(copied)
+    return next((f"${tex}$" for tex, words in idx.formulas if place.search(words)), "")
+
+
+def _in_block(tex: str) -> list[str]:
+    """The formulas in one block of aligned lines: a line with a left side of its own begins the next."""
+    block = re.fullmatch(r"\s*\\begin\{(aligned|align\*?|split|gathered)\}(.*)\\end\{\1\}\s*", tex, re.S)
+    if not block or r"\begin" in block[2]:                       # one formula, or a block with a matrix or cases in it
+        return [tex]
+    formulas: list[str] = []
+    for line in re.split(r"\\\\(?:[ ]*\[[^\]\n]*\])?", block[2]):
+        first, *more = _RELATION.split(_formula_words(line))
+        if formulas and (not more or not first.strip() or first.split()[0] in "+-"):
+            formulas[-1] += r"\\" + line
+        else:
+            formulas.append(line)
+    return [rf"\begin{{{block[1]}}} {f.strip()} \end{{{block[1]}}}" for f in formulas] if len(formulas) > 1 else [tex]
 
 
 def _chains(text: str) -> list[str]:
@@ -635,16 +696,17 @@ def _chains(text: str) -> list[str]:
     for m in PLACEHOLDER.finditer(masked):
         if int(m[1]) >= len(found):                             # the text's own private-use characters
             continue
-        own, apart = _in_text(found[int(m[1])].tex)[1:-1], masked[end:m.start()]
-        first, *more = _RELATION.split(_words(own))
-        goes_on = bool(more) and not first.strip()
-        if chains and (open_end or goes_on) and re.fullmatch(r"\s*(?:\(\d+[a-z]?\)\s*)?", apart):
-            if open_end and goes_on:                            # the sign at the line's end, and again on the next
-                chains[-1][-1] = re.sub(r"(?:\\[A-Za-z]+|[^\w\s{}\\])\s*$", "", chains[-1][-1]).rstrip()
-            chains[-1].append(own)
-        else:
-            chains.append([own])
-        end, open_end = m.end(), bool(more) and not more[-1].strip()
+        apart, end = masked[end:m.start()], m.end()
+        for own in _in_block(_in_text(found[int(m[1])].tex)[1:-1]):
+            first, *more = _RELATION.split(_words(own))
+            goes_on = bool(more) and not first.strip()
+            if chains and (open_end or goes_on) and re.fullmatch(r"\s*(?:\(\d+[a-z]?\)\s*)?", apart):
+                if open_end and goes_on:                        # the sign at the line's end, and again on the next
+                    chains[-1][-1] = re.sub(r"(?:\\[A-Za-z]+|[^\w\s{}\\])\s*$", "", chains[-1][-1]).rstrip()
+                chains[-1].append(own)
+            else:
+                chains.append([own])
+            open_end, apart = bool(more) and not more[-1].strip(), ""
     return [" ".join(chain) for chain in chains]
 
 
@@ -661,7 +723,7 @@ def _digest_reply(text: str) -> dict:
             continue
         conf = c.get("confidence") if c.get("confidence") in ("high", "medium", "low") else "medium"
         claims.append({"text": clip(autoformat(str(c["text"])), 500), "quote": clip(str(c.get("quote") or ""), 250),
-                       "confidence": conf})
+                       "formula": c.get("formula") or "", "confidence": conf})
     try:
         relevance = max(0, min(5, int(data.get("relevance", 0))))
     except (TypeError, ValueError):
@@ -671,6 +733,17 @@ def _digest_reply(text: str) -> dict:
     return {"relevance": relevance, "claims": claims,
             "stance": stance if stance in ("supports", "mixed", "contradicts", "background") else "background",
             "source_type": source_type if source_type in SOURCE_TYPES else "other"}
+
+
+def _verified(claim: dict, idx: QuoteIndex) -> dict:
+    """A claim with ``quote_verified``. A formula (the claim's ``formula``, or its whole quote) is looked
+    for itself, and stands as the document has it. One that the document has in plain characters only,
+    typeset by the model, rests on their quote."""
+    c, quote = {k: v for k, v in claim.items() if k != "formula"}, claim["quote"]
+    formula = claim.get("formula") or (quote if re.fullmatch(r"\$[^$]+\$", quote) else "")
+    if formula and (own := _own_formula(formula, quote, idx)):
+        return {**c, "text": c["text"].replace(formula, own), "quote": own, "quote_verified": True}
+    return {**c, "quote_verified": False if formula and "\\" in quote else quote_verified(quote, idx)}
 
 
 def digest_one(item: dict, source_id: int, brief: ResearchBrief, user_request: str, *,
@@ -729,10 +802,7 @@ def digest_one(item: dict, source_id: int, brief: ResearchBrief, user_request: s
             key = " ".join(c["text"].lower().split())
             if key not in seen:
                 seen.add(key)
-                ok, quote = quote_verified(c["quote"], idx), c["quote"]
-                if ok is False and quote[0] == "$" and quote in c["text"] and (own := _own_formula(quote, text)):
-                    c, ok = {**c, "text": c["text"].replace(quote, own), "quote": own}, True
-                claims.append({**c, "quote_verified": ok})
+                claims.append(_verified(c, idx))
     note = EvidenceNote(
         source_id=source_id, source_url=url, title=item.get("title", ""), sub_qs=tags,
         relevance=best["relevance"], stance=best["stance"], claims=claims, source_type=best["source_type"],

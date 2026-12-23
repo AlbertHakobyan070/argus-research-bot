@@ -17,6 +17,7 @@ import time
 
 import pytest
 
+from argus.formulas import SIGNS
 from argus.graph.research import QuoteIndex, _digest_reply, quote_verified
 
 
@@ -224,7 +225,7 @@ FORMULAS = QuoteIndex(
     r"The variance is \(\sigma^{2}=\frac{\mathbb{E}[m(W,\eta_{0})]}{n^{-1/2}} \tag{2.10}\) where m is the moment. "
     r"Under the bound $\displaystyle \delta_{\mu}^{\mathrm{appr}}\cdot\delta_{\pi}^{\mathrm{appr}}$ inference holds. "
     "In print, θ0 = β₀ and x̄ converge as n → ∞, the encoder is Eθ(⋅) and 𝔼[𝑋] ≥ 0 over 5 µm. "
-    r"It holds when $k_{i}\in\{0,1\}$, $C=0$.")
+    r"It holds when $k_{i}\in\{0,1\}$, $C=0$. The gain is $V(s^{\prime})-V(s), \dots, V(s_{T})$.")
 
 
 @pytest.mark.parametrize("quote", [
@@ -235,6 +236,7 @@ FORMULAS = QuoteIndex(
     r"In print, $\theta_0 = \beta_{0}$ and $\bar{x}$ converge as $n \to \infty$, the encoder is $E_\theta(\cdot)$",
     r"$\mathbb{E}[X] \geq 0$ over 5 μm",
     "when k_i ∈ {0,1}, C = 0", "when k_{i} in {0,1}, C=0",
+    "The gain is $V(s') - V(s), ..., V(s_T)$", "The gain is V(s′)−V(s)", "The gain is $V(s') - ... V(s_T)$",
 ])
 def test_a_formula_verifies_in_either_spelling(quote):
     assert quote_verified(quote, FORMULAS) is True
@@ -243,9 +245,16 @@ def test_a_formula_verifies_in_either_spelling(quote):
 @pytest.mark.parametrize("quote", [
     "We compare n(θ̂_{n,j} − θ₀) with", "We compare √n(θ_{n,j} − θ₀) with", "We compare √n(θ̂_{n,j} − θ₁) with",
     "with 1/n and take", "take ε ≥ 1", "The variance is σ = E[m(W, η₀)]", "/ n¹/² where m", r"$\theta_0 = \eta_{0}$ and",
-    "the encoder is Eφ(⋅)"])
+    "the encoder is Eφ(⋅)", r"We compare $\sqrt{n}\left(\hat{\theta}_{n,j}+\theta_{0}\right)$ with", "The gain is $V(s)-V(s)$",
+    r"The gain is $V(s^{\prime})+V(s), \dots, V(s_T)$"])
 def test_another_formula_never_verifies(quote):
     assert quote_verified(quote, FORMULAS) is False
+
+
+def test_every_sign_counts_as_one_in_either_spelling():
+    for sign, latex in {**SIGNS, "≃": r"\simeq ", "⊤": r"\top "}.items():
+        page, quote = (f"The paper takes a {x} b = c here." for x in (sign, latex))
+        assert quote_verified(quote, QuoteIndex(page)) and quote_verified(page, QuoteIndex(quote)), sign
 
 
 NEGATORS = ["not", "never", "cannot", "can't", "don't", "doesn't", "isn't", "aren't", "wasn't", "weren't", "won't",

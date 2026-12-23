@@ -557,17 +557,20 @@ def displayed(md: str) -> list[tuple[str, str]]:
 # --- one spelling, for quote verification -----------------------------------------------------------------------------
 
 _MARKS = {"\u0302": "hat", "\u0303": "tilde", "\u0304": "bar", "\u0305": "bar", "\u0307": "dot"}      # θ̂ θ̃ θ̄ θ̅ θ̇
-_SIGNS = {"√": "sqrt", "∞": "infty", "∑": "sum", "∏": "prod", "∫": "int", "∂": "partial", "∇": "nabla",
-          "∈": "in"}
+_SIGNS = dict(zip("√∞∑∏∫∂∇∈∉∝≡≃≪≫⊂⊆∪∩⊥⊤∆", ("sqrt infty sum prod int partial nabla in notin propto equiv simeq ll gg "
+                                            "subset subseteq cup cap perp t delta").split(), strict=True))
 _ALIASES = {"varepsilon": "epsilon", "varphi": "phi", "vartheta": "theta", "varrho": "rho", "varsigma": "sigma",
             "ell": "l", "widehat": "hat", "widetilde": "tilde", "overline": "bar", "leq": "≤", "le": "≤",
-            "leqslant": "≤", "geq": "≥", "ge": "≥", "geqslant": "≥", "neq": "≠", "ne": "≠", "pm": "±"}
-# commands that only lay a formula out, or whose sign (/ · × → ∈ ≈ …) is no token of a quote either
+            "leqslant": "≤", "geq": "≥", "ge": "≥", "geqslant": "≥", "neq": "≠", "ne": "≠", "pm": "±",
+            "top": "t", "intercal": "t"}
+# commands that only lay a formula out, or whose sign (/ · × ⊙ → ‖ * ′ ≈ …) is no token of a quote either
 _LAYOUT = re.compile(r"(?:left|right|middle|[bB]igg?[lrm]?|(?:display|text|script)style|math[a-z]+|boldsymbol|bm|text[a-z]*"
-                     r"|operatorname|[dt]?frac|cdot|times|q?quad|mid|[lr]?[vV]ert|(?:long)?rightarrow|to|sim|approx"
-                     r"|[lc]?dots|(?:no)?limits)")
+                     r"|rm|bf|it|cal|[hm]box|operatorname|[dt]?frac|over|(?:over|under)set|stackrel|boxed"
+                     r"|cdot|times|div|ast|star|circ|prime|o(?:dot|times|plus)|q?quad|mid|parallel|[lr]?[vV]ert"
+                     r"|[lr](?:angle|brace|brack|floor|ceil)|x?(?:[lL]ong)?(?:[lL]eft|[rR]ight|[uU]p|[dD]own){1,2}arrow"
+                     r"|to|mapsto|sim|approx|[lc]?dots|(?:no)?limits)")
 _SCRIPTS = re.compile("[\u00b2\u00b3\u00b9\u2070-\u209c\u1d2c-\u1d6a]+")                                # x² θ₀ n⁻¹ Aᵀ xᵢ
-_LETTERS = re.compile("[√∞∑∏∫∂∇∈\u00b5\u0370-\u03ff\u2100-\u214f\U0001d400-\U0001d7ff]")                # signs, Greek, 𝔼
+_LETTERS = re.compile(f"[{''.join(_SIGNS)}\u00b5\u0370-\u03ff\u2100-\u214f\U0001d400-\U0001d7ff]")        # signs, Greek, 𝔼
 
 
 _BRACED = re.compile(rf"\\(?:under|over)brace\s*+({_BRACES})(?:\s*+[_^]\s*+(?:\\[A-Za-z]++\s*+)?(?:{_BRACES}|\w))?")

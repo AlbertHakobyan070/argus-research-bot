@@ -408,6 +408,11 @@ and, from the text of a PDF,
 
 *pθ*(x*|*z)*p*(z)dz*.* (1)
 
+Its target is $y = r + \gamma \max_{a^{\prime}} Q(s^{\prime}, a^{\prime}; \theta^{\star}) -2 b$ where
+${\rm KL}(q \parallel p) = {a \over b}$ and $\int f(x) d x = 1$ hold, so $-\mathcal{L}(\phi) = E_q[r] + 1$. Two formulas share a block:
+
+$$\begin{aligned} s(x) &= u(x) - v(x) \\ &= - c (e(x, y) - e(x)) \\ \bar{e}(x) &= e(x, y) + w (e(x, y) - e(x)) \\[4pt]
+&= (w + 1) e(x, y) - w e(x) \end{aligned}$$
 """
 
 
@@ -422,9 +427,24 @@ and, from the text of a PDF,
     (r"G(q) = E_q[\log p(y)] - K(q \| p)", r"G(q) = E_q[\log p(y)] - K(q \| p)"),                      # without the labels
     (r"p_{\theta}(x) = \int p_{\theta}(x|z)p(z)\,dz", r"p_{\theta}(x) = \int p_{\theta}(x|z)p(z)\,dz"),   # "Z" is the integral
     (r"p_{\theta}(x) = \sum p_{\theta}(x|z)p(z)\,dz", ""),
+    (r"y = r + \gamma \max_{a'} Q(s', a'; \theta^*) - 2b", r"y = r + \gamma \max_{a'} Q(s', a'; \theta^*) - 2b"),    # notation only
+    (r"\mathrm{KL}(q \| p) = \frac{a}{b}", r"\mathrm{KL}(q \| p) = \frac{a}{b}"),
+    (r"\int f(x)\,dx = 1", r"\int f(x)\,dx = 1"),
+    (r"y = r - \gamma \max_{a'} Q(s', a'; \theta^*) - 2b", ""),                                         # a flipped sign
+    (r"y = r + \gamma \max_{a} Q(s', a'; \theta^*) - 2b", ""),                                          # a lost prime
+    (r"G(q) = E_q[\log p(y)] + K(q \| p)", ""), (r"z = \mu - \sigma \odot \epsilon", ""),
+    (r"\bar{e}(x) = (w+1) e(x, y) - w e(x)",
+     r"\begin{aligned} \bar{e}(x) &= e(x, y) + w (e(x, y) - e(x)) \\ &= (w + 1) e(x, y) - w e(x) \end{aligned}"),
+    (r"s(x) = - c (e(x, y) - e(x))", r"\begin{aligned} s(x) &= u(x) - v(x) \\ &= - c (e(x, y) - e(x)) \end{aligned}"),
+    (r"y = r + \gamma \max_{a'} Q(s', a'; \theta^*)",                                                   # cut before its last term: whole
+     r"y = r + \gamma \max_{a^{\prime}} Q(s^{\prime}, a^{\prime}; \theta^{\star}) -2 b"),
+    (r"\frac{1}{2} \sum_j w_j = 0", ""), (r"\mathcal{L}(\phi) = E_q[r]", r"-\mathcal{L}(\phi) = E_q[r] + 1"),       # its first sign lost
+    (r"D(q(z|x) \| p(z))", r"D(q(z|x) \| p(z))"),                                                       # a term may stand alone
+    (r"s(x) = (w+1) e(x, y) - w e(x)", ""),                                                             # one's left, the other's right side
     (r"\log P(X) \leq F", ""), (r"F \leq E_q[\log \frac{P(X,Z)}{q(Z)}]", ""),                           # another sign
     (r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(1, I)", ""),                    # one of the two is not there
-    (r"G(q) = E_q[\log p(y)] - \underbrace{K(q \| p)}_{\text{reward}}", ""),                            # a label of its own
+    (r"G(q) = E_q[\log p(y)] - \underbrace{K(q \| p)}_{\text{reward}}",                                 # a label of its own
+     r"G(q) = \underbrace{E_q[\log p(y)]}_{\text{fit}} - \underbrace{K(q \| p)}_{\text{penalty}}"),
 ])
 def test_a_formula_in_other_steps_than_the_documents(facade, tmp_path, given, shown):
     """What pages and models made of one formula in live runs: the claim is the page's formula, or refused."""
@@ -437,6 +457,27 @@ def test_a_formula_in_other_steps_than_the_documents(facade, tmp_path, given, sh
                                          1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
     claim, = note["claims"]
     assert (claim["text"], claim["quote_verified"]) == (f"It: ${shown or given}$", bool(shown))
+
+
+def test_a_formula_is_found_by_the_place_it_was_copied_from(facade, tmp_path):
+    """The model tidied the formula up, but the copy that came with it is the page's: the page's own is shown."""
+    by_system, _ = facade
+    md = tmp_path / "hazard.md"
+    md.write_text(r"""The hazard function is \[\lambda(t)=\underset{\delta\rightarrow 0}{\lim}\>\frac{\Pr(t\leq T<t+\delta\>|\>T\geq t)}{\delta}. \tag{1}\]
+The bound is a sum: $$\begin{aligned} L &= L_1 + L_0 \\ \text{where } L_1 &= K(q \parallel p) \text{ for } t \geq 1 \\ L_0 &= - \log p \end{aligned}$$
+and the outcome is $Y=D\theta_{0}+X^{\prime}\beta_{0}+U$. """ + "More words follow. " * 20, encoding="utf-8")
+    formulas = [{"says": "The hazard", "latex": r"\lambda(t)=\lim_{\delta\to 0}\frac{\Pr(t\leq T<t+\delta\,|\,T\geq t)}{\delta}",
+                 "quote": r"\lambda(t)=\underset{\delta\rightarrow 0}{\lim}\>\frac{\Pr(t\leq T<t+\delta\>|\>T\geq t)}{\delta}"},
+                {"says": "The bound", "latex": r"L = L_1 + L_0, \; \text{where } L_1 = K(q \| p), \; L_0 = - \log p", "quote": ""},
+                {"says": "The outcome", "latex": r"Y=D\theta_0+g(X)", "quote": "Y=Dθ_0+X′β_0+U"},
+                {"says": "Not on the page", "latex": r"\mu(t)=0", "quote": r"\lambda(t)"}]
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({"relevance": 5, "claims": [], "formulas": formulas})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/h", "title": "H", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    assert [(c["text"], c["quote_verified"]) for c in note["claims"]] == [
+        (r"The hazard: $\lambda(t)=\underset{\delta\rightarrow 0}{\lim}\>\frac{\Pr(t\leq T<t+\delta\>|\>T\geq t)}{\delta}.$", True),
+        (r"The bound: $L = L_1 + L_0, \quad \text{where } L_1 = K(q \| p), \quad L_0 = - \log p$", True),
+        (r"The outcome: $Y=D\theta_{0}+X^{\prime}\beta_{0}+U$", True), (r"Not on the page: $\mu(t)=0$", False)]
 
 
 def test_digest_verifies_quotes_against_the_document(facade, tmp_path):
