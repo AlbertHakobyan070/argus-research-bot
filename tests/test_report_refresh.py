@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pypdf
@@ -152,6 +153,22 @@ def test_a_pdf_with_the_readers_own_notes_stays_beside_the_new_one(tmp_path, app
     assert kept.read_bytes() == mine and tools._keywords(pdf)[0].startswith("formulas drawn")
     before = _files(tmp_path)
     assert tools.refresh_report(tmp_path, title=TOPIC) == [] and _files(tmp_path) == before
+
+
+def test_notes_saved_while_the_old_pdf_is_put_aside_are_not_lost(tmp_path, monkeypatch):
+    pdf = _saved(tmp_path, OLD) / "report.pdf"
+    pdf.write_bytes(b"%PDF-1.7 with notes")
+
+    def slow(path, data, write=Path.write_bytes):
+        write(path, data)
+        write(pdf, b"%PDF-1.7 with one more note")
+
+    with monkeypatch.context() as m, pytest.raises(RuntimeError, match="report.pdf was saved by another program"):
+        m.setattr(Path, "write_bytes", slow)
+        tools.refresh_report(tmp_path, title=TOPIC)
+    assert pdf.read_bytes() == b"%PDF-1.7 with one more note"
+    tools.refresh_report(tmp_path, title=TOPIC)
+    assert b"%PDF-1.7 with one more note" in [kept.read_bytes() for kept in tmp_path.glob("report-*.pdf")]
 
 
 def test_a_missing_file_is_not_made_up(tmp_path, drawn):

@@ -399,7 +399,7 @@ def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
     text = saved.decode("utf-8").replace("\r\n", "\n")
     fresh = autoformat(text)
     found = mask(fresh)[1]
-    if found and fresh != text:         # at once: rendering takes seconds, and an edit made meanwhile stays
+    if found and fresh != text:         # before the PDF: rendering takes seconds, and an edit saved while it runs stays
         with _replacing(md_path) as new:
             new.write_text(fresh, encoding="utf-8", newline="\r\n" if b"\r\n" in saved else "\n")
             if md_path.read_bytes() != saved:
@@ -415,6 +415,8 @@ def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
         if b"ReportLab" not in old[:99] or old.count(b"%%EOF") > 1:     # another program has saved it: a viewer, with notes
             saved_at = time.strftime("%Y%m%d_%H%M%S", time.localtime(pdf_path.stat().st_mtime))
             pdf_path.with_name(f"report-{saved_at}.pdf").write_bytes(old)
+        if pdf_path.read_bytes() != old:
+            raise RuntimeError("report.pdf was saved by another program at this moment; ask for it once more")
         return problems
 
 
