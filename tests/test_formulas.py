@@ -65,6 +65,7 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
     ("where q_theta(z|x_i) and mu_theta(z) are", r"where $q_\theta(z|x_i)$ and $\mu_\theta(z)$ are"),
     ("the condition s_pi * s_r << sqrt(n)/log p, weaker than (s^g)^2 + (s^m)^2 ≪ n, holds",
      r"the condition $s_\pi \cdot s_r \ll \sqrt{n}/\log p$, weaker than $(s^g)^2 + (s^m)^2 \ll n$, holds"),
+    ("it grows like sqrt(sqrt(n)), not √(√n + 1)", r"it grows like $\sqrt{\sqrt{n}}$, not $\sqrt{\sqrt{n} + 1}$"),
     ("at rate 1/sqrt(n), so sqrt(n)-consistent, with sqrt(log(1/r_n)) >> 1",
      r"at rate $1/\sqrt{n}$, so $\sqrt{n}$-consistent, with $\sqrt{\log(1/r_n)} \gg 1$"),
     ("the model y = Xβ + ε and R² = 0.93", r"the model $y = X\beta + \epsilon$ and $R^2 = 0.93$"),

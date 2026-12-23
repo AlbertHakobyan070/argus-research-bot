@@ -110,6 +110,17 @@ def test_escapes_that_are_right_already_stay_as_they_are():
     assert jsonx.parse_json_obj(json.dumps(want)) == want
 
 
+def test_a_quotes_line_break_before_a_short_word_stays():
+    """``\\ne`` is also a line break and "e.g."; the evidence check needs the quote as it was."""
+    want = {"quote": "the objective $x \\ne 0$ given at\neq. (7),\ne.g. for all\nu in U,\n\ne 2 t \f, \b."}
+    assert jsonx.parse_json_obj(json.dumps(want)) == want
+
+
+@pytest.mark.parametrize("tex", [r"$x\neq0$", r"$$a\ne b$$", r"\(x\neq0\)", r"$a$ or $\mu\nu$", r"(\nu)", r"E[\nu]"])
+def test_a_short_command_in_a_formula_survives_the_parse(tex):
+    assert jsonx.parse_json_obj('{"quote": "It is %s here"}' % tex) == {"quote": f"It is {tex} here"}
+
+
 def test_a_backslash_outside_a_string_changes_nothing():
     assert jsonx.escape_latex(r'\frac {"a": "\frac"}') == r'\frac {"a": "\\frac"}'
 

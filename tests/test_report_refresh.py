@@ -318,6 +318,21 @@ async def test_report_says_what_it_cannot_send(env):
     assert not env.bot.send_document.await_count
 
 
+async def test_report_sends_nothing_from_outside_the_reports_folder(env, tmp_path_factory):
+    """The console's Send has the same rule. A folder is linked here: that needs no rights on Windows."""
+    run_id = await _done(env)
+    inside, outside = env.tmp_path / "report", tmp_path_factory.mktemp("elsewhere") / "report"
+    inside.rename(outside)
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(inside))
+    else:
+        inside.symlink_to(outside)
+    before = _files(outside)
+    assert "outside the reports folder" in await _report(env, run_id)
+    assert not env.bot.send_document.await_count and _files(outside) == before
+
+
 async def test_report_names_a_formula_the_pdf_shows_as_source(env):
     run_id = await _done(env, "So \\(a \\nosuchcommand b\\).\n")
     assert "nosuchcommand" in await _report(env, run_id) and env.bot.send_document.await_count == 2

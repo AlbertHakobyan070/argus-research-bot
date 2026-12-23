@@ -418,7 +418,8 @@ def _typeset(run: str) -> str:
     tex = re.sub(r"(\^\{[^{}]*)\}['’′]", r"\1'}", tex)
     tex = re.sub(rf"(?<=[^\s^])\*(?!\*|\\|{_FACTOR}|(?<=\d\*)\()", "^{*}", tex)
     tex = re.sub(r"(\w)([\u0302-\u0304\u0307])", lambda m: rf"\{_ACCENTS[m[2]]}{{{m[1]}}}", tex)
-    tex = re.sub(r"√ ?(?:\(((?:[^()]|\([^()]*\))*)\)|((?:\\\w+\{\w\}|\d+|\w)(?:[_^]\{[^{}]*\})*))", r"\\sqrt{\1\2}", tex)
+    for _ in range(3):                                                                  # a root may stand in a root
+        tex = re.sub(r"√ ?(?:\(((?:[^()]|\([^()]*\))*)\)|((?:\\\w+\{\w\}|\d+|\w)(?:[_^]\{[^{}]*\})*))", r"\\sqrt{\1\2}", tex)
     tex = re.sub(rf"(?<![A-Za-z\\]){_GREEK_WORD}", r"\\\g<0>" + "\0", tex)
     tex = re.sub(r"(?<![A-Za-z\\])arg ?(max|min)(?![A-Za-z])", r"\\arg\\\1" + "\0", tex)
     tex = re.sub(r"(?:(?<![A-Za-z\\{])|(?<=\\sqrt\{))(?!d[a-z](?![A-Za-z])|[a-z][A-Z]_|[A-Z]{2}\^)[A-Za-z]{2,}(?![A-Za-z}])",

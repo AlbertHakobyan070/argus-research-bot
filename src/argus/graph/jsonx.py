@@ -19,7 +19,15 @@ _LATEX_NRT = frozenset(
     "tan tanh tag tau tbinom text textbf textit textrm textsf texttt tfrac therefore theta thetasym tilde times to "
     "top triangle triangleq "
     "rVert rangle rbrace rbrack rceil rfloor rho right rightarrow rightharpoonup rm root rvert".split())
+# These three are also a line break before "u", "e.g." and "eq. (7)": LaTeX only where a formula can stand.
+_SHORT = frozenset({"nu", "ne", "neq"})
 _BACKSLASH = re.compile(r"\\(?:u[0-9a-fA-F]{4}|([a-zA-Z]+)|.)", re.S)
+
+
+def _in_formula(before: str) -> bool:
+    """Can a formula stand after ``before``: between dollars or ``\\(`` ``\\)``, after a space or a bracket?"""
+    return (before[-1:] in " ([{" or before.count(r"\(") > before.count(r"\)")
+            or before.replace("$$", "$").count("$") % 2 == 1)
 
 
 def escape_latex(t: str) -> str:
@@ -36,20 +44,22 @@ def escape_latex(t: str) -> str:
         found, word = m.group(0), m.group(1)
         if word is None:
             return found if found[1:2] in ('\\', '"', "/", "u") else "\\" + found
+        if word in ("b", "f") or word in _SHORT and not _in_formula(t[start:m.start()]):
+            return found
         if word[0] in "nrt":
             return "\\" + found if word in _LATEX_NRT else found
         return "\\" + found
 
     out: list[str] = []
     in_str = False
-    i = 0
+    i = start = 0
     while i < len(t):
         if in_str and t[i] == "\\" and (m := _BACKSLASH.match(t, i)):
             out.append(fix(m))
             i = m.end()
             continue
         if t[i] == '"':
-            in_str = not in_str
+            in_str, start = not in_str, i + 1
         out.append(t[i])
         i += 1
     return "".join(out)

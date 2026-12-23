@@ -1463,6 +1463,9 @@ async def resend_report(row: dict, *, chat_id: int) -> Outcome:
         paths = ((await h.graph.aget_state(h.cfg)).values or {}).get("report_paths") or {}
         if not paths.get("md") or not Path(paths["md"]).exists():
             return Outcome("refused", f"Run `{h.run_id}` has no report file.", h.run_id)
+        root = get_settings().reports_root.resolve()                # the rule of the console's Send: no link leads out of it
+        if not all(Path(paths[key]).resolve().is_relative_to(root) for key in ("md", "pdf") if paths.get(key)):
+            return Outcome("refused", f"The report of run `{h.run_id}` is outside the reports folder.", h.run_id)
         await _send_report(h, paths)
     except Exception as e:
         return _refused(h.run_id, "send the report of", e)

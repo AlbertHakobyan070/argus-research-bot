@@ -272,9 +272,9 @@ def _checked_path(raw: str, root: Path) -> tuple[Path, bool, bool]:
     return path, path.is_relative_to(root.resolve()), path.is_file()
 
 
-async def _report_file(d: Deps, run_id: str, key: str) -> Path:
-    """The run's registered ``report_paths[key]``, if it lies in reports_root and exists."""
-    snap = await d.runs.snapshot(run_id)
+async def _report_file(d: Deps, run_id: str, key: str, snap: dict | None = None) -> Path:
+    """The run's registered ``report_paths[key]`` (in ``snap``, its snapshot), if it lies in reports_root and exists."""
+    snap = snap or await d.runs.snapshot(run_id)
     if snap is None:
         raise ApiError(404, "not_found", f"no run {run_id}")
     raw = (snap["values"].get("report_paths") or {}).get(key)
@@ -433,11 +433,12 @@ async def send(request: web.Request) -> web.Response:
     if not isinstance(what, list) or not what or any(w not in _FILES for w in what):
         raise _bad(f"what must be a non-empty list of {', '.join(_FILES)}")
     row = await _row(d, run_id)
-    paths = [await _report_file(d, run_id, key) for key in dict.fromkeys(what)]
+    snap = await d.runs.snapshot(run_id)                # one look: a Revise may register the next report meanwhile
+    paths = [await _report_file(d, run_id, key, snap) for key in dict.fromkeys(what)]
     note = ""
     if "md" in what or "pdf" in what:
         try:                            # the folder as registered: resolved, a file that is a link no longer shows it
-            folder = Path((await d.runs.snapshot(run_id))["values"]["report_paths"][what[0]]).parent
+            folder = Path(snap["values"]["report_paths"][what[0]]).parent
             if problems := await asyncio.to_thread(refresh_report, folder, title=row["topic"], pdf="pdf" in what):
                 note = f" ⚠️ report.pdf shows as source what it could not draw: {'; '.join(problems)}"
         except Exception as e:

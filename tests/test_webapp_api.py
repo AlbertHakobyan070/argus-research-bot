@@ -405,6 +405,22 @@ async def test_send_leaves_the_report_that_a_linked_file_leads_to_alone(client, 
     assert app[api.DEPS].bot.documents[0]["data"] == (other / "report.md").read_bytes() == b"So \\(y\\).\n"
 
 
+async def test_send_writes_only_to_the_report_whose_files_it_sends(client, app, fake, monkeypatch):
+    """A Revise may register the next report while Send looks at the run."""
+    root = app[api.DEPS].reports_root
+    first = _report(app, fake, folder=root / "first", md=("report.md", "So \\(x\\).\n"), evidence=("evidence.json", "{}"))
+    looks = [fake.snapshots["done0001"]]
+    second = _report(app, fake, folder=root / "second", md=("report.md", "So \\(y\\).\n"), evidence=("evidence.json", "[]"))
+
+    async def snapshot(run_id):
+        return looks.pop(0) if looks else fake.snapshots[run_id]
+
+    monkeypatch.setattr(fake, "snapshot", snapshot)
+    await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["md", "evidence"]}))
+    assert [d["data"] for d in app[api.DEPS].bot.documents] == [b"So $x$.\n", b"{}"] and (first / "report.md").read_bytes() == b"So $x$.\n"
+    assert (second / "report.md").read_bytes() == b"So \\(y\\).\n"
+
+
 @pytest.mark.parametrize("payload", [{}, {"what": []}, {"what": "md"}, {"what": ["md", "metadata"]}])
 async def test_send_bad_body(client, app, fake, payload):
     _report(app, fake, md=("report.md", "# R"))
