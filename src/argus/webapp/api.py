@@ -436,8 +436,9 @@ async def send(request: web.Request) -> web.Response:
     paths = [await _report_file(d, run_id, key) for key in dict.fromkeys(what)]
     note = ""
     if "md" in what or "pdf" in what:
-        try:
-            if problems := await asyncio.to_thread(refresh_report, paths[0].parent, title=row["topic"], pdf="pdf" in what):
+        try:                            # the folder as registered: resolved, a file that is a link no longer shows it
+            folder = Path((await d.runs.snapshot(run_id))["values"]["report_paths"][what[0]]).parent
+            if problems := await asyncio.to_thread(refresh_report, folder, title=row["topic"], pdf="pdf" in what):
                 note = f" ⚠️ report.pdf shows as source what it could not draw: {'; '.join(problems)}"
         except Exception as e:
             logger.exception("webapp: run %r: the report's formulas could not be brought up to date", run_id)

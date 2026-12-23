@@ -394,6 +394,17 @@ async def test_send_that_cannot_draw_the_formulas_says_why_and_sends_the_files_a
     assert [d["data"] for d in app[api.DEPS].bot.documents] == [b"So $x^2$.\n", b"%PDF-1.4 old"]
 
 
+async def test_send_leaves_the_report_that_a_linked_file_leads_to_alone(client, app, fake, monkeypatch):
+    mine = _report(app, fake, md=("report.md", "So \\(x\\).\n"))
+    other = _report(app, fake, "done0002", md=("report.md", "So \\(y\\).\n"))
+    # done0001's report.md as a link to done0002's: a real one needs rights on Windows
+    monkeypatch.setattr(api, "_checked_path", lambda raw, root: (other / Path(raw).name, True, True))
+    monkeypatch.setattr(Path, "is_symlink", lambda path: path == mine / "report.md")
+    body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["md"]}))
+    assert body["sent"] == ["report.md"] and "report.md is a link to another file" in body["message"]
+    assert app[api.DEPS].bot.documents[0]["data"] == (other / "report.md").read_bytes() == b"So \\(y\\).\n"
+
+
 @pytest.mark.parametrize("payload", [{}, {"what": []}, {"what": "md"}, {"what": ["md", "metadata"]}])
 async def test_send_bad_body(client, app, fake, payload):
     _report(app, fake, md=("report.md", "# R"))

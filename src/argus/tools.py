@@ -417,7 +417,8 @@ def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
         old = pdf_path.read_bytes()
         if b"ReportLab" not in old[:99] or old.count(b"%%EOF") > 1:     # another program has saved it: a viewer, with notes
             saved_at = time.strftime("%Y%m%d_%H%M%S", time.localtime(pdf_path.stat().st_mtime))
-            pdf_path.with_name(f"report-{saved_at}.pdf").write_bytes(old)
+            with _replacing(pdf_path.with_name(f"report-{saved_at}.pdf")) as kept:       # never through a link of that name
+                kept.write_bytes(old)
         if pdf_path.read_bytes() != old:
             raise RuntimeError("report.pdf was saved by another program at this moment; ask for it once more")
         return problems

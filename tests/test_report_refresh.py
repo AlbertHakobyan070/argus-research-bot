@@ -5,6 +5,7 @@ it was. The chat's ``/report`` and the report gate's Send go through it (the con
 from __future__ import annotations
 
 import os
+import time
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -169,6 +170,16 @@ def test_notes_saved_while_the_old_pdf_is_put_aside_are_not_lost(tmp_path, monke
     assert pdf.read_bytes() == b"%PDF-1.7 with one more note"
     tools.refresh_report(tmp_path, title=TOPIC)
     assert b"%PDF-1.7 with one more note" in [kept.read_bytes() for kept in tmp_path.glob("report-*.pdf")]
+
+
+def test_the_old_pdf_is_not_written_through_a_link_in_its_place(tmp_path):
+    pdf, other = _saved(tmp_path / "run", OLD) / "report.pdf", tmp_path / "other"
+    pdf.write_bytes(b"%PDF-1.7 with notes")
+    other.write_bytes(b"another file")
+    aside = pdf.with_name(time.strftime("report-%Y%m%d_%H%M%S.pdf", time.localtime(pdf.stat().st_mtime)))
+    os.link(other, aside)               # a hard link: a symbolic one needs rights on Windows
+    tools.refresh_report(pdf.parent, title=TOPIC)
+    assert other.read_bytes() == b"another file" and aside.read_bytes() == b"%PDF-1.7 with notes"
 
 
 def test_a_missing_file_is_not_made_up(tmp_path, drawn):
