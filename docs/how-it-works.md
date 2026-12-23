@@ -95,11 +95,12 @@ that finds, rewrites, masks and shortens them.
   the displayed formulas of what it leaves out.
 - **Into the report.** Writers and judge work with whole formulas in LaTeX, and
   the judge sees the claims nearest to each sentence it checks. Notes too long for
-  one writer first lose the formulas of the less relevant half of the sources, then
-  whole sources. `autoformat` gives every other spelling the one form (`\(x\)`,
+  one writer lose the least relevant sources; the formulas come on top of that
+  limit and have one of their own, so that they cost no source its place.
+  `autoformat` gives every other spelling the one form (`\(x\)`,
   `\[x\]`, a `math` fence, an `align` environment, a formula without delimiters)
   before the report is written; code, links and amounts of money stay as they are.
-  A formula typed in plain characters (`z = μ + σ ⊙ ε`, `p_θ(x|z)`) becomes LaTeX
+  A formula typed in plain characters (`z = μ + σ ⊙ ε`, `1/sqrt(n)`) becomes LaTeX
   too where it can be nothing else; a lone `θ` or `x_i` only in a text that has a
   formula. One whose index has no clear end (`β_1x`, `X^TX`) stays as typed.
 - **To the reader.** The PDF draws them as vector outlines (`pdf_formulas.py`),

@@ -162,9 +162,9 @@ def test_render_notes_keeps_24000_chars_dropping_the_lowest_relevance_first():
         "the pinned note first, then by relevance — no longer the silent 7 000-char cap")
 
 
-def test_over_the_writer_budget_a_notes_formulas_go_before_a_note(monkeypatch):
+def test_formulas_cost_no_note_its_place_in_the_writer_budget(monkeypatch):
     """Every source of a mathematical topic has the same few formulas: they must not cost another source its place."""
-    bound = "$" + r"\mathcal{L}(x) + " * 55 + "0$"
+    bound = "$" + r"\mathcal{L}(x) + " * 150 + "0$"             # ~2 500 chars: beside three notes there is room for two of them
     others = [{"text": t, "quote_verified": True} for t in ("A run costs 20 US$", r"The level was $\alpha = 0.1$")]
     notes = [{**n, "claims": [*n["claims"], *others, {"text": f"The bound: {bound}", "quote": bound, "quote_verified": True}]}
              for n in (_big(2, 5), _big(3, 4), _big(6, 3), _big(1, 3))]

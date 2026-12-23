@@ -73,6 +73,7 @@ _MIN_CHARS = 40                 # a shorter writer reply is an empty write (a sk
 _MAX_REVISION_NOTES = 8
 _DUP_RATIO = 0.85               # = bench.metrics.cross_section_duplicate_ratio's threshold
 WRITER_NOTES_CHARS = 24_000     # chars of notes per writer prompt (spec §3 WP-C)
+WRITER_FORMULA_CHARS = 4_000    # and of their formulas on top of that
 EVIDENCE_ANALYSIS = "Evidence analysis"     # an outline section titled "Analysis" (a reserved title, §2.8)
 
 
@@ -180,9 +181,9 @@ def _note_block(n: dict, formulas: bool = True) -> str:
 
 def _notes_within(evidence: list[dict], note_ids, *, max_chars: int = WRITER_NOTES_CHARS,
                   pinned: frozenset[int] = frozenset()) -> tuple[str, str]:
-    """``render_notes``' block, and what it leaves out over ``max_chars``, "" for nothing: first the
-    formulas of the less relevant half of the notes (every source of a topic has the same few), then
-    whole notes, the least relevant first."""
+    """``render_notes``' block, and what it leaves out, "" for nothing: over ``max_chars`` whole notes, the
+    least relevant first. The formulas come on top, the most relevant notes' first: every source of a
+    topic has the same few, so they cost no note its place."""
     def is_pinned(n: dict) -> bool:
         return _is_local_note(n) or int(n.get("source_id") or 0) in pinned
 
@@ -190,18 +191,18 @@ def _notes_within(evidence: list[dict], note_ids, *, max_chars: int = WRITER_NOT
     picked = [n for n in evidence if wanted is None or int(n.get("source_id") or 0) in wanted or is_pinned(n)]
     picked.sort(key=lambda n: (is_pinned(n), int(n.get("relevance") or 0)), reverse=True)
     ids = [int(n.get("source_id") or 0) for n in picked]
-    blocks = [_note_block(n) for n in picked]
-    bare: list[int] = []
-    for i in range(len(picked) - 1, (len(picked) - 1) // 2, -1):
-        if sum(map(len, blocks)) <= max_chars:
-            break
-        if (short := _note_block(picked[i], formulas=False)) != blocks[i]:
-            blocks[i] = short
-            bare.insert(0, ids[i])
+    blocks = [_note_block(n, formulas=False) for n in picked]
     while sum(map(len, blocks)) > max_chars:
         blocks.pop()
-    left_out = [f"{what}notes [{', '.join(map(str, some))}]" for what, some in (
-        ("", ids[len(blocks):]), ("the formulas of ", [i for i in bare if i in ids[:len(blocks)]])) if some]
+    bare: list[int] = []
+    for i, n in enumerate(picked[:len(blocks)]):
+        block = _note_block(n)
+        if sum(map(len, blocks)) - len(blocks[i]) + len(block) <= max_chars + WRITER_FORMULA_CHARS:
+            blocks[i] = block
+        else:
+            bare.append(ids[i])
+    left_out = [f"{what}notes [{', '.join(map(str, some))}]"
+                for what, some in (("", ids[len(blocks):]), ("the formulas of ", bare)) if some]
     return "\n\n".join(blocks) or "(no evidence notes)", ", ".join(left_out)
 
 
