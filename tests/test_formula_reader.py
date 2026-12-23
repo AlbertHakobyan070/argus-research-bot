@@ -256,6 +256,8 @@ def test_letters_and_signs_are_the_same_in_any_spelling(tex, page):
     ("a = b + c", "so a = b + c holds", True), ("a = b + c", "so a = b − c holds", False), ("a = b + c", "so a = bc holds", False),
     ("a = b", "so a = b + c holds", False), ("a = b", "− a = b", False), (r"y = \frac{a}{b}", "so y = − a/b", False), ("b + c", "so a = b + c − d", True),       # a term is missing
     ("a = b + c", "a word, then = and, much later, b + c", False), ("a_1 = b", "so a<sub>1</sub> = b", True),
+    (r"K_k = P_k C_k^T (C_k P_k C_k^T + R_k)^{-1}", "Kk = PkC T k (CkPkC T k + Rk)\n−1", True),       # the exponent before the index
+    (r"K_k = P_k C_k^T (C_k P_k C_k^T - R_k)^{-1}", "Kk = PkC T k (CkPkC T k + Rk)\n−1", False),
     ("x := y", r"x \coloneqq y", True), ("x = y", "x ≜ y", True), (r"\|x\|", "||x||", True), ("", "a = b", False), (r"\frac{}{}", "a = b", False),
 ])
 def test_a_formula_typeset_from_plain_characters_is_looked_for_in_them(tex, text, there):

@@ -431,7 +431,7 @@ def _pieces(tex: str) -> list[str]:
     for _ in range(3):
         tex = _IN_FONT.sub(r" \1 ", tex)
     tex = re.sub(r"\\([A-Za-z]+|.)", lambda m: _PRINTED.get(m[1], "&" if m[1].isalpha() or m[1] == "\\" else ""), tex)
-    return [piece for part in re.split("[_^{}&]", tex) if (piece := _plain(part))]
+    return [piece for part in re.split(r"[_^]\s*+([^\s{}&])|[_^{}&]", tex) if (piece := _plain(part or ""))]       # "k" of "C_k^T" is one
 
 
 # how a PDF's text has them: a large sign as the letter whose code it has in TeX's font. Every "is set to" is an "=",
