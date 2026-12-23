@@ -81,6 +81,7 @@ _COMMANDS = {
     "dots": r"\ldots", "dotsc": r"\ldots", "dotsb": r"\cdots", "dotsm": r"\cdots", "lvert": r"\vert", "rvert": r"\vert",
     "lVert": r"\Vert", "rVert": r"\Vert", "bm": r"\boldsymbol", "mathscr": r"\mathcal", "operatorname": r"\operatorname",
     "dbinom": r"\binom", "tbinom": r"\binom", "bigm": r"\big", "Bigm": r"\Big", "coloneqq": ":=", "sharp": r"\#",
+    "vcentcolon": ":", "lesssim": r"\text{≲}", "gtrsim": r"\text{≳}", "leadsto": r"\text{⇝}", "triangleq": r"\text{≜}",
     "underbrace": r"\underline", ":": r"\;"} | dict.fromkeys(
         "/ tiny scriptsize footnotesize small normalsize large middle boxed mathop mathrel mathbin mathord".split(), "")
 _NAME = r"\\[A-Za-z]+\*?(?:\{[A-Za-z\\, ]*\})?"

@@ -242,6 +242,8 @@ def test_no_text_takes_long(text):
     (r"so $\displaystyle\sum_i x_i$ holds", r"so $\sum_i x_i$ holds"),
     (r"so $x = 1 \tag{2}$ holds", "so $x = 1$ holds"),
     (r"so ${\color[rgb]{1,0,0}x_1} + \textcolor{red}{y} \color{blue} > 0$", "so ${x_1} + {y} > 0$"),
+    (r"so $\begin{array}[]{ll}a_1&b\end{array}$ holds", r"so $\begin{array}{ll}a_1&b\end{array}$ holds"),      # arXiv's HTML
+    (r"so $\mathbfcal{K}_t \upmodels \nicefrac{1}{n} \dd z$ holds", r"so $\mathcal{K}_t \perp \frac{1}{n} \mathrm{d} z$ holds"),
 ])
 def test_small_repairs(raw, want):
     assert fmt(raw) == want

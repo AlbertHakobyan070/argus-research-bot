@@ -412,7 +412,8 @@ _NUMBERED = re.compile(rf"\\(begin|end)\{{({'|'.join(_ENV_NAMES)})\*?\}}")
 _SPELLED_OUT = ({n: rf"\mathbb{{{n[0]}}}" for n in "E EE R RR N NN Z ZZ Q QQ C CC PP".split()}
                 | {n: rf"\operatorname{{{n}}}" for n in "Var Cov Corr KL tr diag sign softmax".split()}
                 | {"mathbbm": r"\mathbb", "mathds": r"\mathbb", "symbf": r"\boldsymbol", "symbfit": r"\boldsymbol",
-                   "mbox": r"\text", "textsc": r"\text", "indep": r"\perp"})
+                   "mbox": r"\text", "textsc": r"\text", "indep": r"\perp", "upmodels": r"\perp", "mathbfcal": r"\mathcal",
+                   "nicefrac": r"\frac", "dd": r"\mathrm{d}"})
 _CITES_IN = re.compile(r"(.*?\S)(?:\\[,;: ]|\\q?quad(?![A-Za-z])|~|\s)++((?:\[\d{1,3}\]\s*)+)")
 
 
@@ -433,7 +434,7 @@ def _clean(body: str) -> tuple[str, str]:
     tex = re.sub(r"(?<!\\)\\([\[\]])", r"\1", tex)                  # brackets escaped as in prose
     tex = re.sub(r"\\label\{[^{}]*\}|\\(?:nonumber|notag)(?![A-Za-z])", "", tex)
     tex = re.sub(r"\\(?:text)?color(?:\[\w+\])?\s*\{[^{}]*\}", "", tex)   # a page's black is no ink for a dark screen
-    tex = _spell_out(tex)
+    tex = re.sub(r"(\\begin\{array\})\s*\[[tbc]?\]", r"\1", _spell_out(tex))
     tex = _NUMBERED.sub(lambda m: f"\\{m[1]}{{{name}}}" if (name := _ENV_NAMES[m[2]]) else "", tex)
     tex = re.sub(r"^\\displaystyle(?![A-Za-z])\s*", "", " ".join(tex.split())).rstrip("\\ ")     # "\$" would escape
     cites = ""
