@@ -81,8 +81,8 @@ that finds, rewrites, masks and shortens them.
   on the CPU, in a process of its own, for up to a minute per PDF. A reading is
   kept only when it prints the letters and digits that the PDF has at that place,
   every sign the PDF has a name or one of TeX's codes for, and no plus, minus or
-  equals sign more; if not, the row gets two more looks. It is then part of the source's text, for the quote check
-  as well.
+  equals sign more; if not, the row gets two more looks. It is then part of the
+  source's text, for the quote check as well.
 - **Into the notes.** A source's formulas have places of their own in its note,
   beside its claims. Each is looked for on the page itself; a sentence quoted with
   it proves nothing about it. Where the page has it in LaTeX, every letter, number,
@@ -100,7 +100,7 @@ that finds, rewrites, masks and shortens them.
   before the report is written; code, links and amounts of money stay as they are.
   A formula typed in plain characters (`z = μ + σ ⊙ ε`, `p_θ(x|z)`) becomes LaTeX
   too where it can be nothing else; a lone `θ` or `x_i` only in a text that has a
-  formula.
+  formula. One whose index has no clear end (`β_1x`, `X^TX`) stays as typed.
 - **To the reader.** The PDF draws them as vector outlines (`pdf_formulas.py`),
   the console with KaTeX, the chat as Telegram's own formulas, in the commands
   that both of its engines know (`bot/rich.py`). What a renderer refuses stays
@@ -111,8 +111,8 @@ that finds, rewrites, masks and shortens them.
   as they are.
 
 Not covered: in a PDF, a formula inside a line of text or in rows too long for the
-model, a scanned page, and maths fonts under names of the publisher's own; on a
-web page, MathML without its LaTeX; and a page that refuses the fetcher (Exa's
+model, a scanned page, and maths fonts without a name or under one of the
+publisher's own; on a web page, MathML without its LaTeX; and a page that refuses the fetcher (Exa's
 text stays). A PDF whose text lacks some of a formula's signs cannot confirm it:
 that formula is refused.
 
