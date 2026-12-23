@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from itertools import groupby
 
 import mathra
@@ -35,6 +35,17 @@ def _numbers(text: str) -> list[float]:
     return [float(n) for n in _NUMBER.findall(text)]
 
 
+def _parts(group: ET.Element, turns: tuple = ()) -> Iterator[tuple[ET.Element, tuple]]:
+    """The shapes in a <g>, each with the matrices of the groups it lies in: ``\\rotatebox`` has
+    one, a line of a formula broken over lines has none."""
+    for part in group:
+        if part.tag == _SVG + "g":
+            turn = part.get("transform")
+            yield from _parts(part, (*turns, tuple(_numbers(turn))) if turn else turns)
+        else:
+            yield part, turns
+
+
 class Drawn:
     """``formula`` at the text size and colour of ``style``, broken at its relations or
     scaled down where it would be wider than ``room``. ``problems``: what the engine could
@@ -54,36 +65,45 @@ class Drawn:
         self.descent = (top + height) * self.scale
         self.before = self.after = ""           # punctuation in the line with it (``paragraph``)
         self._glyphs = {p.get("id"): p.get("d") for p in root.iter(_SVG + "path")}
-        self._parts = [part for part in root.find(_SVG + "g").iter() if part.tag != _SVG + "g"]      # a <g> per line
+        self._parts = list(_parts(root.find(_SVG + "g")))
 
     def outlines(self, canvas: Canvas, x: float, baseline: float) -> None:
         """The formula itself, its left edge at ``x``."""
         canvas.saveState()
         canvas.translate(x - self.left * self.scale, baseline)
         canvas.scale(self.scale, self.scale)
-        for fill, parts in groupby(self._parts, lambda part: part.get("fill")):
+        for (fill, turns), parts in groupby(self._parts, lambda part: (part[0].get("fill"), part[1])):
+            canvas.saveState()
+            for turn in turns:
+                canvas.transform(*turn)
             colour = toColor(fill, self.style.textColor) if fill else self.style.textColor
             canvas.setFillColor(colour)
+            canvas.setStrokeColor(colour)
             path = canvas.beginPath()
-            for part in parts:
+            for part, _ in parts:
                 if part.tag == _SVG + "use":
                     self._glyph(path, part)
                 elif part.tag == _SVG + "rect":
                     path.rect(*(float(part.get(k)) for k in ("x", "y", "width", "height")))
                 elif part.tag == _SVG + "line":                 # \cancel
-                    canvas.setStrokeColor(colour)
                     canvas.setLineWidth(float(part.get("stroke-width")))
                     canvas.line(*(float(part.get(k)) for k in ("x1", "y1", "x2", "y2")))
+                elif part.tag == _SVG + "ellipse":              # \textcircled
+                    canvas.setLineWidth(float(part.get("stroke-width")))
+                    cx, cy, rx, ry = (float(part.get(k)) for k in ("cx", "cy", "rx", "ry"))
+                    canvas.ellipse(cx - rx, cy - ry, cx + rx, cy + ry)
             canvas.drawPath(path, stroke=0, fill=1, fillMode=FILL_NON_ZERO)
+            canvas.restoreState()
         canvas.restoreState()
 
     def _glyph(self, path, use) -> None:
-        dx, dy, scale = float(use.get("x") or 0), float(use.get("y") or 0), 1.0
-        if move := use.get("transform"):                        # "translate(x y) scale(s)"
-            dx, dy, scale = (_numbers(move) + [1.0])[:3]
+        dx, dy, sx, sy = float(use.get("x") or 0), float(use.get("y") or 0), 1.0, 1.0
+        if move := use.get("transform"):                        # "translate(x y) scale(s)", of a mirrored one "scale(-s s)"
+            dx, dy, *scale = _numbers(move)
+            sx, sy = (scale * 2)[:2]
         x = y = 0.0
         for command, points in re.findall(r"([MLCQZ])([^MLCQZ]*)", self._glyphs[use.get("href")[1:]]):
-            at = [dx + n * scale if k % 2 == 0 else dy + n * scale for k, n in enumerate(_numbers(points))]
+            at = [dx + n * sx if k % 2 == 0 else dy + n * sy for k, n in enumerate(_numbers(points))]
             if command == "Q":                                  # an emoji's: written as the cubic curve it equals
                 bx, by, *end = at
                 at = [x + (bx - x) * 2 / 3, y + (by - y) * 2 / 3, end[0] + (bx - end[0]) * 2 / 3, end[1] + (by - end[1]) * 2 / 3, *end]

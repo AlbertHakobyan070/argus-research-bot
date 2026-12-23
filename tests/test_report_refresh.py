@@ -13,7 +13,7 @@ import pytest
 
 from argus import tools
 from argus.bot import history, runs
-from test_runs_driver import CHAT, _at_report_gate, _ctx, _sent, _update, env  # noqa: F401
+from test_runs_driver import CHAT, _at_report_gate, _ctx, _sent, _service_start, _settled, _update, env  # noqa: F401
 
 TOPIC = "Double machine learning"
 OLD = ("# Double machine learning\n\n> **Note:** mine, `\\(code\\)`\n\nThe score \\(\\psi(W;\\theta)\\) is orthogonal [1].\n\n"
@@ -106,6 +106,23 @@ def test_an_edit_made_while_the_pdf_is_rendered_stays(tmp_path, monkeypatch):
     assert (tmp_path / "report.md").read_bytes() == NEW.replace("\n", "\r\n").encode() + b"Typed meanwhile.\r\n"
 
 
+def test_an_edit_saved_while_the_formulas_are_written_is_not_lost(tmp_path, monkeypatch):
+    """An editor saves report.md after it was read: that text stands, and the next request formats it."""
+    def slow(text, _autoformat=tools.autoformat):
+        if "meanwhile" not in text:
+            (tmp_path / "report.md").write_bytes(OLD.encode() + b"Typed \\(\\eta_0\\) meanwhile.\n")
+        return _autoformat(text)
+
+    pdf = _files(_saved(tmp_path, OLD))["report.pdf"]
+    monkeypatch.setattr(tools, "autoformat", slow)
+    with pytest.raises(RuntimeError, match="report.md was saved by another program"):
+        tools.refresh_report(tmp_path, title=TOPIC)
+    after = _files(tmp_path)
+    assert after["report.md"][0].endswith(b"meanwhile.\n") and after["report.pdf"] == pdf and len(after) == 2
+    tools.refresh_report(tmp_path, title=TOPIC)
+    assert (tmp_path / "report.md").read_bytes() == NEW.encode() + b"Typed $\\eta_0$ meanwhile.\n"
+
+
 def test_a_missing_file_is_not_made_up(tmp_path, drawn):
     assert tools.refresh_report(tmp_path, title=TOPIC) == [] and _files(tmp_path) == {}
     _saved(tmp_path, OLD)
@@ -144,9 +161,21 @@ def test_a_file_another_program_holds_is_named(tmp_path, monkeypatch, held):
     assert sorted(after) == sorted(before) and after[held] == before[held] and after["report.pdf"] == before["report.pdf"]
 
 
-def test_what_the_pdf_cannot_draw_is_returned(tmp_path):
-    [problem] = tools.refresh_report(_saved(tmp_path, "So \\(a \\nosuchcommand b\\).\n"), title=TOPIC)
-    assert "nosuchcommand" in problem
+def test_what_the_pdf_cannot_draw_is_returned(tmp_path, drawn):
+    problems = tools.refresh_report(_saved(tmp_path, "So \\(a \\nosuchcommand b\\), \\(θ \\nosuchtoo\\).\n"), title=TOPIC)
+    assert ["nosuchcommand" in problems[0], "nosuchtoo" in problems[1], len(problems)] == [True, True, 2]
+    drawn.clear()
+    assert tools.refresh_report(tmp_path, title=TOPIC) == problems and drawn == [], "each time the PDF is sent"
+
+
+def test_a_formula_set_apart_by_hand_reaches_the_pdf(tmp_path, drawn):
+    """The same LaTeX, now displayed: another drawing."""
+    (tmp_path / "report.md").write_text("So $x = 1$ holds.\n", encoding="utf-8")
+    tools.markdown_to_pdf("So $x = 1$ holds.\n", str(tmp_path / "report.pdf"), title=TOPIC)
+    drawn.clear()
+    assert tools.refresh_report(tmp_path, title=TOPIC) == [] == drawn
+    (tmp_path / "report.md").write_text("So\n\n$$x = 1$$\n\nholds.\n", encoding="utf-8")
+    assert tools.refresh_report(tmp_path, title=TOPIC) == [] and drawn == ["x = 1"]
 
 
 # --- the chat -----------------------------------------------------------------
@@ -183,6 +212,16 @@ async def test_report_sends_a_finished_report_again_with_its_formulas(env, drawn
     assert pdf["filename"] == "report.pdf" and pypdf.PdfReader(BytesIO(pdf["document"])).metadata.title == "topic"
     assert len(drawn) == 2
     assert await env.lib.get_run(run_id) == row, "the run itself does not move"
+
+
+async def test_report_sends_a_quiet_runs_report_too(env):
+    """``notify_chat`` off keeps what the run itself would post away, not the answer to a command."""
+    out = await _service_start(notify_chat=False, auto_approve_plan=True, auto_send_report=True)
+    await _settled(env, out.run_id, "done")
+    _saved(env.tmp_path / "report", OLD)
+    assert not env.bot.send_document.await_count and not _sent(env)
+    await _report(env, out.run_id)
+    assert [c.kwargs["filename"] for c in env.bot.send_document.await_args_list] == ["report.md"]       # this run's PDF is None
 
 
 async def test_the_gates_send_brings_an_old_report_up_to_date(env, drawn):

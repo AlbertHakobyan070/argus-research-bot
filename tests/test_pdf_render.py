@@ -392,6 +392,21 @@ def test_a_glyph_of_a_font_with_quadratic_outlines_is_drawn(tmp_path):
     assert path == [("moveTo", 100, 0), ("curveTo", 120, 40, 140, 40, 160, 0), ("lineTo", 160, -9), ("close",)]
 
 
+@pytest.mark.parametrize("sign", [
+    r"\mathrel{\rotatebox[origin=c]{90}{$\models$}}",          # how papers write "is independent of"
+    r"a \rotatebox{90}{bcd} e", r"\rotatebox{90}{\rotatebox{30}{abc}}", r"\resizebox{4em}{1em}{x}", r"\reflectbox{abc}",
+    r"\rotatebox{30}{\reflectbox{Rx}}", r"\textcircled{1}",
+])
+def test_a_turned_mirrored_or_circled_sign_is_drawn_whole_in_its_place(sign, tmp_path, monkeypatch):
+    pdfium = pytest.importorskip("pypdfium2")
+    [(x, y, width, height, _)] = _drawings(f"$${sign}$$\n", tmp_path, monkeypatch)
+    page = pdfium.PdfDocument(tmp_path / "r.pdf")[0].render(scale=4).to_pil().convert("L").point(lambda grey: 255 * (grey < 128))
+    top = page.height / 4 - y - height
+    left, upper, right, lower = (n / 4 for n in page.crop((0, int(4 * top) - 40, page.width, int(4 * (top + height)) + 40)).getbbox())
+    assert x - 1 < left and right < x + width + 1 and 9 < upper and lower < 11 + height, "nothing outside its box"
+    assert right - left > 0.7 * width and lower - upper > 0.7 * height, "and the box is full"
+
+
 def test_a_formula_broken_over_lines_keeps_every_symbol(tmp_path):
     def curves(times: int) -> int:
         markdown_to_pdf("$$" + r"\alpha + \beta = " * times + "0$$\n", str(tmp_path / "r.pdf"), title="t")

@@ -92,7 +92,7 @@ too):
 
 - `notify_chat` (default `true`): `false` posts nothing to your chat for the
   run (no progress card, plan card, report preview or restart notice); your
-  own `/continue` of it still shows its card.
+  own `/continue` of it still shows its card, and `/report` sends its files.
 - `external_ref`: an idempotency key, 1-128 characters of `A-Z a-z 0-9 . _ : -`.
   A key already used by a run of the same origin answers `200` with
   `"outcome": "existing"` and that run's id, live or finished.

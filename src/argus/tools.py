@@ -352,18 +352,18 @@ def markdown_to_pdf(md_text: str, pdf_path: str, *, title: str = "") -> list[str
 
 
 def _drawn(found: Sequence[Formula]) -> str:
-    """The keywords of a PDF that has these formulas drawn."""
-    return "formulas drawn " + hashlib.sha256("\n".join(f.tex for f in found).encode()).hexdigest()[:12]
+    """The first line of the keywords of a PDF that has these formulas drawn. Below it stands what could not be drawn."""
+    return "formulas drawn " + hashlib.sha256("\n".join(f"{f.display} {f.tex}" for f in found).encode()).hexdigest()[:12]
 
 
-def _keywords(pdf_path: Path) -> str | None:
-    """A PDF's keywords. One that pypdf cannot read has none."""
+def _keywords(pdf_path: Path) -> list[str]:
+    """The lines of a PDF's keywords. One that pypdf cannot read has none."""
     import pypdf
     try:
         meta = pypdf.PdfReader(pdf_path).metadata
     except pypdf.errors.PyPdfError:
-        return None
-    return meta and meta.keywords
+        return [""]
+    return (meta and meta.keywords or "").split("\n")
 
 
 @contextmanager
@@ -391,16 +391,21 @@ def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
     md_path, pdf_path = folder / "report.md", folder / "report.pdf"
     if not md_path.exists():
         return []
-    saved = md_path.read_bytes().decode("utf-8")
-    text = saved.replace("\r\n", "\n")
+    saved = md_path.read_bytes()
+    text = saved.decode("utf-8").replace("\r\n", "\n")
     fresh = autoformat(text)
     if not (found := mask(fresh)[1]):
         return []
     if fresh != text:                   # at once: rendering takes seconds, and an edit made meanwhile stays
         with _replacing(md_path) as new:
-            new.write_text(fresh, encoding="utf-8", newline="\r\n" if "\r\n" in saved else "\n")
-    if not pdf or not pdf_path.exists() or _keywords(pdf_path) == _drawn(found):
+            new.write_text(fresh, encoding="utf-8", newline="\r\n" if b"\r\n" in saved else "\n")
+            if md_path.read_bytes() != saved:
+                raise RuntimeError("report.md was saved by another program at this moment; ask for it once more")
+    if not pdf or not pdf_path.exists():
         return []
+    mark, *problems = _keywords(pdf_path)
+    if mark == _drawn(found):
+        return problems
     with _replacing(pdf_path) as new:
         return markdown_to_pdf(fresh, str(new), title=title)
 
@@ -756,7 +761,6 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         title=title or "Argus report",
         author="Argus (coding-app)",
         subject=f"Research report: {title or 'report'}",
-        keywords=_drawn(found) if found else "",
     )
     text_frame = Frame(
         MARGIN, MARGIN, content_width, PAGE_H - 2 * MARGIN,
@@ -914,8 +918,11 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
     if in_code and code_buf:
         flow.extend(_code_card("\n".join(code_buf)))
 
+    problems = [f"formula `{tex[:80].replace('`', chr(39))}`: {problem}" for problem, tex in undrawn.items()]
+    if found:
+        doc.keywords = "\n".join([_drawn(found), *problems])
     doc.build(flow, **({"canvasmaker": pdf_formulas.FormulaCanvas} if found else {}))
-    return [f"formula `{tex[:80].replace('`', chr(39))}`: {problem}" for problem, tex in undrawn.items()]
+    return problems
 
 
 # ---------------------------------------------------------------------------

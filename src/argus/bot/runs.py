@@ -18,10 +18,10 @@
   ``existing`` with its run, live or finished, before the busy check; the
   ref is claimed with the run (in the registry, then the library row).
   ``notify_chat`` False posts nothing to the chat for that run (no progress
-  card, gate message, line or file); ``auto_approve_plan`` /
-  ``auto_send_report`` act on that gate as soon as the drive reaching it
-  ends (actor ``auto``). The options live on the library row, so they
-  outlast a restart.
+  card, gate message, line or file) but the answer to a ``/report`` there;
+  ``auto_approve_plan`` / ``auto_send_report`` act on that gate as soon as the
+  drive reaching it ends (actor ``auto``). The options live on the library
+  row, so they outlast a restart.
 - **Cancel = drain**: ``request_drain``; LangGraph raises ``GraphDrained``
   at the next superstep boundary with the checkpoint saved. ``task.cancel()``
   only after ``ARGUS_CANCEL_DRAIN_TIMEOUT_S`` (it cannot stop a node's
@@ -1456,7 +1456,8 @@ async def _send_report(h: RunHandle, paths: dict) -> None:
 
 
 async def resend_report(row: dict, *, chat_id: int) -> Outcome:
-    """/report: the run's report again, as Send gives it. The run does not move."""
+    """/report: the run's report again, as Send gives it, also of a run with
+    ``notify_chat`` off (the chat asked for it). The run does not move."""
     h = RunHandle.of(row, chat_id)
     try:
         paths = ((await h.graph.aget_state(h.cfg)).values or {}).get("report_paths") or {}
