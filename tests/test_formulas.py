@@ -84,6 +84,18 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
     ("so ℙ(Ŷ=Y|P̂=p)=p, ρ = cov(X, Y)/(σ_X σ_Y), E[Y(1) − Y(0)|X = x], and |x − μ| < ε, where θ's gradient is ∂L/∂θ",
      r"so $\mathbb{P}(\hat{Y}=Y|\hat{P}=p)=p$, $\rho = \operatorname{cov}(X, Y)/(\sigma_X \sigma_Y)$, $E[Y(1) - Y(0)|X = x]$, "
      r"and $|x - \mu| < \epsilon$, where $\theta$'s gradient is $\partial L/\partial\theta$"),
+    # a star between two factors is a product, else an index; and a prime belongs to the index before it
+    ("w = w − η*(∂L/∂w) + λ*‖w‖² and Q*(s_{t+1}, a) = r + γ*max_a V*(s), y = θ*x + b*√k, all at θ*",
+     r"$w = w - \eta\cdot(\partial L/\partial w) + \lambda\cdot\|w\|^2$ and $Q^*(s_{t+1}, a) = r + \gamma\cdot\max_a V^*(s)$, "
+     r"$y = \theta\cdot x + b\cdot\sqrt{k}$, all at $\theta^*$"),
+    ("V^π'(s) ≥ V^π(s), and p(x) ∝ e^(−½ x₁² − ½ x₂² − ½ x₃² − ½ x₄²)",
+     r"$V^{\pi'}(s) \geq V^\pi(s)$, and $p(x) \propto e^{-\frac{1}{2} x_1^2 - \frac{1}{2} x_2^2 - \frac{1}{2} x_3^2 - \frac{1}{2} x_4^2}$"),
+    ("log p_θ(x) ≥ E_qφ(z|x)[log p_θ(x|z)] in short, and Y = X'β + ε, y_t = x_t'β, but la valeur de l'α = 1 and θ's x*",
+     r"$\log p_\theta(x) \geq E_{q\phi}(z|x)[\log p_\theta(x|z)]$ in short, and $Y = X'\beta + \epsilon$, $y_t = x_t'\beta$, "
+     r"but la valeur de l'α = 1 and $\theta$'s x*"),
+    ("the predictive p(y*|x*, D) with KL(q*‖p) and ‖x*‖ ≤ ‖θ‖, α*(f(x) + 1)",
+     r"the predictive $p(y^*|x^*, D)$ with $\operatorname{KL}(q^*\|p)$ and $\|x^*\| \leq \|\theta\|$, $\alpha\cdot(f(x) + 1)$"),
+    ("good agreement (Cohen's κ = 0.81), Cronbach’s α = .87", r"good agreement (Cohen's $\kappa = 0.81$), Cronbach’s $\alpha = .87$"),
     # an index or a Greek letter alone counts in a text that has a formula
     ("With $\\phi$: here φ and θ_0 are weights, x_i data, p(z) a prior, *θ* free, a β-VAE takes 5 μs.",
      "With $\\phi$: here $\\phi$ and $\\theta_0$ are weights, $x_i$ data, $p(z)$ a prior, *$\\theta$* free, a β-VAE takes 5 μs."),
@@ -192,6 +204,10 @@ def test_a_multi_line_formula_in_a_quote_or_list_loses_the_line_prefix():
     "√ A new feature in 𝗯𝗼𝗹𝗱 letters, v_1.2, mail a_b@x.org, path/to/x_1.py, C:\\x_1, <b>θ</b>, H₂O, x | y || z",
     "reroute 0 % · judge diversity ⚠ · judged 32/32, C++ ≥ 17, A/B, I/O ≤ 3, A → B",
     "Η μέθοδος είναι απλή: α = 5 και β = 3, όπως λέει η μελέτη",
+    "The slope was positive (*β* = 0.42, *SE* = 0.1), *pθ*(x) = Z, *γ* ∈ (0, 1), and the case 'β' = 2",
+    "Where does the index end: y = w^Tφ(x), X^Tβ, y = x_iβ, y = β_0 + β_1x, ∫ x^2dx = 3",
+    "Bei α = 0,05 und β = 0,2",
+    "√ 24/7 support, √ 3 users, √ Included; 𝗛𝗼𝘄 𝘁𝗼 𝗯𝘂𝗶𝗹𝗱 𝗮𝗻 𝗔𝗜 𝗮𝗴𝗲𝗻𝘁",
     "He paid $5 (e.g. \\(see note\\)), Smith et al. \\(2018\\).",
     "Nothing to draw: $$\\label{eq:1}$$ or $$\\nonumber$$",
     "We call $x_i\r\n\r\nand it costs a lot$ here.",
@@ -222,7 +238,7 @@ def test_space_inside_the_delimiters_of_a_formula(raw, want):
     "$$" + " " * 20_000 + "x", "\\[" + " " * 20_000 + "x", "$$x" + " " * 20_000 + "y", "$a^2$" + " " * 20_000 + "y $a^2$",
     "\\[" * 10_000, "\\\\(" * 10_000, "\\(\\[" * 5_000, "](" * 10_000, "\\[1\\] " * 3_000, "$ " * 10_000 + "\\alpha",
     "\\alpha + (foo bar) + " * 1_000, "$x_1" + "~" * 20_000 + "$",
-    *("θ_0 = 1 " + s * (20_000 // len(s)) for s in ("](θ", "[θ](", "p(x|", "KL(q||", "E[", "‖", "|", "√(", "θ*", "Σ_k ("))],
+    *("θ_0 = 1 " + s * (20_000 // len(s)) for s in ("](θ", "[θ](", "p(x|", "KL(q||", "E[", "‖", "|", "√(", "θ*", "Σ_k (", "·|", "|x|", "‖θ", "x* ", "x^((a)"))],
     ids=lambda text: repr(text[:14]))
 def test_no_text_takes_long(text):
     """``re`` holds the interpreter while it looks: a page that made it take minutes would stop the bot."""

@@ -217,10 +217,15 @@ _FONTS = "\u2102\u210b-\u210e\u2110-\u2112\u2115\u2119-\u211d\u2124\u2130-\u2133
 _ACCENTED = "âĉêĝĥîĵôŝûŵŷẑãẽĩñõũỹāēīōūȳẋẏ"
 _ACCENTED += _ACCENTED.upper() + "\u1fb1"                        # ᾱ
 _UP, _DOWN = "²³¹⁰ⁱ⁴-ⁿᴬ-ᵡʰ-ʸˡ-ˣᶜᶠᶻᶿ", "₀-₎ₐ-ₜᵢ-ᵪⱼ"
-_PARENS = r"\((?:[^()\n]|\([^()\n]*\)){1,80}\)"
-_SUB = rf"(?:\\?_(?:{_BRACES}|[A-Za-z0-9{_GL}]+)|[{_DOWN}]+)"
-_SUP = rf"(?:\^(?:{_BRACES}|{_PARENS}|[-−+]?[A-Za-z0-9{_GL}∞]+|\*)|[{_UP}]+|\*(?![\w*]))"
-_PRIME = r"(?:['’′](?![^\W_]))?"                                 # not the one of "θ's"
+_PARENS = r"\((?:[^()\n]++|\([^()\n]*+\))++\)"
+# what a "*" multiplies: a symbol, a norm, a bracket with an operator in it. Else it is an index: "θ*", "V*(s)", "p(x*|z)"
+_FACTOR = (r"(?:[\w√∑∏∫∂∇]|[|‖∥]{1,2}(?=[\w(√∂∇−-])(?:[^|‖∥()\n]++|\([^()\n]*+\))++[|‖∥]"
+           r"|\((?:[^-−+*/∂∇√(){}\n]++|\{[^{}\n]*+\}|\([^()\n]*+\))*+[-−+*/∂∇√])")
+# an index without braces that goes on in other letters ("x_iβ", "w^Tx", "x^2dx") ends nobody knows where, but for "E_qφ"
+_SUB = rf"(?:\\?_(?:{_BRACES}|(?!\d+[A-Za-z{_GL}]|(?<![E𝔼]_)[A-Za-z]+[{_GL}])[A-Za-z0-9{_GL}]+)|[{_DOWN}]+)"
+_SUP = (rf"(?:\^(?:{_BRACES}|{_PARENS}|[-−+]?(?!\d+[A-Za-z{_GL}]|T[A-Za-z{_GL}])[A-Za-z0-9{_GL}∞]+|\*)|[{_UP}]+"
+        rf"|\*(?!\*|{_FACTOR}))")
+_PRIME = rf"(?:['’′](?![^\W_])|(?<![^_^][cdjlmnstuCDJLMNSTU])['’′](?=[{_GL}]))?"     # "X'β"; not the one of "θ's", "l'α"
 _INDEXED = rf"{_PRIME}(?:{_SUB}{_SUP}?|{_SUP}{_SUB}?)?{_PRIME}"
 _LETTER = rf"(?:(?<![A-Za-z])(?![Aa] [^\W\d_])[A-Za-z](?![A-Za-z])|[{_GL}{_FONTS}{_ACCENTED}])[\u0302-\u0304\u0307]?"
 _GREEK_WORD = rf"(?:{_GREEK.replace(' xi ', ' ').replace(' ', '|')})(?![A-Za-z])"       # "xi" is x_i that lost its index
@@ -231,7 +236,7 @@ _NUMBER = (r"(?:(?:(?<![(\[,])[1-9]\d{0,2}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?|(?<![
            r"|[¼½¾⅓⅔]|∞")
 _SUM = (rf"[ΣΠ](?=_\{{[^{{}}]*[=∈]|(?:{_SUB}{_SUP}?)? ?(?:[^\W_{_UP}{_DOWN}]|[√∑∏])|{_SUB}{_SUP}? ?[(\[]"      # no matrix
         r"| ?\([^()|;,]{0,200} [-−+] )")
-_FUNCTION = rf"(?:(?:arg ?(?:max|min)|log|ln|exp|max|min|sup|inf|lim|det|Pr|sin|cos|tanh?)(?![A-Za-z])|[∑∏∫√∇∂]|{_SUM})"
+_FUNCTION = rf"(?:(?:arg ?(?:max|min)|log|ln|exp|max|min|sup|inf|lim|det|Pr|sin|cos|tanh?)(?![A-Za-z])|[∑∏∫∇∂]|√(?! [\dA-Z])|{_SUM})"
 _FUNCTIONS = re.compile(rf"(?:{_FUNCTION}{_INDEXED} ?){{0,5}}+")
 _OPERANDS = [re.compile(rf"(?:{_NAME}|{_CALLED}|{_LETTER}|{_LETTERS}|{_NUMBER}{more}){_INDEXED}")
              for more in ("", r"|…|\.{3}|·")]                   # inside brackets also "f(·)" and "(x_1, …, x_n)"
@@ -239,17 +244,18 @@ _APART = [re.compile(                                           # what stands be
     rf" ?(?:<=|>=|:=|<(?!/?[A-Za-z][^<>\n]{{0,200}}>)|[+=>≤≥≠≈∼∝≡∈∉⊙⊗⊕∘·⋅×÷±/→←↦−]|~(?!~)|{more}) ?[-−]?(?=\S)"
     rf"| (?={_FUNCTION}|{_NAME}[_^(\[{_UP}]|d[b-df-hj-np-tv-z](?![A-Za-z]))"
     rf"|(?<!\d) (?={_LETTER}[_^{_UP}{_DOWN}]|[{_GL}](?![\w-]))|(?=[^\d\s(\[])")
-    for more in (r"(?<= )[-*](?= )|-(?=[\d(])|(?<=[\w)\]])\|(?=[\w(])", "[-*]")]
+    for more in (rf"(?<= )[-*](?= )|(?<! )\*(?={_FACTOR})|-(?=[\d(])|(?<=[\w)\]])\|(?=[\w(])", "[-*]")]
 _OPENS_GROUP = re.compile(r"(\(|\[(?!\d{1,3}[\],;–-])|(?:(?<=∈)|(?<=∈ ))\[|‖|∥|\|\|?) ?")                       # no citation
 _LISTED = re.compile(r" ?(?:(?:\\?\|){1,2}|[,;:‖∥]) ?")         # between a group's entries: "(z|x; θ)"
 _INDEX = re.compile(_INDEXED)
 
 
-def _typed_end(text: str, pos: int, depth: int = 0) -> int:
-    """Where the formula typed in plain characters at ``pos`` ends; ``pos`` itself where there is none."""
+def _typed_end(text: str, pos: int, depth: int = 0, bars: str = "") -> int:
+    """Where the formula typed in plain characters at ``pos`` ends; ``pos`` itself where there is none.
+    ``bars`` are open there: the next one of the kind closes its group."""
     start = end = pos
     pos += text.startswith(("-", "−"), pos)
-    while end - start < 400 and (after := _operand_end(text, pos, depth)) > pos:
+    while end - start < 400 and (after := _operand_end(text, pos, depth, bars)) > pos:
         end = after
         if not (apart := _APART[depth > 0].match(text, end)):
             break
@@ -257,25 +263,25 @@ def _typed_end(text: str, pos: int, depth: int = 0) -> int:
     return end
 
 
-def _operand_end(text: str, pos: int, depth: int) -> int:
+def _operand_end(text: str, pos: int, depth: int, bars: str) -> int:
     for at in dict.fromkeys((_FUNCTIONS.match(text, pos).end(), pos)):                  # "Σ_k (the covariance …)": no sum
         operand = _OPERANDS[depth > 0].match(text, at)
-        after = operand.end() if operand else _group_end(text, at, depth)
+        after = operand.end() if operand else _group_end(text, at, depth, bars)
         if after > at:
             break
     else:
         return pos
     while after > at:                                           # f(x), E_q[log p(x)]
-        at, after = after, _group_end(text, after, depth) if text.startswith(("(", "["), after) else after
+        at, after = after, _group_end(text, after, depth, bars) if text.startswith(("(", "["), after) else after
     return pos if text.startswith("(", at) else at              # "N(the prior)"
 
 
-def _group_end(text: str, pos: int, depth: int) -> int:
+def _group_end(text: str, pos: int, depth: int, bars: str = "") -> int:
     m = _OPENS_GROUP.match(text, pos)
-    if not m or depth > 3:
+    if not m or depth > 3 or m[1][0] in bars:
         return pos
-    close, at = {"(": ")", "[": "]"}.get(m[1], m[1]), m.end()
-    while (after := _typed_end(text, at, depth + 1)) > at:
+    close, at, bars = {"(": ")", "[": "]"}.get(m[1], m[1]), m.end(), bars + m[1][0].strip("([")
+    while (after := _typed_end(text, at, depth + 1, bars)) > at:
         if text.startswith((close, f" {close}"), after):
             return _INDEX.match(text, text.index(close, after) + len(close)).end()
         if not (m := _LISTED.match(text, after)):
@@ -296,8 +302,11 @@ _UNIT = re.compile(r"(?:\d[\d.,]*)?(?:m[²³]|[µμ](?:[smglLMAVWFHJNT]|mol|Pa|H
 _WORDS = re.compile("[α-ωά-ώ]{3}|[\U0001d400-\U0001d7ff]{3}")    # Greek; and letters styled for a post's headline
 _NONE = "\ue003"                                                # where no formula is, nor goes on
 _STARTS = re.compile(rf"(?P<kept>{_CODE}|(?:\[[^\[\]\n]*+)?\]\([^)\n]{{0,2000}}+\)|https?://\S+|</?[A-Za-z][^<>\n]*+>)"
-                     rf"|(?<![\w\\./:@#&^)\]}}${_INLINE}{_DISPLAY}{_END}-])(?=[-−]?(?:[^\W_]|[(‖∥∑∏∫√∇∂]|\|\S))", re.S)
-_GOES_ON = re.compile(rf"[\w\\^@{{${_INLINE}{_DISPLAY}]|\.\w")      # "n_gpu_layers", "x_1.py", "θ$_0$"
+                     rf"|(?<![^\W\d_]['’])(?<![\w\\./:@#&^)\]}}${_INLINE}{_DISPLAY}{_END}-])"               # Cohen's κ
+                     r"(?=[-−]?(?:[^\W_]|[(‖∥∑∏∫√∇∂]|\|\S))", re.S)
+_GOES_ON = re.compile(rf"[\w\\^@{{${_INLINE}{_DISPLAY}]|\.\w|,\d")  # "n_gpu_layers", "x_1.py", "θ$_0$", "0,05"
+_MARKED = re.compile(r"[^\s*'’]{1,12}[*'’](?= ?[=<>≤≥≠≈∼~∝≡∈∉]|[(\[_^])")                    # "*β* = 0.4", "'β' = 2"
+_HEADLINE = re.compile("[\U0001d400-\U0001d433\U0001d5a0-\U0001d6a3]{3}")                       # 𝗛𝗼𝘄 𝘁𝗼
 _HINT = re.compile(rf"[{_GL}{_FONTS}{_UP}{_DOWN}∑∏∫√∇∂∝∈⊙⊗‖∥∞]|\|\||[A-Za-z][_^]|(?<![A-Za-z])[A-Za-z][(\[]")
 
 
@@ -336,6 +345,9 @@ def _runs(text: str) -> list[tuple[int, int, bool]]:
         pos = m.end()
         if m["kept"]:
             continue
+        if text[pos - 1:pos] in ("*", "'", "‘") and (marked := _MARKED.match(text, pos)):
+            pos = marked.end()
+            continue
         end = _typed_end(text, pos)
         if end == pos or text[pos] == "(" and text[end - 1] == ")" and _group_end(text, pos, 0) == end and (
                 "," not in text[pos:end] or _RELATED.search(text, pos, end)):           # "(θ = 1)": a remark
@@ -345,12 +357,13 @@ def _runs(text: str) -> list[tuple[int, int, bool]]:
             pos = end
             continue
         mark, line = text[end - 1], text.rfind("\n", 0, pos) + 1                        # *θ*, 'the θ'
-        end -= mark in "*'" and bool(re.compile(rf"(?<![\w\\{mark}])\{mark}(?=[^\s{mark}])").search(text, line, pos + 1))
+        end -= mark in "*'" and bool(re.compile(rf"(?<![\w\\{mark}])\{mark}(?=[^\s{mark}])").search(text, max(line, pos - 300), pos + 1))
         run, number = text[pos:end], re.search(r"\d ?$", text[max(0, pos - 2):pos])
         sure = bool(_SURE.search(run) or _RELATED.search(run) and _SYMBOL.search(run))
         unit = _UNIT.match(run)
         if ((sure or not number and not re.match(rf"-[A-Za-z{_GL}]", text[end:end + 2])                                  # β-VAE
              and re.search(rf"[{_GL}]|{_LIKELY.pattern}", run)) and not _WORDS.search(run)
+                and not _HEADLINE.search(text, max(line, pos - 40), end + 40)
                 and not (unit and (number or run[0].isdigit() or unit.end() == len(run)))):                              # 5 kΩ
             runs.append((pos, end, sure))
         pos = end
@@ -390,7 +403,8 @@ def _typeset(run: str) -> str:
     tex = re.sub(rf"([_^])([-−+]?[A-Za-z0-9{_GL}∞]+)", r"\1{\2}", tex)
     tex = re.sub(r"(?<![A-Za-z])((?:max|min|sup|inf)_\{\w)\}['’′]", r"\1'}", tex)
     tex = re.sub(_SUM, lambda m: "∑∏"[m[0] == "Π"], tex)
-    tex = re.sub(r"(?<=[^\s^])\*(?![\w\\*(])|(?<=[^\s\d^])\*(?=\()", "^{*}", tex)
+    tex = re.sub(r"(\^\{[^{}]*)\}['’′]", r"\1'}", tex)
+    tex = re.sub(rf"(?<=[^\s^])\*(?!\*|\\|{_FACTOR}|(?<=\d\*)\()", "^{*}", tex)
     tex = re.sub(r"(\w)([\u0302-\u0304\u0307])", lambda m: rf"\{_ACCENTS[m[2]]}{{{m[1]}}}", tex)
     tex = re.sub(r"√ ?(?:\(((?:[^()]|\([^()]*\))*)\)|((?:\\\w+\{\w\}|\d+|\w)(?:[_^]\{[^{}]*\})*))", r"\\sqrt{\1\2}", tex)
     tex = re.sub(rf"(?<![A-Za-z\\]){_GREEK_WORD}", r"\\\g<0>" + "\0", tex)
