@@ -280,6 +280,7 @@ def test_formulas_count_towards_the_limits_as_the_server_counts_them():
      r"a \text{≲} b \text{≳} c \text{⇝} d \text{≜} e := f"),
     (r"\underset{k}{a + b}", r"\underset{k}{a + b}"),                      # "a + b_k" would read differently
     (r"\footnotesize\boxed{E=mc^2}", r"{E=mc^2}"),
+    (r"\fbox{if a} = b", r"\text{if a} = b"),
     (r"\underbrace{a + b}_{\text{fit}}", r"\underline{a + b}_{\text{fit}}"),
     (r"a = b \tag{3}", r"a = b \qquad (3)"),
     (r"\begin{gathered}a\\[4pt] b\end{gathered}", r"\begin{gather}a\\ b\end{gather}"),

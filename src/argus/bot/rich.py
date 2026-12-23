@@ -82,7 +82,7 @@ _COMMANDS = {
     "lVert": r"\Vert", "rVert": r"\Vert", "bm": r"\boldsymbol", "mathscr": r"\mathcal", "operatorname": r"\operatorname",
     "dbinom": r"\binom", "tbinom": r"\binom", "bigm": r"\big", "Bigm": r"\Big", "coloneqq": ":=", "sharp": r"\#",
     "vcentcolon": ":", "lesssim": r"\text{≲}", "gtrsim": r"\text{≳}", "leadsto": r"\text{⇝}", "triangleq": r"\text{≜}",
-    "underbrace": r"\underline", ":": r"\;"} | dict.fromkeys(
+    "underbrace": r"\underline", "fbox": r"\text", ":": r"\;"} | dict.fromkeys(
         "/ tiny scriptsize footnotesize small normalsize large middle boxed mathop mathrel mathbin mathord".split(), "")
 _NAME = r"\\[A-Za-z]+\*?(?:\{[A-Za-z\\, ]*\})?"
 _STACKED = re.compile(rf"\\(underset|overset|stackrel)\s*({_BRACES})\s*"        # over or under one sign or operator
