@@ -123,6 +123,31 @@ def test_a_reading_with_other_letters_than_the_page_is_dropped(model, reading):
     assert model.formulas([*_text(700, 3), *_row(645), *_text(615, 3)]) == {}
 
 
+@pytest.mark.parametrize("number, reading, kept", [
+    ("12.5", "1 2 . 5", True), ("12.5", "1 2 5", False), ("12.5", "2 1 . 5", False), ("125", "1 2 . 5", False), ("1, 2", "2 1", False),
+    ("12", r"\frac { 1 } { 2 }", True), ("10 000", r"1 0 \, 0 0 0", True)])
+def test_a_number_has_the_pages_digits_in_their_order(model, number, reading, kept):
+    model.answers = [f"Y = D U + {reading}"]
+    page = [*_text(700, 3), *_row(645), ("T", 10, 238, 645, f"+ {number}"), *_text(615, 3)]
+    assert bool(model.formulas(page)) is kept
+
+
+def test_a_decimal_point_may_have_its_fonts_code(model):
+    model.answers = ["Y = D U + 1 2 . 5"]
+    page = [*_text(700, 3), *_row(645), ("T", 10, 238, 645, "+ 12"), ("MI", 10, 256, 645, ":"), ("T", 10, 259, 645, "5"), *_text(615, 3)]
+    assert model.formulas(page) == {0: ["Y=DU+12.5"]}
+
+
+@pytest.mark.parametrize("further, reading, kept", [
+    ((), r"\not =", False), ((), r"\neq", False), ((), r"= \nabla", False), (("T", r"\("), r"\neq (", False), (("MI", ","), r"\neq ,", False),
+    (("T", "/"), r"\neq", True), (("T", "~"), r"= \sim", True), (("SY", "8"), r"= \nabla", True), (("SY", "8"), r"\neq \nabla", False)])
+def test_a_reading_has_a_further_sign_only_where_the_page_has_one_without_a_name(model, further, reading, kept):
+    model.answers = [f"Y {reading} D U"]
+    between = [(further[0], 10, 217, 645, further[1])] if further else []
+    page = [*_text(700, 3), ("MI", 10, 200, 645, "Y"), ("T", 10, 210, 645, "="), *between, ("MI", 10, 225 if further else 220, 645, "DU"), *_text(615, 3)]
+    assert bool(model.formulas(page)) is kept
+
+
 def test_a_reading_that_the_page_contradicts_gets_two_more_looks(model):
     page = [*_text(700, 3), *_row(645), *_text(615, 3)]
     model.answers = ["Y = D V", "Y = D", "Y = D U"]
