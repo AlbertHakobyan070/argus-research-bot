@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -134,6 +135,13 @@ def test_a_formula_keeps_the_punctuation_beside_it_on_its_line():
                    '(see <span class="tex-nb"><span class="tex">z_1</span>).</span></p>')
 
 
+def test_a_long_run_of_brackets_does_not_hold_up_a_title():
+    started = time.perf_counter()
+    out = render.with_formulas(f"{'(' * 60_000} and ((\\(x_1\\)).")
+    assert time.perf_counter() - started < 3
+    assert out.endswith('( and <span class="tex-nb">((<span class="tex">x_1</span>).</span>')
+
+
 def test_a_formula_carries_no_markup_into_the_page():
     out = render.render_report("So $\\eta <img src=x onerror=alert(1)>$ and $$\\href{javascript:alert(2)}{y} </span><b>$$ [1].")
     assert "<img" not in out and "<b>" not in out and out.count("</span>") == 4      # 2 formulas, the citation, its column
@@ -167,8 +175,8 @@ def test_the_console_draws_with_the_vendored_katex():
     assert got == [True] * len(formulas)
     common = (server.STATIC_DIR / "views" / "common.js").read_text(encoding="utf-8")
     [folder] = re.findall(r'KATEX = "/static/([^"]+)"', common)
-    for name in re.findall(r"\$\{KATEX\}([\w.]+)", common):
-        assert (server.STATIC_DIR / folder / name).is_file(), name
+    names = re.findall(r"\$\{KATEX\}([\w.]+)", common)
+    assert names and all((server.STATIC_DIR / folder / name).is_file() for name in names), names
 
 
 def test_a_formula_stays_readable_when_the_renderer_breaks():

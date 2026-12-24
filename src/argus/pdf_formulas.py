@@ -17,7 +17,7 @@ from itertools import groupby
 import mathra
 from reportlab.lib.colors import HexColor
 from reportlab.lib.styles import ParagraphStyle
-from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfbase.pdfmetrics import getAscentDescent, stringWidth
 from reportlab.pdfgen.canvas import FILL_NON_ZERO, Canvas
 from reportlab.platypus import Flowable, Paragraph
 
@@ -27,8 +27,9 @@ _SVG = "{http://www.w3.org/2000/svg}"
 _TALLEST = 600                                  # points: less than a page's text column, whatever the formula
 _UNKNOWN = "#c0392b"                            # the engine's red for LaTeX that it does not know
 _NUMBER = re.compile(r"-?[\d.]+(?:e-?\d+)?")
-# a formula with what must not part from it at the end of a line: "(" before, "th," after
-_IN_LINE = re.compile(rf"([(\[“‘\"']*){PLACEHOLDER.pattern}([\w)\]”’\"'.,;:!?%/-]*)")
+# a formula with what must not part from it at the end of a line: "(" before, "th," after; a run of brackets
+# counts from its first one, else a long run takes quadratic time
+_IN_LINE = re.compile(rf"((?:(?<![(\[“‘\"'])[(\[“‘\"']+)?){PLACEHOLDER.pattern}([\w)\]”’\"'.,;:!?%/-]*)")
 
 
 def _numbers(text: str) -> list[float]:
@@ -159,6 +160,14 @@ class _Paragraph(Paragraph):
     with images shorter than it stacks them, and puts the first baseline one font size below
     the top whatever stands in that line: tall formulas would reach into the neighbours."""
     _lower = 0.0
+
+    def breakLines(self, width):
+        broken = super().breakLines(width)
+        for line in broken.lines if broken.kind == 1 else ():   # one that starts with an image comes with the height of the last
+            spans = [(word.cbDefn.valign, word.cbDefn.valign + word.cbDefn.height) if hasattr(word, "cbDefn")
+                     else getAscentDescent(word.fontName, word.fontSize)[::-1] for word in line.words]
+            line.descent, line.ascent = min(low for low, _ in spans), max(high for _, high in spans)
+        return broken
 
     def wrap(self, width, height):
         width, self.height = super().wrap(width, height)

@@ -373,6 +373,24 @@ def test_a_formulas_indices_make_no_twins_but_its_values_part_them():
     assert not quarantine.twins(a, b, [3], [3]), "indices 0 and 1 are no shared numbers"
     assert not quarantine.twins(r"Training sets $\beta = 0.9$ here", r"Training sets $\beta = 0.99$ here", [3], [3])
     assert quarantine.twins(r"Training sets $\beta = 0.9$ here", r"Training sets $\beta = 0.9$ here.", [3], [3])
+    a, b = r"The objective is $\sum_{i=2}^{8} x_i + \sum_{j=3}^{9} y_j$", r"The bound needs $\prod_{i=2}^{8} a_i > \prod_{j=3}^{9} b_j$"
+    assert not quarantine.twins(a, b, [3], [3]), "nor where a sum begins"
+
+
+@pytest.mark.parametrize("a, b", [
+    (r"The method sets $\beta = 0.9$ and $n = 100$", r"Tuning uses $n = 100$ observations with $\beta = 0.9$"),
+    (r"The method sets $\beta = 0.9$ and $n = 100$", "Tuning uses 100 observations with a rate of 0.9"),
+    (r"The method sets $\beta = 0.9, n = {100}$", r"Tuning uses 100 observations with $\beta = 0.9$")])
+def test_two_values_that_formulas_state_make_twins(a, b):
+    assert quarantine.twins(a, b, [3], [3]) and quarantine.twins(b, a, [3], [3])
+    assert not quarantine.twins(a, b, [3], [4]), "of one source only"
+
+
+@pytest.mark.parametrize("number", [r"1\,000", "1{,}000", r"2\,500", "2{,}500"])
+def test_a_number_with_its_thousands_apart_is_one_value(number):
+    plain = "".join(filter(str.isdigit, number))
+    a, b = f"The corpus does not hold $n = {number}$ documents or $m = {plain}$ examples", f"Each hidden layer has $x = {number}$ inputs and $y = {plain}$ weights"
+    assert not quarantine.twins(a, b, [3], [3]), "one number in two spellings, not two that agree"
 
 
 def test_a_judges_reason_keeps_its_formula():

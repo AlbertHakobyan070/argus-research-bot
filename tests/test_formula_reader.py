@@ -6,11 +6,13 @@ import json
 import logging
 import subprocess
 import threading
+import time
 from collections import Counter
 
 import pytest
 
 from argus.engines import fetchers, formula_reader
+from argus.formulas import stands_in
 
 pytest.importorskip("pypdfium2")
 
@@ -19,7 +21,7 @@ pytest.importorskip("pypdfium2")
 _FONTS = {"T": ("Times-Roman", ""), "MI": ("CMMI10", "15 /epsilon1 96 /lscript"), "SY": ("CMSY10", ""), "EX": ("CMEX10", ""), "AM": ("MSAM10", ""),
           "NX": ("CMEX9", "88 /summation 90 /integral"), "CM": ("CMMI8", "/G0"), "LM": ("LMMathItalic10-Bold", "/G0"), "BX": ("CMBX10", "/G0"), "GS": ("CMSY10", "/G0"),
           "PZ": ("PazoMath-Italic", ""),
-          "NS": ("CMSY8", "0 /minus 20 /lessequal 24 /similar 33 /arrowright 50 /element 59 /uni21DD")}
+          "NS": ("CMSY8", "0 /minus 17 /radical 20 /lessequal 24 /similar 33 /arrowright 50 /element 59 /uni21DD")}
 _PROSE = "The estimator solves the moment condition below and it converges at the usual rate"
 
 
@@ -121,6 +123,33 @@ def test_a_reading_with_other_letters_than_the_page_is_dropped(model, reading):
     assert model.formulas([*_text(700, 3), *_row(645), *_text(615, 3)]) == {}
 
 
+@pytest.mark.parametrize("number, reading, kept", [
+    ("12.5", "1 2 . 5", True), ("12.5", "1 2 5", False), ("12.5", "2 1 . 5", False), ("125", "1 2 . 5", False), ("1, 2", "2 1", False),
+    ("12", r"\frac { 1 } { 2 }", True), ("10 000", r"1 0 \, 0 0 0", True),
+    (".125", ". 1 2 5", True), (".125", "1 2 5", False), ("125", ". 1 2 5", False), ("[.6, .8]", "[ . 6 , . 8 ]", True), ("[.6, .8]", "[ 6 , . 8 ]", False),
+    ("(1).3", "( 1 ) . ^ { 3 }", True), ("0.5", "0 . ^ { 5 }", True), ("1...5", r"1 \ldots 5", True), ("s.t. 5", r"\mathrm { s . t . } 5", True)])      # a footnote's number
+def test_a_number_has_the_pages_digits_in_their_order(model, number, reading, kept):
+    model.answers = [f"Y = D U + {reading}"]
+    page = [*_text(700, 3), *_row(645), ("T", 10, 238, 645, f"+ {number}"), *_text(615, 3)]
+    assert bool(model.formulas(page)) is kept
+
+
+def test_a_decimal_point_may_have_its_fonts_code(model):
+    model.answers = ["Y = D U + 1 2 . 5"]
+    page = [*_text(700, 3), *_row(645), ("T", 10, 238, 645, "+ 12"), ("MI", 10, 256, 645, ":"), ("T", 10, 259, 645, "5"), *_text(615, 3)]
+    assert model.formulas(page) == {0: ["Y=DU+12.5"]}
+
+
+@pytest.mark.parametrize("further, reading, kept", [
+    ((), r"\not =", False), ((), r"\neq", False), ((), r"= \nabla", False), (("T", r"\("), r"\neq (", False), (("MI", ","), r"\neq ,", False),
+    (("T", "/"), r"\neq", True), (("T", "~"), r"= \sim", True), (("SY", "8"), r"= \nabla", True), (("SY", "8"), r"\neq \nabla", False)])
+def test_a_reading_has_a_further_sign_only_where_the_page_has_one_without_a_name(model, further, reading, kept):
+    model.answers = [f"Y {reading} D U"]
+    between = [(further[0], 10, 217, 645, further[1])] if further else []
+    page = [*_text(700, 3), ("MI", 10, 200, 645, "Y"), ("T", 10, 210, 645, "="), *between, ("MI", 10, 225 if further else 220, 645, "DU"), *_text(615, 3)]
+    assert bool(model.formulas(page)) is kept
+
+
 def test_a_reading_that_the_page_contradicts_gets_two_more_looks(model):
     page = [*_text(700, 3), *_row(645), *_text(615, 3)]
     model.answers = ["Y = D V", "Y = D", "Y = D U"]
@@ -135,11 +164,22 @@ def test_a_reading_that_the_page_contradicts_gets_two_more_looks(model):
     (r"\024", r"Y \leqslant D U", True), (r"\024", r"Y \geq D U", False), (r"\024", "Y D U", False),        # ≤
     (r";", r"Y \leadsto D U", True), (r";", r"Y \sim D U", False),                                          # ⇝
     (r"\000", "Y - D U", True), (r"\000", "Y + D U", False),                                                # −
+    (r"\021", r"Y \sqrt { D U }", True), (r"\021", "Y D U", False), ("", r"Y \sqrt { D U }", False),          # √
     (r"\000!", r"Y \xrightarrow { } D U", True),                                # an arrow is drawn with a minus sign
 ])
 def test_a_reading_with_another_sign_than_the_page_names_is_dropped(model, sign, reading, kept):
     model.answers = [f"{reading} = 0"]
     page = [*_text(700, 3), ("NS", 10, 200, 645, f"Y{sign}DU"), ("T", 10, 228, 645, "= 0"), *_text(615, 3)]
+    assert bool(model.formulas(page)) is kept
+
+
+@pytest.mark.parametrize("signs, reading, kept", [
+    (r"Y\000!DU", r"Y \to D U", True), (r"Y\000\000!DU", r"Y \longrightarrow D U", True), ("YY!DU", r"Y Y \longrightarrow D U", True),
+    (r"Y!D\000U", r"Y \to D U", False), (r"Y!D\000U", r"Y \to D - U", True),
+    (r"Y\000 !DU", r"Y \to D U", False), (r"Y\000 !DU", r"Y - \to D U", True), (r"Y\000!DU", r"Y - \to D U", False)])
+def test_only_the_minus_signs_that_touch_an_arrow_are_its_shaft(model, signs, reading, kept):
+    model.answers = [f"{reading} = 0"]
+    page = [*_text(700, 3), ("NS", 10, 200, 645, signs), ("T", 10, 236, 645, "= 0"), *_text(615, 3)]
     assert bool(model.formulas(page)) is kept
 
 
@@ -295,7 +335,7 @@ def test_a_symbol_fonts_codes_are_no_letters(model):
     (r"\sum_i\prod_j\int x\iint y", "∑i∏j∫x∬y"), (r"a\implies b\iff c", "a=⇒b⇐⇒c"), (r"x\mapsto x+1", "x→x+1"), (r"\|x\|\cdot|y|", "∥x∥·|y|"),
 ])
 def test_letters_and_signs_are_the_same_in_any_spelling(tex, page):
-    assert Counter("".join(formula_reader._pieces(tex))) == Counter(formula_reader._plain(page))
+    assert Counter(formula_reader._plain(formula_reader._signs(tex))) == Counter(formula_reader._plain(page))
 
 
 @pytest.mark.parametrize("tex, text, there", [
@@ -315,17 +355,130 @@ def test_a_formula_typeset_from_plain_characters_is_looked_for_in_them(tex, text
     assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is there
 
 
+def test_an_arrays_column_lines_are_no_part_of_the_formula():
+    line, dashed = (rf"x = \begin{{array}}{{c{sign}c}} a & b \end{{array}}" for sign in "|:")
+    assert formula_reader.printed(line) == formula_reader.printed(dashed) and stands_in(line, dashed)
+
+
+@pytest.mark.parametrize("tex, text, there", [
+    (r"y = \frac{1}{n} \sum_i w_i \odot y_i", "so y = 1\nn\nX\ni\nwi ⊙ yi. (6)", True), (r"y = \frac{1}{n} \sum_i w_i \otimes y_i", "so y = 1\nn\nX\ni\nwi ⊙ yi. (6)", False),
+    (r"y = \frac{1}{n} \sum_i w_i y_i", "so y = 1\nn\nX\ni\nwi ⊙ yi. (6)", False), (r"y = \frac{1}{n} \sum_i w_i \odot y_i", "so y = 1\nn\nX\ni\nwi yi. (6)", False),
+    # a PDF's text may have lost a fraction's bar, but it shows no product there
+    (r"y = \frac{a}{b}", "so y = a\nb is", True), ("y = a/b", "so y = a\nb is", True), (r"y = a \cdot b", "so y = a\nb is", False),
+    (r"y = \frac{a}{b}", "so y = a / b is", True), (r"y = a \cdot b", "so y = a / b is", False), ("y = a b", "so y = a/b is", False),
+    # a product may go without its sign, but it is no quotient
+    (r"y = a \cdot b", "so y = a · b is", True), ("y = a b", "so y = a · b is", True), (r"y = \frac{a}{b}", "so y = a · b is", False), (r"y = \frac{a}{b}", "so y = a × b is", False),
+    (r"y = 2 \cdot x", "so y = 2 * x is", True), ("y = 2x", "so y = 2 * x is", True), (r"y = \frac{2}{x}", "so y = 2 * x is", False), (r"y = a \cdot b", "so y = a*b is", True),
+    (r"Q^*(s) = \frac{a}{b}", "so Q ∗ (s) = a\nb is", True), (r"y = x_1 + \cdots + x_n", "so y = x1 + · · · + xn is", True), (r"E[\psi(\cdot)] = c", "so E[ψ(·)] = c is", True),
+    (r"\|f(\cdot)\|", "the norm ∥f(·)∥ is", True), (r"\theta = 90^\circ", "so θ = 90° is", True), ("z = a", "so z = a ⊕ b is", False), (r"p(x_i, z) = c", "so p(xi|z) = c is", False),
+    # a division's sign is a fraction's too, but no bar that a text may have lost
+    (r"y = a \div b", "so y = a ÷ b is", True), (r"y = a \div b", "so y = a / b is", True), (r"y = \frac{a}{b}", "so y = a ÷ b is", True), (r"y = \frac{6}{2}", "so y = 6 ÷ 2 is", True),
+    (r"y = a \div b", "so y = ab is", False), ("y = ab", "so y = a ÷ b is", False), (r"y = a \cdot b", "so y = a ÷ b is", False), (r"y = a \mp b", "so y = a ∓ b is", True),
+    (r"y = a \mp b", "so y = a ± b is", False), (r"C = A \setminus B", "so C = A ∖ B is", True), (r"C = A \setminus B", r"so C = A \ B is", True), ("C = A B", r"so C = A \ B is", False),
+    (r"C = A \setminus B", "so C = A B is", False), (r"A \cap B = \emptyset", "so A ∩ B = ∅ is", True), (r"A \cap B = \emptyset", "so A ∩ B = C is", False), (r"A \subset B", "so A ⊊ B is", False),
+    (r"x \downarrow 0", "as x ↓ 0 is", True), (r"x \downarrow 0", "as x ↑ 0 is", False), (r"A \leftrightarrow B", "so A ↔ B is", True), (r"A \to B", "so A ↔ B is", False),
+    (r"A \rightleftharpoons B", "so A ⇌ B is", True), (r"A \ni x", "so A ∋ x is", True),
+])
+def test_a_formula_in_plain_characters_has_the_same_operators(tex, text, there):
+    assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is there
+
+
+@pytest.mark.parametrize("tex, text, there", [
+    (r"f(n) \in O(g(n)) \iff \exists c > 0", "so f(n)∈O(g(n))⇔∃c>0 is", True), (r"p \Leftrightarrow q", "so p ⇐⇒ q is", True), (r"p \iff q", "so p ⇐ ⇒ q is", True),
+    (r"p \iff q", "so p ⟺ q is", True), (r"p \iff q", "so p ⇒ q is", False), (r"p \implies q", "so p ⇔ q is", False), (r"p \implies q", "so p ⇒ q is", True),
+    (r"p \Rightarrow q", "so p =⇒ q is", True), (r"p \implies q", "so p ⟹ q is", True), (r"x \longrightarrow y", "so x → y is", True), (r"x \to y", "so x −→ y is", True),
+    (r"x \longmapsto y", "so x ⟼ y is", True), (r"x_n \xrightarrow{p} 0", "so xn p−→ 0 as", True), (r"x \to y", "so x ⇒ y is", False)])
+def test_an_arrows_length_says_nothing(tex, text, there):
+    """TeX sets a long one of two signs."""
+    assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is there
+
+
+@pytest.mark.parametrize("tex, text, there", [
+    # a decimal point, a percent sign and the gap between two numbers count like signs
+    (r"\eta = 1.5", "so η = 1.5 is", True), (r"\eta = 15", "so η = 1.5 is", False), (r"\eta = .5", "so η = 0.5 is", True), (r"\eta = 5", "so η = .5 is", False),
+    (r"n = 5\%", "so n = 5% is", True), ("n = 5", "so n = 5% is", False), ("n = 5", "so n = 5 % is", False), ("n = 1000", "so n = 1,000 is", True), ("n = 1", "so n = 1,000 is", False),
+    (r"\eta = \frac{1}{2}", "so η = 1\n2 is", True), (r"\eta = \frac{1}{2}", "so η = 12 is", False), (r"\eta = 12", "so η = 1\n2 is", False), ("y = 10^2", "so y = 102 is", True),
+    # each sign stands in its place: only an index and a power change places, and what stands around a large sign or over an arrow
+    (r"P = \frac{TP}{TP + FP}", "so P = TP/(TP + FP) is", True), (r"P = \frac{TP + FP}{TP}", "so P = TP/(TP + FP) is", False), (r"\tau = Y_1 - Y_0", "so τ = Y1 − Y0 is", True),
+    (r"\tau = Y_0 - Y_1", "so τ = Y1 − Y0 is", False), ("y = x_i^2", "so y = x2\ni is", True), ("[x - y]^2 = 0", "so [x − y]2 = 0 is", True), (r"\lim_{n \to \infty} x_n = 0", "so lim\nn→∞\nxn = 0 is", True),
+    (r"x_n \xrightarrow{p} 0", "so xn p→ 0 as", True), (r"x_n \xrightarrow{d} 0", "so xn p→ 0 as", False), (r"x_n \xrightarrow[n \to \infty]{p} 0", "so xn p→\nn→∞ 0 as", True),
+    # a star between two letters is a product or the end of Markdown's emphasis, no quotient
+    (r"E[\psi(W; \theta_0, \eta_0)] = 0", "so *E*[*ψ*(*W*; *θ*0*, η*0)] = 0*,* is", True), (r"y = \frac{a}{b}", "so y = a*b is", False), ("y = a_2", "so y = a · 2 is", False),
+    # TeX's fonts have the tall brackets under letters, and an equation's number stands at its row's end
+    (r"y = E\left[x\right]", "so y = E\nh\nx\ni\nis", True), (r"a = b \\ c = d", "a = b (3)\nc = d (4)", True), (r"a = b \\ c = d", "a = b (3)\nc = e (4)", False),
+    # roots, relations, quantifiers, and a bar through a sign, which TeX sets before it
+    (r"y = \sqrt{x}", "so y = √x is", True), (r"y = \sqrt{x}", "so y = x is", False), ("y = x", "so y = √x is", False), (r"x \ll y", "so x ≪ y is", True), (r"x \gg y", "so x ≪ y is", False),
+    (r"A \preceq B", "so A ⪰ B is", False), (r"A \subset B", "so A ⊃ B is", False), (r"\forall x: x > 0", "so ∀x : x > 0 is", True), (r"\exists x: x > 0", "so ∀x : x > 0 is", False),
+    ("p = q", "so p = ¬q is", False), (r"\theta = 90", "so θ = 90° is", False), (r"x \neq y", "so x ̸= y is", True), ("x = y", "so x ̸= y is", False), (r"x \mapsto y", "so x ↦ y is", True),
+    (r"A \not\subset B", "so A ⊄ B is", True), (r"a \nmid b", "so a ∤ b is", True),
+    # none begins after a minus, nor after a term that belongs to it
+    ("b + c", "so a − b + c is", False), ("b + c", "so a + b + c is", True), ("p(x) = a", "so log p(x) = a holds", False), (r"\psi(W) = 0", "the condition E ψ(W) = 0 holds", False),
+    ("y = 2", "x = 1 y = 2", True), ("y = x", "the GAE y = x is", True)])
+def test_a_formula_in_plain_characters_is_there_sign_after_sign(tex, text, there):
+    assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is there
+
+
+def test_a_formula_with_braces_in_braces_takes_no_time():
+    wide = "x"
+    for _ in range(7):
+        wide = rf"\sum_{{{wide}}}^{{{wide}}}"
+    signs = formula_reader.set_out("hx=" * 40_000)
+    t0 = time.perf_counter()
+    for tex in (wide, "{" * 1500 + "x = 1" + "}" * 1500, "x_{" * 900 + "1" + "}" * 900, "=".join(["[x"] * 500)):
+        formula_reader.printed_in(tex, *signs)
+    assert time.perf_counter() - t0 < 10
+
+
+@pytest.mark.parametrize("piece", [r"\sum_{", r"\xrightarrow{", r"\sum_{a}^{b_{", "x_{a}^{"])
+def test_what_stands_in_braces_is_looked_for_once_at_each_place(piece):
+    """A page may have hundreds of formulas, and each is compared."""
+    tex = piece * 9 + "x" + "}" * (piece * 9).count("{") + " = 1"
+    signs = formula_reader.printed(piece + "x" + "}" * piece.count("{") + " = 2")
+    t0 = time.perf_counter()
+    assert not any(formula_reader.printed_in(tex, signs + str(n)) for n in range(100))
+    assert time.perf_counter() - t0 < 1
+
+
+@pytest.mark.parametrize("tex, page", [
+    ("[" * 14 + "x = 1", "h"), (r"\{" * 14 + "x = 1", "n"), (r"\\ " * 7 + "x = 1", "1"), (r"\widehat{" * 11 + "x" + "}" * 11 + " = 1", "b"),
+    ("/" * 14 + "x = 1", "/"), (r"\frac{}{}" * 14 + "x = 1", "/")])
+def test_signs_that_may_be_missing_take_no_time_where_many_follow_each_other(tex, page):
+    """Each doubles the ways to look: for 24 brackets in a row the bot would have stood still for good."""
+    signs = formula_reader.set_out(page * 5000)
+    t0 = time.perf_counter()
+    assert not formula_reader.printed_in(tex, *signs)
+    assert time.perf_counter() - t0 < 1
+
+
+@pytest.mark.parametrize("tex, there", [
+    ("\ue010x = 1", True), ("\ue013x = 1", True), ("\ue016x = 1", True), ("\ue018x = 1", True), ("⁎x = 1", True), ("‧x = 1", True), ("\ue0162\ue017x = 1", False)])
+def test_a_character_that_the_check_uses_itself_is_no_sign_of_a_formula(tex, there):
+    assert formula_reader.printed_in(tex, *formula_reader.set_out("so x = 1 is")) is there
+
+
+@pytest.mark.parametrize("tex, there", [(r"\frac{a} = 1", True), (r"\frac{b} = 1", False), (r"\frac{\frac{a}} = 1", True), (r"a = 1 \frac", True), (r"a = \frac1", True)])
+def test_a_fraction_without_its_second_part_is_no_error(tex, there):
+    assert formula_reader.printed_in(tex, *formula_reader.set_out("so a = 1 is")) is there
+
+
 @pytest.mark.parametrize("tex, text, whole", [
     ("E = m", "so E=mc² holds", False), ("E = m", "so E = m c² holds", False), ("E = mc^2", "so E = m c² holds", True),
     (r"(Y_1, Y_0) \perp D", "given that (Y1, Y0) ⫫ D | X, the", False), (r"(Y_1, Y_0) \perp D \mid X", "given that (Y1, Y0) ⫫ D | X, the", True),
     ("y = a", "y=ab", False), (r"y = \theta", "y=θx+b", False), (r"y = \theta", "y = θ x + b", False), (r"y = \theta", "y = θ (x - c)", False),
     ("y = x", "y=x/2", False), ("y = x", "y = x / 2", False), ("y = x", "y = x · z", False), ("y = x", "y = x * z", False), ("y = x", "y = x log z", False), ("y = x", "y = x z + 2", False),
     ("y = x", "y = x (1 - z)", False), ("y = 2", "y = 2 x", False), ("y = 0", "y = 0.5", False), ("y = x", "y=x²", False), ("y = x", "2y = x", False),
+    # a condition or an argument that its bracket has too, a factor with a relation in its bracket
+    ("t = E[Y]", "t = E[Y | D = 1] is", False), ("t = E[Y]", "t = E [Y ∣ D] is", False), ("t = E[f(Y)]", "t = E[f(Y) | D = 1, g(X)] is", False),
+    (r"t = E[Y \mid D = 1]", "t = E[Y | D = 1] is", True), ("y = f(x)", "y = f(x, z) = 1", False), ("y = q", "y = q p(x=1) is", False),
     # what stands beside a formula and is no part of it: a word, a mark, a bracket's end, a number, the rest of a chain
     ("y = x", "we have y = x where", True), ("y = x", "if y = x, it", True), ("y = x", "(y = x) is", True), ("y = x", "y = x (2.1)", True), ("y = x", "y = x (see it)", True),
     ("y = x", "**y = x** is", True), ("y = x^*", "y = x* is", True), ("a = b", "a=b=c", True), ("b = c", "a = b = c", True), ("x = 1", "x = 1 y = 2", True), ("y = 2", "x = 1 y = 2", True),
     (r"|x| = \log|y|", "|x| = log |y| (4)", True), ("y = x", "| the rule | y = x | 5 |", True), ("y = x", "y = x\nz is", True), ("y = x", "y = x\n* one", True),
     ("y = p(z)", "y = p(z)| {z }\nELBO", True),                                    # a brace under it, in TeX's glyphs
+    # after a comma the next formula, whatever spaces its left side has: but not the next entry of a list
+    (r"Y = D\theta_0 + U", "Y = Dθ 0 + U, E[U | X, D] = 0, (1.1)", True), ("y = u", "y = u, θ 0 = 5", True), ("y = u", "y = u; E [g (w; h0)] = 0", True),
+    ("k = 1", "k = 1, 2, 3 and", False), ("y = a", "y = a, b, c = 2", False),
+    ("y = a", "y = a ÷ b", False), ("y = a", "y = a ∓ b", False), ("C = A", "C = A ∪ B", False), ("C = A", "C = A ∩ B", False), ("C = A", r"C = A \ B", False), ("B = C", "A ∪ B = C", False),
 ])
 def test_a_formula_in_plain_characters_is_there_whole(tex, text, whole):
     assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is whole
@@ -430,7 +583,7 @@ def test_the_real_model_reads_a_formula():
     except errors.LocalEntryNotFoundError:
         pytest.skip("the model is not downloaded")
     [tex] = formula_reader.read(_pdf([*_text(700, 3), *_row(645), *_text(615, 3)]), 1)[0]
-    assert Counter("".join(formula_reader._pieces(tex))) == Counter("Y=DU")      # the stand-in font is upright, so is the reading
+    assert Counter(formula_reader.printed(tex)) == Counter("Y=DU")      # the stand-in font is upright, so is the reading
 
 
 # --- in the fetcher -------------------------------------------------------------------------------------------------

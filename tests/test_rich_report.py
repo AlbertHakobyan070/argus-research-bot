@@ -276,8 +276,10 @@ def test_formulas_count_towards_the_limits_as_the_server_counts_them():
     (r"X \overset{d}{\to} Y \stackrel{\text{def}}{=} Z", r"X \to^{d} Y =^{\text{def}} Z"),
     (r"\overset{a}{b}^2 + \underset{i}{\max}_j", r"{b^{a}}^2 + {\max_{i}}_j"),        # no script twice
     (r"X_n \xrightarrow{p} X", r"X_n \longrightarrow^{p} X"),
+    (r"\frac{X_n \stackrel{{\scriptstyle p}}{{\to}} X}{{2}}", r"\frac{X_n \to^{\scriptstyle p} X}{2}"),       # arXiv's web pages
     (r"a \lesssim b \gtrsim c \leadsto d \triangleq e \vcentcolon= f",
      r"a \text{≲} b \text{≳} c \text{⇝} d \text{≜} e := f"),
+    (r"\sqrt{n}(a - b) \rightsquigarrow N(0, 1)", r"\sqrt{n}(a - b) \text{⇝} N(0, 1)"),
     (r"\underset{k}{a + b}", r"\underset{k}{a + b}"),                      # "a + b_k" would read differently
     (r"\footnotesize\boxed{E=mc^2}", r"{E=mc^2}"),
     (r"\fbox{if a} = b", r"\text{if a} = b"),

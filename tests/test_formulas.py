@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from argus.formulas import autoformat, clip, displayed, mask, unmask
+from argus.formulas import autoformat, clip, displayed, in_cell, mask, unmask
 from argus.graph.research import QuoteIndex, quote_verified
 
 
@@ -41,6 +41,12 @@ def test_letters_side_by_side_in_a_ratio_are_a_formula():
     assert [f.tex for f in mask(text)[1]] == ["YZ/e(X)", "TP/(TP+FP)", "(TP+TN)/n", "RSS/(n-p)"]
 
 
+def test_letters_between_bars_are_a_formula_and_a_tables_amounts_are_none():
+    text = "A vocabulary of $|V|$ words, the ratio $|A|/|B|$, a norm $||x||$ and the gap $|X - Y|$."
+    assert [f.tex for f in mask(text)[1]] == ["|V|", "|A|/|B|", "||x||", "|X - Y|"]
+    assert mask("|a|b|c|\n|---|---|---|\n|$5|$6|x|\n|$5||$6|\n|$|x|$7|\n|US$|x|US$|\n| $ |x| $ |\n")[1] == []
+
+
 @pytest.mark.parametrize("raw, want", [
     (r"converge faster than \sqrt{n} [9].", r"converge faster than $\sqrt{n}$ [9]."),
     (r"the space \mathbb{R}^{d} is", r"the space $\mathbb{R}^{d}$ is"),
@@ -71,6 +77,7 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
     ("the model y = Xβ + ε and R² = 0.93", r"the model $y = X\beta + \epsilon$ and $R^2 = 0.93$"),
     ("returns G_t = ∑_{k=0}^∞ γ^k r_{t+k+1} (discounted)", r"returns $G_t = \sum_{k=0}^\infty \gamma^k r_{t+k+1}$ (discounted)"),
     ("θ̂ = argmin_θ ‖y − Xθ‖₂² / √n", r"$$\hat{\theta} = \arg\min_\theta \|y - X\theta\|_2^2 / \sqrt{n}$$"),
+    ("in θ̃0 ± Φ⁻¹(1 − α/2)σ̂/√N", r"in θ̃0 ± $\Phi^{-1}(1 - \alpha/2)\hat{\sigma}/\sqrt{N}$"),               # not from the "0" on
     ("KL(q_φ(z|x)∥p_θ(z|x)), and D_KL(q||p) >= 0", r"$\operatorname{KL}(q_\phi(z|x)\|p_\theta(z|x))$, and $D_{KL}(q\|p) \geq 0$"),
     (r"With D_{KL}(P\|Q)=0, KL(q(z\|x) \|\| p) and the optimal θ̂* or V*(s) ≥ 2 * θ",
      r"With $D_{KL}(P\|Q)=0$, $\operatorname{KL}(q(z|x) \| p)$ and the optimal $\hat{\theta}^*$ or $V^*(s) \geq 2 \cdot \theta$"),
@@ -111,9 +118,25 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
      "With $\\phi$: here $\\phi$ and $\\theta_0$ are weights, $x_i$ data, $p(z)$ a prior, *$\\theta$* free, a β-VAE takes 5 μs."),
     ("With $\\theta$: la loi de θ_0, H₂O at 5 m², NF-κB, a `code span with θ_1\nover two lines` and page(s) [3].",
      "With $\\theta$: la loi de $\\theta_0$, H₂O at 5 m², NF-κB, a `code span with θ_1\nover two lines` and page(s) [3]."),
+    # and a letter with a star, where a formula has that one; a star that ends an emphasis is none
+    ("The bias is $b^* \\propto 1$. The source's b* is the main term; the rest is c*, not the *starred b* or **b**.",
+     "The bias is $b^* \\propto 1$. The source's $b^*$ is the main term; the rest is c*, not the *starred b* or **b**."),
+    ("With $b^*$, *the value\nof b* is\n\nanother, and b* the same.", "With $b^*$, *the value\nof b* is\n\nanother, and $b^*$ the same."),
+    # in a cost, a blank stands between two factors
+    ("With $x$: O(n^2 d + k d^2), O(n √n), O(n (d + k)^2) or Θ(N K d), not O(n), O(see below) or f(n d).",
+     r"With $x$: $O(n^2 d + k d^2)$, $O(n \sqrt{n})$, $O(n (d + k)^2)$ or $\Theta(N K d)$, not O(n), O(see below) or f(n d)."),
+    # a sign typed between two formulas makes one of them
+    ("the condition $s_g \\cdot s_m$ << $\\sqrt{n}$ holds, as $a$ <= $b$ >= c_1 and $n$ << 9 do",
+     r"the condition $s_g \cdot s_m \ll \sqrt{n}$ holds, as $a \leq b \geq c_1$ and $n$ << 9 do"),
+    ("so $a [1]$ >> $b [2]$ holds", "so $a \\gg b$ [1][2] holds"),
 ])
 def test_a_formula_typed_in_plain_characters_becomes_latex(raw, want):
     assert fmt(raw) == want
+
+
+def test_formulas_that_would_be_too_long_as_one_stay_two():
+    long = "$" + "a + " * 700 + "b$"
+    assert len(mask(fmt(f"{long} << {long}"))[1]) == 2
 
 
 @pytest.mark.parametrize("raw", [
@@ -183,6 +206,13 @@ def test_lists_quotes_tables_and_headings_keep_their_line():
     assert fmt("**$$x^2 = y$$**") == "**$x^2 = y$**"
     assert fmt("| a | b |\n|---|---|\n| $p(x|z)$ and $\\|x\\|$ | $$y^2$$ |") == (
         "| a | b |\n|---|---|\n| $p(x\\vert z)$ and $\\Vert x\\Vert$ | $y^2$ |")
+    assert in_cell(r"a \\|b| = \|c\|") == r"a \\\vert b\vert  = \Vert c\Vert", "a new row, then a bar"
+
+
+def test_an_arrays_column_line_is_dashed_in_a_cell():
+    """There "|" would end the cell, and ``\\vert`` is no column: KaTeX refuses the formula."""
+    assert fmt(r"| $\left(\begin{array}{c|c||r} a & |b| & c \end{array}\right)$ | x |" "\n|---|---|\n") == (
+        r"| $\left(\begin{array}{c:c::r} a & \vert b\vert & c \end{array}\right)$ | x |" "\n|---|---|\n")
 
 
 def test_a_multi_line_formula_in_a_quote_or_list_loses_the_line_prefix():
@@ -264,6 +294,7 @@ def test_space_inside_the_delimiters_of_a_formula(raw, want):
     "\\[" * 10_000, "\\\\(" * 10_000, "\\(\\[" * 5_000, "](" * 10_000, "\\[1\\] " * 3_000, "$ " * 10_000 + "\\alpha",
     "\\alpha + (foo bar) + " * 1_000, "$x_1" + "~" * 20_000 + "$", ("$\\fcolorbox" + " " * 3_900 + "x$ ") * 5, "$\\bbox[" + "border" * 600 + "$",
     "$\\text{$a$ " * 2_000, "$x_1 \\text{$a" * 2_000, "$" + "\\text{a" * 4_000, "$" + "\\text{$a$}" * 2_000 + "\n\n" + "$ \\mbox{a $" * 2_000,
+    "$a$ << $b$ x " * 8_000, "$a$ << " * 3_000,
     *("θ_0 = 1 " + s * (20_000 // len(s)) for s in ("](θ", "[θ](", "p(x|", "KL(q||", "E[", "‖", "|", "√(", "θ*", "Σ_k (", "·|", "|x|", "‖θ", "x* ", "x^((a)"))],
     ids=lambda text: repr(text[:14]))
 def test_no_text_takes_long(text):
@@ -349,9 +380,14 @@ def test_mask_and_unmask_round_trip():
     assert unmask(masked, found) == md
 
 
-def test_a_text_holding_the_placeholder_characters_is_no_crash():
-    text = "odd \ue0007\ue001 characters, $x^2$ and \ue002" + "9" * 5000 + "\ue001"
-    assert unmask(*mask(text)) == autoformat(text) == clip(text, 9000) == text
+@pytest.mark.parametrize("own, shown", [("\ue0000\ue001", "0"), ("\ue0021\ue001", "1"), ("\ue0007\ue001 << \ue0008\ue001", "7 << 8"),
+                                        ("\ue000\ue0001\ue0010\ue001", "10"), ("\ue002" + "9" * 5000 + "\ue001", None), ("\ue000 \ue001", None)])
+def test_a_texts_own_private_use_characters_are_no_formula(own, shown):
+    """They look like ``mask``'s placeholders: the markers go, and characters that only resemble one stay."""
+    text, want = f"odd {own} and $x^2$ or θ_0", f"odd {shown or own} and $x^2$ or θ_0"
+    assert unmask(*mask(text)) == want
+    assert fmt(text) == want.replace("θ_0", r"$\theta_0$")
+    assert fmt(f"odd {own} alone") == f"odd {own} alone"
 
 
 @pytest.mark.parametrize("text, limit, want", [
@@ -373,6 +409,11 @@ def test_clip_never_cuts_inside_a_formula(text, limit, want):
     (r"\mathbbm{1}(j \notin q) + \mathds{E}[Y]", r"\mathbb{1}(j \notin q) + \mathbb{E}[Y]"),
     (r"\Phi(\symbfit{o}) = W \mbox{ for } o", r"\Phi(\boldsymbol{o}) = W \text{ for } o"),
     (r"\Rightarrow \Exp \Zeta", r"\Rightarrow \Exp \Zeta"),                     # another command's first letters
+    (r"\operatorname{\mathbb{E}}[Y] = 2\operatorname {\mathbb {P}}(Y)", r"\mathbb{E}[Y] = 2\mathbb {P}(Y)"),       # arXiv's pages
+    (r"\operatornamewithlimits{\mathbb{E}}_{x \sim p} \euscr{D}", r"\mathop{\mathbb{E}}_{x \sim p} \mathcal{D}"),
+    (r"\operatornamewithlimits{arg\,min}_{u} f(u)", r"\operatorname*{arg\,min}_{u} f(u)"),
+    (r"\sqrt{n}(\hat\theta - \theta) \rightsquarrow N(0, 1)", r"\sqrt{n}(\hat\theta - \theta) \leadsto N(0, 1)"),
+    (r"{\overset{^}{\psi}}_{1} - \overset{~}{x} \in \mathbbmss{P}", r"{\hat{\psi}}_{1} - \tilde{x} \in \mathbb{P}"),        # Exa's text
 ])
 def test_a_papers_private_shorthand_is_spelled_out(written, spelled):
     assert autoformat(f"So ${written}$ holds.") == f"So ${spelled}$ holds."

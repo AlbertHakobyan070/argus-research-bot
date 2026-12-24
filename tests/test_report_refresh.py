@@ -63,9 +63,10 @@ def test_a_second_request_changes_nothing(tmp_path, drawn):
     assert tools.refresh_report(tmp_path, title=TOPIC) == [] and _files(tmp_path) == before and drawn == []
 
 
-def test_a_new_reports_pdf_is_not_rendered_again(tmp_path, drawn):
-    (tmp_path / "report.md").write_text(NEW, encoding="utf-8")
-    tools.markdown_to_pdf(NEW, str(tmp_path / "report.pdf"), title=TOPIC)
+@pytest.mark.parametrize("new", [NEW, NEW + "\nHere ⊙ is the product.\n", "# A sign\n\nHere ⊙ is the product.\n"])
+def test_a_new_reports_pdf_is_not_rendered_again(tmp_path, drawn, new):
+    (tmp_path / "report.md").write_text(new, encoding="utf-8")
+    tools.markdown_to_pdf(new, str(tmp_path / "report.pdf"), title=TOPIC)
     before = _files(tmp_path)
     drawn.clear()
     assert tools.refresh_report(tmp_path, title=TOPIC) == [] and _files(tmp_path) == before and drawn == []
@@ -301,11 +302,32 @@ async def test_the_gates_send_brings_an_old_report_up_to_date(env, drawn):
     assert md["document"] == NEW.replace("\n", "\r\n").encode() and "✅ Delivered." in _sent(env)
 
 
+def _linked_out(inside: Path, outside: Path) -> Path:
+    """A report's folder moved out of the reports folder, a link in its place. A folder's needs no rights on Windows."""
+    inside.rename(outside)
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(inside))
+    else:
+        inside.symlink_to(outside)
+    return outside
+
+
+async def test_the_gates_send_changes_no_report_outside_the_reports_folder(env, drawn, tmp_path_factory):
+    run_id = await _at_report_gate(env)
+    _saved(env.tmp_path / "report", OLD)
+    outside = _linked_out(env.tmp_path / "report", tmp_path_factory.mktemp("elsewhere") / "report")
+    before = _files(outside)
+    assert (await runs.report_action(run_id, "send")).code == "delivered"
+    assert _files(outside).items() >= before.items() and "outside the reports folder" in "\n".join(_sent(env))
+    assert [c.kwargs["document"] for c in env.bot.send_document.await_args_list] == [before["report.md"][0]], "sent all the same"
+
+
 async def test_formulas_that_cannot_be_brought_up_to_date_hold_no_report_back(env, monkeypatch):
     run_id = await _done(env)
     monkeypatch.setattr(runs, "refresh_report", lambda *a, **k: (_ for _ in ()).throw(PermissionError("it is open")))
     said = await _report(env, run_id)
-    assert "it is open" in said and "as they are" in said
+    assert "it is open" in said and "could not all be brought up to date" in said and "as they are now" in said
     assert [c.kwargs["filename"] for c in env.bot.send_document.await_args_list] == ["report.md", "report.pdf"]
 
 
@@ -319,15 +341,9 @@ async def test_report_says_what_it_cannot_send(env):
 
 
 async def test_report_sends_nothing_from_outside_the_reports_folder(env, tmp_path_factory):
-    """The console's Send has the same rule. A folder is linked here: that needs no rights on Windows."""
+    """The console's Send has the same rule."""
     run_id = await _done(env)
-    inside, outside = env.tmp_path / "report", tmp_path_factory.mktemp("elsewhere") / "report"
-    inside.rename(outside)
-    if os.name == "nt":
-        import _winapi
-        _winapi.CreateJunction(str(outside), str(inside))
-    else:
-        inside.symlink_to(outside)
+    outside = _linked_out(env.tmp_path / "report", tmp_path_factory.mktemp("elsewhere") / "report")
     before = _files(outside)
     assert "outside the reports folder" in await _report(env, run_id)
     assert not env.bot.send_document.await_count and _files(outside) == before

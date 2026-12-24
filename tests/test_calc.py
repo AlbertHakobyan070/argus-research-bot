@@ -87,6 +87,14 @@ def test_check_keeps_cited_figures_and_labelled_assumptions_and_drops_the_rest()
         "input a: neither a finding nor an assumption"
 
 
+@pytest.mark.parametrize("unit, shown", [("proportion of  intervals (coverage deficit)", "proportion of intervals (coverage…"),
+                                         ("x" * 41, "x" * 39 + "…"), ("x" * 40, "x" * 40), (None, "")])
+def test_a_long_unit_is_cut_between_words(unit, shown):
+    good, _ = calc.check({"label": "x", "formula": "a", "unit": unit,
+                          "inputs": [{"name": "a", "value": 1, "unit": unit, "assumption": "one"}]}, {})
+    assert good["unit"] == good["inputs"][0]["unit"] == shown
+
+
 # --- the node -------------------------------------------------------------------------------
 
 def _state(request, findings=FINDINGS, **over):

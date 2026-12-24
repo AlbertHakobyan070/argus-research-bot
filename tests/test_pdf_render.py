@@ -30,6 +30,7 @@ import ctypes
 import re
 from collections import namedtuple
 from pathlib import Path
+from time import perf_counter
 
 import pypdf
 import pytest
@@ -304,6 +305,17 @@ def test_formulas_are_drawn_and_their_latex_stays_searchable(tmp_path):
         assert formula in text, formula
 
 
+def test_a_quotation_mark_between_two_formulas_loses_neither(tmp_path):
+    text, problems = _read("The rates \"$\\alpha$\"/\"$\\beta$\" and '$\\gamma$''$\\delta$' differ.", tmp_path / "r.pdf")
+    assert problems == [] and "The rates \"$\\alpha$\"/\"$\\beta$\" and '$\\gamma$''$\\delta$' differ." in text
+
+
+def test_a_long_run_of_brackets_does_not_hold_up_the_pdf(tmp_path):
+    started = perf_counter()
+    text, problems = _read(f"{'(' * 30_000} is no formula, $x_1$ is one.", tmp_path / "r.pdf")
+    assert perf_counter() - started < 6 and problems == [] and "( is no formula, $x_1$ is one." in text
+
+
 def test_a_formula_in_a_line_opens_no_address(tmp_path, monkeypatch):
     """What a paragraph may open differs between ReportLab's versions: 5.0 refuses even ``data:``."""
     reportlab.lib.utils.open_for_read(__file__).close()     # up to 5.0 the first call sets the function anew
@@ -360,6 +372,15 @@ def test_lines_of_tall_formulas_keep_apart_over_page_breaks(tmp_path, monkeypatc
         assert beside or y2 + height2 <= y + 0.01, (tex, tex2, y, y2 + height2)
     for x, y, width, height, tex in boxes:
         assert MARGIN - 0.5 <= y % PAGE_HEIGHT and y % PAGE_HEIGHT + height <= PAGE_HEIGHT - MARGIN + 0.5, (y, height, tex)
+
+
+@pytest.mark.parametrize("above, formula", [("x", r"\sqrt{\frac{p(1-p)}{b}}"), (r"\sqrt{\frac{p(1-p)}{b}}", "x")], ids=["tall", "small"])
+def test_a_line_that_starts_with_a_formula_is_as_high_as_one_that_has_it_later(above, formula, tmp_path, monkeypatch):
+    boxes = _drawings("\n\n".join(f"${above}$ {'word ' * n}${formula}$ ends it." for n in range(14, 24)), tmp_path, monkeypatch)
+    lines = [(x, y - y2) for (_, y, *_), (x, y2, *_) in zip(boxes[::2], boxes[1::2], strict=True)]
+    first = next(n for n, (x, _) in enumerate(lines) if x < MARGIN + 1)
+    later = next(step for x, step in lines[first:] if x > MARGIN + 9)           # with a word before it in the second line
+    assert lines[first][1] == pytest.approx(later, abs=0.01)
 
 
 @pytest.mark.parametrize("line", [r"A bound $\frac{\frac{a}{b}}{\frac{c}{d}}$ holds.", "Words of a long quotation."], ids=["formulas", "words"])
@@ -474,6 +495,27 @@ def test_a_report_without_formulas_needs_no_formula_engine(tmp_path, monkeypatch
     assert markdown_to_pdf(_SAMPLE_MD, str(tmp_path / "plain.pdf"), title="Plain") == []
     with pytest.raises(ImportError):
         markdown_to_pdf("So $x^2$ holds.\n", str(tmp_path / "maths.pdf"), title="Maths")
+
+
+def test_a_sign_outside_a_formula_is_no_empty_box(tmp_path, monkeypatch):
+    """The text's font has few of them: the others come from another font, or are drawn as a formula."""
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    from argus import pdf_formulas
+    boxes, split = [], TTFont.splitString
+
+    def spy(self, text, *args, **kwargs):
+        boxes.extend((self.fontName, sign) for sign in text if ord(sign) not in self.face.charToGlyph)
+        return split(self, text, *args, **kwargs)
+
+    monkeypatch.setattr(TTFont, "splitString", spy)
+    monkeypatch.setattr(pdf_formulas.Drawn, "latex", lambda *_: None)          # the invisible text over a formula
+    md = ("# A β-VAE\n\nThen E→p 0, with ⊙ the product, **≈ 5 %** of a β-VAE's θ̃ and `β`,\nso a ⇒ b.\n\n> The σ-field\n\n"
+          "| ⊙ | size |\n|---|---|\n| λ | noise ∼ signal |\n\n```\nα → β\n```\n")
+    drawn = _drawings(md, tmp_path, monkeypatch)
+    text = " ".join("".join(page.extract_text() for page in pypdf.PdfReader(tmp_path / "r.pdf").pages).split())
+    assert boxes == [] and "Then E→p 0, with" in text and "≈ 5 % of a β-VAE's θ̃ and" in text
+    assert [tex for *_, tex in drawn] == [r"\odot", "⇒", r"\odot", r"\sim"] and min(width for _, _, width, *_ in drawn) > 3
 
 
 def test_report_builder_records_a_formula_the_pdf_could_not_draw(tmp_path, monkeypatch):
