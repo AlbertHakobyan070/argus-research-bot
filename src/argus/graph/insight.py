@@ -30,13 +30,12 @@ from langgraph.runtime import Runtime
 from .. import llm
 from ..engines.roles import DEGRADABLE_ROLES
 from ..engines.urls import registrable_domain
-from ..formulas import autoformat, clip
+from ..formulas import clip
 from . import run_config
 from .archetypes import AGREEMENT, IMPLICATIONS, OPEN_QUESTIONS, SCENARIOS, TAKEAWAYS, TEMPLATES
-from .assemble import (ANALYSIS_SECTION, CITE_RE, assemble_draft, normalize_cite_markers, strip_fences,
-                       strip_footnote_definitions)
+from .assemble import ANALYSIS_SECTION, CITE_RE, assemble_draft
 from .calc import worked_numbers
-from .compose import _cut_lines, _footnote_lines, extract_findings
+from .compose import _body, _cut_lines, _footnote_lines, extract_findings
 from .research import _round
 from .state import ResearchBrief
 
@@ -282,9 +281,10 @@ def _split(md: str) -> tuple[list[str], list[list]]:
     return before, parts
 
 
-def _analysis_chars(reply: str) -> int:
-    """What a reply holds of the analysis: the chars under its fixed headings, none if a reasoning trace drafts them."""
-    lines = [line for _, part in _split(reply)[1] for line in part]
+def _analysis_chars(reply: str, heads) -> int:
+    """How much analysis a reply holds after its clean-up: the chars under its headings, of the fixed ones only
+    ``heads``; the short variant's caps on bullets are not counted in. 0 if a reasoning trace drafts the headings."""
+    lines = [line for head, part in _split(_body(reply)[0])[1] if head in heads or head not in _FIXED for line in part]
     try:
         llm.reject_reasoning(reply if llm._REASONING_OPEN.match(reply) else "\n".join(lines))
     except ValueError:
@@ -390,12 +390,13 @@ def _analyse(state, runtime: Runtime | None = None) -> dict:
         res = llm.complete("compose.analyst", [
             SystemMessage(content=ANALYST_SYSTEM),
             HumanMessage(content=_prompt(state, brief, base, smap, evidence, fetched, heads, short))],
-            engines=rc.engines, temperature=0.3, max_tokens=900 if short else 1800, size=_analysis_chars)
+            engines=rc.engines, temperature=0.3, max_tokens=900 if short else 1800,
+            size=lambda reply: _analysis_chars(reply, heads if short else _FIXED))
     except llm.EngineDegraded as e:
         return degraded(str(e), [a.model_dump() for a in e.attempts])
     calls = [r.model_dump() for r in res.records]
-    text, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(strip_fences(res.text))))
-    if not text.strip():
+    text, defs = _body(res.text)
+    if not text:
         return degraded("empty reply", calls)
     before, parts = _split(text)
     if not parts:

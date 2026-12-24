@@ -848,3 +848,22 @@ def test_a_flat_body_cut_off_twice_ships_with_a_note(monkeypatch):
                               outline={"sections": [], "changed_sections": []}))
     assert out["sections"][0]["md"] == CUT_OFF[0]
     assert out["errors"] == ['[r1] compose: section "Report" — written from a reply cut off at the token limit']
+
+
+@pytest.mark.parametrize("case", ["section", "flat", "repeated-title"])
+def test_a_second_reply_is_weighed_after_its_clean_up(monkeypatch, case):
+    """What it removes does not ship: it must not carry a short text past the longer cut-off one."""
+    first = f"{' '.join(_sentence(i) for i in range(1, 7))} Checkpoints persist the"
+    second = f"{_sentence(1)} {_sentence(2)}" + "".join(f"\n\n[^{i}]: {'A long title ' * 9}" for i in range(1, 6))
+    if case == "repeated-title":
+        second = f"## A\n\n{first[:len(first) // 2]}"                       # half as long: not enough
+    left = [(first, "length"), second]
+    if case == "flat":
+        fake_llm(monkeypatch, lambda system, human: left.pop(0) if system.startswith(FLAT_SYSTEM) else json.dumps(
+            {"findings": [{"claim": WORDS[1], "sentence": _sentence(1), "source_ids": [1]}]}))
+        out = compose_node(_state(length="short", run_config=make_run_config("short"),
+                                  outline={"sections": [], "changed_sections": []}))
+    else:
+        _llm(monkeypatch, write={"A": left})
+        out = compose_node(_state())
+    assert not left and out["sections"][0]["md"] == first

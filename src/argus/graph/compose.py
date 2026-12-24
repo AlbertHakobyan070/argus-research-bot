@@ -373,6 +373,14 @@ class _Ctx:
         self.grounding_warn = grounding_warning_prompt(check_grounding(state), state.get("user_request") or "")
 
 
+def _body(reply: str, title: str = "") -> tuple[str, list[int]]:
+    """A writer's reply after its clean-up — without a fence around it, a repeated ``title`` and footnote definitions —
+    and the definitions' ids. A cut-off reply and the second one are weighed after it, too."""
+    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(
+        strip_duplicate_heading(strip_fences(reply), title))))
+    return md.strip(), defs
+
+
 def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
                    ) -> tuple[str | None, list[dict], list[str]]:
     """One ``compose.section`` write: ``(md | None, records, error lines)``."""
@@ -396,13 +404,12 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
         res = llm.complete("compose.section", [SystemMessage(content=SECTION_SYSTEM + ctx.grounding_warn),
                                                HumanMessage(content=human)],
                            engines=ctx.rc.engines, temperature=mode.temperature,
-                           max_tokens=_MODE_SECTION_TOKENS.get(ctx.rc.length, 1200), item=title)
+                           max_tokens=_MODE_SECTION_TOKENS.get(ctx.rc.length, 1200),
+                           size=lambda reply: len(_body(reply, title)[0]), item=title)
     except llm.EngineSkipped as e:
         logger.warning("compose.section skipped for %r (%s)", title, e)
         return None, [a.model_dump() for a in e.attempts], [*lines, f"[r{ctx.rnd}] skip: compose.section {title} ({e})"]
-    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(
-        strip_duplicate_heading(strip_fences(res.text), title))))
-    md = md.strip()
+    md, defs = _body(res.text, title)
     if len(md) < _MIN_CHARS:
         res.record.ok, res.record.error = False, "empty reply"
         lines.append(f"[r{ctx.rnd}] skip: compose.section {title} (empty reply)")
@@ -523,8 +530,7 @@ def _flat_body(text: str) -> tuple[str, list[int]]:
         obj = re.sub(r"\n[ \t]*```[ \t]*\Z", "", obj[fence.end():]).strip()
     if obj.startswith("{") and _json_object(obj):
         raise ValueError("a JSON object is no report body")
-    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(reply)))
-    md = md.strip()
+    md, defs = _body(text)
     if len(md) < _MIN_CHARS:
         raise ValueError(f"a {len(md)}-char reply is no report body (at least {_MIN_CHARS})")
     return md, defs
@@ -549,7 +555,7 @@ def _flat(state, ctx: _Ctx, pv: dict, runtime: Runtime | None) -> dict:
                  "Write the markdown now.")
         res = llm.complete("compose.flat", [SystemMessage(content=system), HumanMessage(content=human)],
                            engines=rc.engines, temperature=mode.temperature, max_tokens=mode.max_tokens,
-                           validate=_flat_body)
+                           validate=_flat_body, size=lambda reply: len(_body(reply)[0]))
         calls = [r.model_dump() for r in res.records]
         md, defs = res.parsed
         section = {"title": "Report", "md": md, "note_ids": [int(n["source_id"]) for n in ctx.notes]}
