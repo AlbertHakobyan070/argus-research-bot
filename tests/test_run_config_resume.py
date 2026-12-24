@@ -58,10 +58,11 @@ async def _bot_env(monkeypatch, tmp_path):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:test")
     dummy = dataclasses.replace(
         Settings.load(), telegram_allowed_user_id=CHAT,
-        reports_root=tmp_path / "reports", checkpoint_db=tmp_path / "cp.sqlite",
+        reports_root=tmp_path, checkpoint_db=tmp_path / "cp.sqlite",
         library_db=tmp_path / "lib.sqlite", vault_root=tmp_path / "vault",
         media_root=tmp_path / "vault/media", transcripts_root=tmp_path / "vault/transcripts",
         history_root=tmp_path / "vault/history")
+    monkeypatch.setattr(runs, "get_settings", lambda: dummy)
     for mod in (bot_app, bot_research, bot_history):
         monkeypatch.setattr(mod, "get_settings", lambda: dummy)
         monkeypatch.setattr(mod, "_allowed", lambda _s, _uid: True)

@@ -497,8 +497,8 @@ _INTERVAL = re.compile(r"\[([^][,]*),([^][,]*)\]")
 
 
 def stated(tex: str) -> list[str]:
-    """The values that a formula states, the ends of an interval too, but none in an index ("i = 2" under a sum)."""
-    tex = re.sub(rf"_\s*{_BRACES}", "", tex)
+    """The values that a formula states, the ends of an interval too, but none in an index or a power ("i = 2" under a sum)."""
+    tex = re.sub(rf"[_^]\s*{_BRACES}", "", tex)
     return [value for part in (tex, *(end for ends in _INTERVAL.findall(tex) for end in ends)) for value in _STATED.findall(part)]
 
 
