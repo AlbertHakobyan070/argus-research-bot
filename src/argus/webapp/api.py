@@ -40,6 +40,7 @@ from ..engines.registry import EngineConfigError
 from ..engines.schema import ProfileOverrides, TranscriberConfig
 from ..graph.run_config import FREE_FETCH_CHAIN, PRESETS, FetchConfig, RunConfig
 from ..graph.state import VALID_LENGTHS
+from ..tools import refresh_report
 from . import render
 from .auth import AuthError, AuthUser, validate_init_data, validate_service_token
 
@@ -271,9 +272,9 @@ def _checked_path(raw: str, root: Path) -> tuple[Path, bool, bool]:
     return path, path.is_relative_to(root.resolve()), path.is_file()
 
 
-async def _report_file(d: Deps, run_id: str, key: str) -> Path:
-    """The run's registered ``report_paths[key]``, if it lies in reports_root and exists."""
-    snap = await d.runs.snapshot(run_id)
+async def _report_file(d: Deps, run_id: str, key: str, snap: dict | None = None) -> Path:
+    """The run's registered ``report_paths[key]`` (in ``snap``, its snapshot), if it lies in reports_root and exists."""
+    snap = snap or await d.runs.snapshot(run_id)
     if snap is None:
         raise ApiError(404, "not_found", f"no run {run_id}")
     raw = (snap["values"].get("report_paths") or {}).get(key)
@@ -400,23 +401,49 @@ async def report(request: web.Request) -> web.Response:
 
 
 async def evidence(request: web.Request) -> web.Response:
+    """evidence.json as it is; with ``?format=html`` (the console), a title or a quote
+    that holds a formula also as ``title_html`` / ``quote_html``, for KaTeX."""
     d, run_id = _deps(request), request.match_info["id"]
     await _row(d, run_id)
     path = await _report_file(d, run_id, "evidence")
-    return web.Response(body=await asyncio.to_thread(path.read_bytes), content_type="application/json")
+    body = await asyncio.to_thread(path.read_bytes)
+    if request.query.get("format") == "html":
+        body = await asyncio.to_thread(_marked_evidence, body)
+    return web.Response(body=body, content_type="application/json")
+
+
+def _marked_evidence(raw: bytes) -> bytes:
+    doc = json.loads(raw)
+    for item, key in [*((s, "title") for s in doc.get("sources") or []),
+                      *((c, "quote") for n in doc.get("notes") or [] for c in n.get("claims") or [])]:
+        if marked := render.with_formulas(item.get(key) or ""):
+            item[f"{key}_html"] = marked
+    return json.dumps(doc, ensure_ascii=False).encode()
 
 
 async def send(request: web.Request) -> web.Response:
     """Send to chat: the bot sends the chosen report files to the run's chat
     (downloads cannot carry the Authorization header). Every file is checked
-    before the first is sent; nothing about the run changes."""
+    before the first is sent, and an older report's formulas are written and
+    drawn as a new one's are (a failure there is part of the answer, and holds
+    no file back); nothing about the run changes."""
     from ..bot.common import _send_md_doc            # lazy: bot.app imports the webapp
     d, run_id = _deps(request), request.match_info["id"]
     what = (await _body(request)).get("what")
     if not isinstance(what, list) or not what or any(w not in _FILES for w in what):
         raise _bad(f"what must be a non-empty list of {', '.join(_FILES)}")
     row = await _row(d, run_id)
-    paths = [await _report_file(d, run_id, key) for key in dict.fromkeys(what)]
+    snap = await d.runs.snapshot(run_id)                # one look: a Revise may register the next report meanwhile
+    paths = [await _report_file(d, run_id, key, snap) for key in dict.fromkeys(what)]
+    note = ""
+    if "md" in what or "pdf" in what:
+        try:                            # the folder as registered: resolved, a file that is a link no longer shows it
+            folder = Path(snap["values"]["report_paths"][what[0]]).parent
+            if problems := await asyncio.to_thread(refresh_report, folder, title=row["topic"], pdf="pdf" in what):
+                note = f" ⚠️ report.pdf shows as source what it could not draw: {'; '.join(problems)}"
+        except Exception as e:
+            logger.exception("webapp: run %r: the report's formulas could not be brought up to date", run_id)
+            note = f" ⚠️ The report's formulas could not all be brought up to date, and the files went as they are now: {e}"
     sent: list[str] = []
     try:
         for path in paths:
@@ -425,7 +452,7 @@ async def send(request: web.Request) -> web.Response:
     except TelegramError as e:
         logger.warning("webapp: run %r: send to chat failed after %d file(s): %s", run_id, len(sent), e)
         raise ApiError(502, "send_failed", f"⚠️ send failed after {len(sent)} file(s): {e}") from None
-    return _ok({"outcome": "sent", "message": f"Sent {', '.join(sent)} to the chat.", "sent": sent})
+    return _ok({"outcome": "sent", "message": f"Sent {', '.join(sent)} to the chat.{note}", "sent": sent})
 
 
 async def start_run(request: web.Request) -> web.Response:

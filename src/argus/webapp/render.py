@@ -1,5 +1,8 @@
 """Report markdown → HTML for the console (v4 spec §2.7, Review Focus 4).
 
+Formulas are taken out first (``formulas.mask``), and put back at the end as
+``<span class="tex">`` elements that hold their LaTeX, escaped: the page's
+KaTeX draws them (``static/views/common.js``). In between,
 python-``markdown`` (``tables``, ``fenced_code``, ``sane_lists``) → a stdlib
 allowlist sanitiser → every ``[n]`` in a text node outside code wrapped as
 ``<span class="cite" data-n="n">``. The report is fetched web content, so
@@ -15,6 +18,7 @@ from html.parser import HTMLParser
 
 import markdown
 
+from ..formulas import Formula, autoformat, mask, unmask
 from ..graph.assemble import CITE_RE
 
 ALLOWED_TAGS = frozenset({
@@ -28,6 +32,9 @@ _SAFE_HREF = re.compile(r"(?:https?:|mailto:|#)", re.IGNORECASE)
 _INVISIBLE = re.compile(r"[\x00-\x20\x7f]+")      # browsers ignore these inside a URL scheme
 _CITE = '<span class="cite" data-n="{0}">[{0}]</span>'
 REMOVED_MARKER = "<p>[content removed by the sanitiser]</p>"
+# no line break between them; a run of brackets counts from its first one, else a long run takes quadratic time
+_BESIDE = re.compile(r'((?:(?<![(\[“‘])[(\[“‘]+)?)<span class="tex">[^<]*</span>([,.;:!?)\]’”]*)')
+_EQUATION = re.compile(r'<p>(<span class="tex tex-d">[^<]*</span>)\s*((?:<span class="cite"[^<]*</span>\s*)*)</p>')
 
 
 class _Sanitiser(HTMLParser):
@@ -98,5 +105,22 @@ def sanitise(fragment: str) -> str:
     return parser.result()
 
 
+def _put(out: str, found: list[Formula]) -> str:
+    """HTML with its formulas back, each an element that holds its LaTeX, escaped, and after it the citations
+    written in it; inside a tag, as the text has it."""
+    out = re.sub("<[^<>]*>", lambda tag: unmask(tag[0], found, lambda f: html.escape(f.raw)), out)
+    out = unmask(out, found, lambda f: f'<span class="tex{" tex-d" if f.display else ""}">{html.escape(f.tex)}</span>'
+                 + f" {f.cites}" * bool(f.cites))
+    return _BESIDE.sub(lambda m: f'<span class="tex-nb">{m[0]}</span>' if m[1] or m[2] else m[0], out)
+
+
 def render_report(md_text: str) -> str:
-    return sanitise(markdown.markdown(md_text, extensions=["tables", "fenced_code", "sane_lists"]))
+    masked, found = mask(autoformat(md_text))
+    out = sanitise(markdown.markdown(masked, extensions=["tables", "fenced_code", "sane_lists"]))
+    return _EQUATION.sub(r'<p class="eq">\1<span>\2</span></p>', _put(out, found))
+
+
+def with_formulas(text: str) -> str | None:
+    """A page's own words as HTML, their formulas marked as in a report; None without a formula."""
+    masked, found = mask(text)
+    return _put(html.escape(masked, quote=False), found) if found else None

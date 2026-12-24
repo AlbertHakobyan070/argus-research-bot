@@ -4,12 +4,70 @@ Extracted from nodes.py (v2) where these helpers were hardened against
 the 2026-07-12 empty-report bug: proxy-rerouted weak models write valid
 findings but break the surrounding JSON (literal newlines inside string
 values, fences, truncation). The v3 engine keeps every structured LLM
-output SMALL, but still routes all of them through this parser.
+output SMALL, but still routes all of them through this parser. LaTeX in
+a string value gets its backslashes escaped first (``escape_latex``).
 """
 from __future__ import annotations
 
 import json
 import re
+
+# LaTeX commands that start like a JSON escape: "\nu" would read as a newline and "u". Only whole words
+# that are no English word after a line break ("\nexists", "\nless" and "\nmid" are left out).
+_LATEX_NRT = frozenset(
+    "nu nabla ne neq neg not notin nolimits nonumber notag newline natural ngeq nleq nsim "
+    "tan tanh tag tau tbinom text textbf textit textrm textsc textsf textstyle texttt tfrac therefore theta thetasym tilde times to "
+    "top triangle triangleq "
+    "rVert rangle rbrace rbrack rceil rfloor rho right rightarrow rightharpoonup rm root rvert".split())
+# These three are also a line break before "u", "e.g." and "eq. (7)": LaTeX only where a formula can stand.
+_SHORT = frozenset({"nu", "ne", "neq"})
+_ABBREVIATED = re.compile(r"\\neq?\.(?!\d)")          # "e.g.", "eq. (7)", but not "\ne .5"
+_WORDS_AFTER = re.compile(r"\\neq?[ -][^\W\d_]{2}")   # "e lo sviluppo", "e-commerce"
+_PRICE = re.compile(r"\$(?=\d[^$]*?(?<![\\A-Za-z{])[A-Za-z]{3})")      # "$5 million": no formula begins there
+_LATEX_FIELD = re.compile(r'"latex"\s*:\s*"\Z')         # the digest's: a formula without dollars
+_BACKSLASH = re.compile(r"\\(?:u[0-9a-fA-F]{4}|([a-zA-Z]+)|.)", re.S)
+
+
+def _in_formula(before: str, word_follows: bool) -> bool:
+    """Can a formula stand after ``before``: between dollars or ``\\(`` ``\\)``, or, if no word follows, after a space or a bracket?"""
+    return (before.count(r"\(") > before.count(r"\)") or not word_follows and before[-1:] in " ([{"
+            or _PRICE.sub("", before.replace("$$", "$")).count("$") % 2 == 1)
+
+
+def escape_latex(t: str) -> str:
+    """Double the backslash of a LaTeX command inside a JSON string.
+
+    A model that writes ``"\\frac{a}{b}"`` with one backslash means the
+    command, but JSON reads ``\\f``, ``\\b``, ``\\n``, ``\\t`` and ``\\r`` as control
+    characters ("rac{a}{b}") and rejects the reply for any other letter
+    (``\\sum``). Escapes that are right (``\\\\``, ``\\"``, ``\\/``, ``\\uXXXX``, a
+    newline before a word) stay. Run before the first parse: the damage
+    parses without an error.
+    """
+    def fix(m: re.Match) -> str:
+        found, word = m.group(0), m.group(1)
+        if word is None:
+            return found if found[1:2] in ('\\', '"', "/", "u") else "\\" + found
+        if word in ("b", "f") or _ABBREVIATED.match(t, m.start()) or word in _SHORT and not (
+                _LATEX_FIELD.search(t[max(0, start - 40):start]) or _in_formula(t[start:m.start()], bool(_WORDS_AFTER.match(t, m.start())))):
+            return found
+        if word[0] in "nrt":
+            return "\\" + found if word in _LATEX_NRT else found
+        return "\\" + found
+
+    out: list[str] = []
+    in_str = False
+    i = start = 0
+    while i < len(t):
+        if in_str and t[i] == "\\" and (m := _BACKSLASH.match(t, i)):
+            out.append(fix(m))
+            i = m.end()
+            continue
+        if t[i] == '"':
+            in_str, start = not in_str, i + 1
+        out.append(t[i])
+        i += 1
+    return "".join(out)
 
 
 def repair_json(t: str) -> str:
@@ -82,6 +140,7 @@ def parse_json_obj(text: str, *, min_keys: int = 1,
         return d
 
     def _try(candidate: str) -> dict | None:
+        candidate = escape_latex(candidate)
         for variant in (candidate, repair_json(candidate)):
             try:
                 d = _accept(json.loads(variant))
@@ -161,7 +220,7 @@ def salvage_objects(text: str, *, required_keys: tuple[str, ...]) -> list[dict]:
                 elif s[j] == "}":
                     depth -= 1
                     if depth == 0:
-                        span = s[i:j + 1]
+                        span = escape_latex(s[i:j + 1])
                         for variant in (span, repair_json(span)):
                             try:
                                 obj = json.loads(variant)
@@ -182,5 +241,5 @@ def salvage_findings(text: str) -> list[dict]:
     return salvage_objects(text, required_keys=("claim", "citation_urls"))
 
 
-__all__ = ["repair_json", "parse_json_obj", "salvage_objects",
+__all__ = ["escape_latex", "repair_json", "parse_json_obj", "salvage_objects",
            "salvage_findings"]

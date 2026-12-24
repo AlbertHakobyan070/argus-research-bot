@@ -2,11 +2,16 @@
 
 Rungs, in ``FetchConfig.chain`` order, first success wins:
 
-- ``exa_text``     the search hit already carries Exa's page text — no request;
+- ``exa_text``     the search hit already carries Exa's page text — no request,
+                   unless its formulas came flattened (``_flattened``): then the page
+                   is read once through ``native``, and Exa's text stays unless that
+                   has the LaTeX;
 - ``native``       httpx + trafilatura / pypdf, by URL class: arXiv → ar5iv HTML,
-                   else the PDF; a GitHub repo → its raw README; a PDF → pypdf;
-                   anything else → ``trafilatura.extract(html, include_links=False,
-                   favor_recall=True)``;
+                   else arXiv's own, else the PDF; a GitHub repo → its raw README;
+                   a PDF → pypdf, each page's displayed formulas after it as LaTeX
+                   (``formula_reader``, the ``ocr`` install group); anything else →
+                   ``trafilatura.extract(html, include_links=False,
+                   favor_recall=True)`` with every formula as LaTeX (``_with_latex``);
 - ``exa_contents`` ``POST https://api.exa.ai/contents`` (the page taken from the
                    ledger's cap — or only counted, for a pinned source — and
                    ``costDollars`` added to it);
@@ -84,6 +89,7 @@ import importlib.metadata
 import importlib.util
 import ipaddress
 import json
+import logging
 import math
 import os
 import re
@@ -105,7 +111,9 @@ import pypdf
 import trafilatura
 
 from .. import tools
+from ..formulas import in_cell
 from ..tools import crawl_url, snatch_url
+from . import formula_reader
 from .registry import EngineConfigError
 from .urls import canonical_url
 
@@ -113,10 +121,13 @@ if TYPE_CHECKING:
     from ..graph.run_config import FetchConfig
     from .ledger import SpendLedger
 
+logger = logging.getLogger("argus.engines")
+
 INTEL_RUNGS = frozenset({"intel_snatch", "intel_crawl", "intel_stealth"})
 _RUNGS = frozenset({"exa_text", "native", "exa_contents", "scrapling", "jina", "browser"}) | INTEL_RUNGS
 _MIN_CHARS = 200            # less text than this is a failed rung (the digest skips it anyway)
 _EXA_TEXT_MIN = 300
+_PAPER_MIN = 2_000          # arXiv's HTML of a paper handed in as a PDF is a line that points to it
 _MAX_REDIRECTS = 5
 _EXA_CONTENTS = "https://api.exa.ai/contents"
 _UA = "Mozilla/5.0 (compatible; Argus research)"
@@ -142,7 +153,8 @@ INTEL_AVAILABLE = intel_available(tools.INTEL_STACK_DIR, tools.INTEL_PYTHON_BIN)
 SCRAPLING_AVAILABLE = _installed("scrapling", "curl_cffi", "browserforge")
 BROWSER_AVAILABLE = _installed("playwright")
 MARKITDOWN_AVAILABLE = _installed("markitdown")
-INSTALL = {"web": 'uv pip install -e ".[web]"', "convert": 'uv pip install -e ".[convert]"',
+OCR_AVAILABLE = _installed("pypdfium2", "onnxruntime", "tokenizers")
+INSTALL = {"web": 'uv pip install -e ".[web]"', "convert": 'uv pip install -e ".[convert]"', "ocr": 'uv pip install -e ".[ocr]"',
            "chromium": "python -m playwright install chromium"}
 
 
@@ -431,7 +443,8 @@ def _is_pdf(url: str, ctype: str, body: bytes) -> bool:
 
 
 def _pdf_text(body: bytes, limit: int) -> str:
-    """The PDF's text, page by page, until ``limit`` chars (all that is kept on disk)."""
+    """The PDF's text, page by page, until ``limit`` chars (all that is kept on disk), each
+    page's displayed formulas after it as LaTeX when the ``ocr`` install group is there."""
     pages, total = [], 0
     try:
         for page in pypdf.PdfReader(BytesIO(body)).pages:
@@ -441,13 +454,110 @@ def _pdf_text(body: bytes, limit: int) -> str:
                 break
     except Exception as e:      # a third-party parser on untrusted bytes: what it raises is this rung's failure
         raise _RungError(f"pdf: {type(e).__name__}: {e}") from e
+    if OCR_AVAILABLE:
+        try:
+            for n, formulas in formula_reader.read(body, len(pages)).items():
+                pages[n] += "\n\n" + "\n\n".join([_READ_FROM_PAGE, *(f"\\[{tex}\\]" for tex in formulas)])
+        except Exception as e:  # the same bytes in other parsers, and a model to download: the text is there without them
+            logger.warning("a PDF's formulas were not read: %s: %s", type(e).__name__, e)
     return "\n\n".join(pages).strip()
 
 
+_READ_FROM_PAGE = "(The displayed formulas of the page above, read from its picture:)"
+_MATHS_MARKUP = re.compile(rb"<math[\s>]|math/tex|\blatex\b|\$\$|\\\[|\\begin\{", re.I)
+_DRAWN = {"katex", "katex-display", "mwe-math-element"}         # a <span> around a formula's MathML and its rendering
+_LOOKS = re.compile(r"\\(?:displaystyle|tiny|scriptsize|footnotesize|small|normalsize|large)(?![A-Za-z])\s*"
+                    r"|\\color\s*(?:\[\w+\])?\s*\{[^{}]*\}|\\vskip\s*-?[\d.]+pt")
+
+
+def _classes(el) -> set[str]:
+    return set((el.get("class") or "").split())
+
+
+def _tex(math) -> str:
+    """The LaTeX a ``<math>`` element carries: KaTeX's and LaTeXML's annotation,
+    LaTeXML's ``alttext``, Wikipedia's ``data-mw``; ``""`` without one."""
+    note = math.find('.//annotation[@encoding="application/x-tex"]')
+    tex = (note.text if note is not None else "") or math.get("alttext") or ""
+    if not tex and math.get("data-mw"):
+        try:
+            tex = str(json.loads(math.get("data-mw"))["body"]["extsrc"])
+        except (ValueError, KeyError, TypeError):               # not what Wikipedia writes there
+            return ""
+    return _one_line(tex)
+
+
+def _one_line(tex: str) -> str:
+    """``tex`` without its comments, colours and sizes."""
+    return " ".join(_LOOKS.sub("", re.sub(r"(?<!\\)%[^\n]*\n", " ", tex)).split())
+
+
+def _equation(table) -> str:
+    """The LaTeX of a LaTeXML equation, which is laid out as a table: a row per line of an
+    aligned one, and the equation's number in a cell of its own."""
+    rows, numbers = [], []
+    for tr in table.iter("tr"):
+        cells = []
+        for td in tr.iter("td"):
+            if "ltx_eqn_eqno" in _classes(td):
+                numbers += re.findall(r"\w[\w.]*", td.text_content())
+            elif not _classes(td) & {"ltx_eqn_center_padleft", "ltx_eqn_center_padright"}:
+                words = " ".join(td.text_content().split())
+                cells.append(" ".join(_tex(m) for m in td.iter("math")) or (f"\\text{{{words}}}" if words else ""))
+        if any(cells):
+            rows.append(cells)
+    tex = (" ".join(c for c in rows[0] if c) if len(rows) == 1 else
+           "\\begin{aligned} " + " \\\\ ".join(" & ".join(r) for r in rows) + " \\end{aligned}" if rows else "")
+    return tex + (f" \\tag{{{numbers[0]}}}" if tex and len(numbers) == 1 else "")
+
+
+def _with_latex(html: bytes):
+    """The page with each formula's LaTeX in place of its rendering, ``\\(…\\)`` or
+    ``\\[…\\]``: the text extraction drops MathML, reads a drawn formula letter by letter
+    and an equation laid out as a table as one. The page itself when it marks up none.
+    ponytail: MathML that carries no LaTeX is left to the extraction, a converter if a run needs one."""
+    tree = trafilatura.load_html(html) if _MATHS_MARKUP.search(html) else None
+    if tree is None:
+        return html
+
+    def put(el, tex: str, display: bool) -> None:
+        if any(a.tag in ("td", "th") for a in el.iterancestors()):
+            tex = in_cell(tex)
+        el.tail = (f" \\[{tex}\\] " if display else f"\\({tex}\\)") + (el.tail or "")
+        el.drop_tree()                                          # its tail stays
+
+    for table in tree.xpath('//table[contains(@class, "ltx_equation")]'):
+        if tex := _equation(table):
+            paragraph = table.makeelement("p")
+            table.addprevious(paragraph)
+            paragraph.text = f"\\[{tex}\\]"
+            table.drop_tree()
+    drawings = [(math, [a for a in math.iterancestors("span") if _classes(a) & _DRAWN and len(a.findall(".//math")) == 1])
+                for math in tree.iter("math")]                  # what holds two formulas is no drawing of either
+    for math, drawn in drawings:
+        if not (tex := _tex(math)):
+            continue
+        whole = drawn[-1] if drawn else math
+        put(whole, tex, math.get("display") == "block" or "katex-display" in _classes(whole))
+    for script in tree.xpath('//script[starts-with(@type, "math/tex")]'):
+        while (before := script.getprevious()) is not None and (before.get("class") or "").startswith("MathJax") \
+                and not (before.tail or "").strip():
+            before.drop_tree()                                  # MathJax's preview and its rendering
+        if tex := _one_line(script.text or ""):
+            put(script, tex, "mode=display" in script.get("type"))
+    for image in tree.xpath('//img[@alt][contains(concat(" ", @class, " "), " latex ")]'):       # WordPress
+        if tex := _one_line(image.get("alt")):
+            put(image, tex, False)
+    for div in tree.iter("div"):
+        if re.match(r"\s*(?:\$\$|\\\[|\\begin\{)", div.text or ""):
+            div.tag = "p"                                       # a div's own text is not read
+    return tree
+
+
 def _html_text(html: bytes, url: str) -> tuple[str, str]:
-    """trafilatura on the raw bytes (it detects the encoding itself)."""
+    """trafilatura on the raw bytes (it detects the encoding itself), formulas as LaTeX."""
     try:
-        text = trafilatura.extract(html, url=url, include_links=False, favor_recall=True) or ""
+        text = trafilatura.extract(_with_latex(html), url=url, include_links=False, favor_recall=True) or ""
         meta = trafilatura.extract_metadata(html, default_url=url) if len(text.strip()) >= _MIN_CHARS else None
     except Exception as e:      # a third-party parser on untrusted bytes: what it raises is this rung's failure
         raise _RungError(f"trafilatura: {type(e).__name__}: {e}") from e
@@ -521,7 +631,8 @@ _AR5IV_HOSTS = ("ar5iv.labs.arxiv.org", "ar5iv.org")
 
 
 def _arxiv(client: httpx.Client, paper: str, cfg: FetchConfig) -> tuple[str, str]:
-    """ar5iv's HTML rendering, else the PDF through pypdf."""
+    """ar5iv's HTML rendering, else arXiv's own (ar5iv lags the new papers), else the PDF,
+    whose formulas are only what ``formula_reader`` can read of them."""
     try:
         final, body, _ctype = _get(client, f"https://ar5iv.labs.arxiv.org/html/{paper}", cfg)
         if urlsplit(final).hostname not in _AR5IV_HOSTS:
@@ -530,10 +641,18 @@ def _arxiv(client: httpx.Client, paper: str, cfg: FetchConfig) -> tuple[str, str
     except _RungError as e:
         ar5iv_error = e
     try:
+        final, body, _ctype = _get(client, f"https://arxiv.org/html/{paper}", cfg)
+        text, title = _html_text(body, final)
+        if len(text) < _PAPER_MIN:
+            raise _RungError(f"only {len(text)} chars of text")
+        return text, title
+    except _RungError as e:
+        html_error = e
+    try:
         _final, body, _ctype = _get(client, f"https://arxiv.org/pdf/{paper}", cfg)
         return _pdf_text(body, cfg.max_chars_on_disk), ""
     except _RungError as e:
-        raise _RungError(f"ar5iv: {ar5iv_error}; pdf: {e}") from e
+        raise _RungError(f"ar5iv: {ar5iv_error}; html: {html_error}; pdf: {e}") from e
 
 
 def _github_repo(url: str) -> tuple[str, str] | None:
@@ -1048,7 +1167,9 @@ def status() -> list[dict]:
     rows = [("exa_text", True, "the text a search hit or one of your links already carries (no request)")]
     office = (f"Word, PowerPoint, Excel via MarkItDown {_version('markitdown')}" if MARKITDOWN_AVAILABLE
               else f"Word, PowerPoint, Excel need the convert group — {INSTALL['convert']}")
-    rows.append(("native", True, f"httpx + trafilatura, PDFs via pypdf; {office}"))
+    formulas = ("and their displayed formulas from the page's picture" if OCR_AVAILABLE
+                else f"their formulas as LaTeX need the ocr group — {INSTALL['ocr']}")
+    rows.append(("native", True, f"httpx + trafilatura, PDFs via pypdf, {formulas}; {office}"))
     rows.append(("exa_contents", bool(os.environ.get("EXA_API_KEY", "").strip()),
                  "Exa /contents, from the run's page budget" if os.environ.get("EXA_API_KEY", "").strip()
                  else "needs EXA_API_KEY"))
@@ -1090,6 +1211,19 @@ def _store(rung: str, url: str, text: str, cfg: FetchConfig) -> tuple[str, str]:
     return str(path), text
 
 
+_TYPED = re.compile("[∑∏∫√∂∇∞≤≥≈≠∈∉⊂∀∃∼∝⊥∥‖ℝℕℤ𝔼ℙα-ωΑ-Ω\u0302\u0303\u0304ˆ˜\U0001d400-\U0001d7ff"
+                    "⇤⇠⇣⌘◆✓\uf8ff]")                             # ∗, ∼, brackets and θ, as many a PDF made on a Mac has them
+_LATEX = re.compile(r"\\(?:[dt]?frac|sum|int|prod|sqrt|hat|bar|tilde|math[a-z]+|left|partial|nabla|log|text|operatorname"
+                    r"|cdot|leq?|geq?|in|sim|alpha|beta|gamma|delta|epsilon|theta|lambda|mu|pi|rho|sigma|phi|psi|omega)"
+                    r"(?![A-Za-z])")
+
+
+def _flattened(text: str) -> bool:
+    """Were its formulas typed out letter by letter (``θ̂ = ∑ᵢ ψᵢ``, ``p✓(x)``), their
+    fractions and indices gone?"""
+    return len(_TYPED.findall(text)) >= 15 and len(_LATEX.findall(text)) < 5
+
+
 def fetch(source: dict, *, cfg: FetchConfig, ledger: SpendLedger | None, exa_enabled: bool,
           pinned: bool = False) -> FetchResult:
     """Fetch one search hit through the available chain (see the module doc).
@@ -1107,6 +1241,16 @@ def fetch(source: dict, *, cfg: FetchConfig, ledger: SpendLedger | None, exa_ena
             if len(text) <= _EXA_TEXT_MIN:
                 continue                       # no inline text on this hit: not applicable
             title = source.get("title") or ""
+            if _flattened(text) and "native" in cfg.chain:
+                tried.append({"rung": rung, "error": "its formulas came without their LaTeX"})
+                try:
+                    check_target(url)
+                    page, page_title = _native(url, source, cfg)
+                    if len(_LATEX.findall(page)) < 5 or 2 * len(page) < len(text):
+                        raise _RungError("no fuller text with LaTeX there")
+                    rung, text, title = "native", page, page_title
+                except (_Refused, _RungError) as e:
+                    tried.append({"rung": "native", "error": str(e)})
         elif rung == "exa_contents" and not exa_enabled:
             continue
         else:

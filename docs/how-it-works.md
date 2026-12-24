@@ -67,6 +67,68 @@ that v4 builds on.
   the report's degradation notes and, past a threshold, a "⚠ Degraded run"
   banner.
 
+## Formulas
+
+A formula is LaTeX from the source to the reader, in the form Obsidian reads:
+`$x$` inside a line, `$$x$$` on a line of its own. `formulas.py` is the one place
+that finds, rewrites, masks and shortens them.
+
+- **From the page.** The native fetcher keeps the LaTeX a web page has (MathJax,
+  KaTeX, MathML with its LaTeX, arXiv's and Wikipedia's formulas). Where Exa's
+  text has a page's formulas as loose letters, the page is read once more that
+  way. With the `ocr` install group, the displayed formulas of a PDF are read from
+  the page's picture (`engines/formula_reader.py`): a small image-to-LaTeX model
+  on the CPU, in a process of its own, for up to a minute per PDF. A reading is
+  kept only when it prints the letters and digits that the PDF has at that place,
+  each of its numbers, point included, somewhere in that row, every relation, sum,
+  root, bar or arrow the PDF has a name or one of TeX's codes for, no plus, minus or
+  equals sign more, and another of those signs only where the PDF has one without a
+  name; if not, the row gets two more looks. Not compared are dots, products and
+  rarer operators, nor where in the row a number or a sign stands. It is then part
+  of the source's text, for the quote check as well.
+- **Into the notes.** A source's formulas have places of their own in its note,
+  beside its claims. Each is looked for on the page itself; a sentence quoted with
+  it proves nothing about it. Where the page has it in LaTeX, every letter, number,
+  sign and prime counts, and one that a model laid out otherwise, shortened or
+  reordered becomes the page's own. Where the page has plain characters (most PDFs,
+  and web pages whose formulas a converter flattened), the model's LaTeX must print
+  the same letters, digits and signs in the same order, the common operators too, as one
+  stretch of the text that begins and ends where an expression does: `E = m` is not in
+  `E = mc^2`, but `a = b` is in `a = b = c`. Only a letter's index and its power may
+  change places, and a large sign and its limits. Brackets, accents, primes, rare operators
+  (`\uplus`), what is an index and a fraction's bar that a PDF's text has lost are not
+  compared there; a formula with more opening than closing brackets, or fewer, is refused.
+  So is one that the page has only right after a "not". A quoted sentence may spell a formula otherwise than the page
+  (LaTeX or plain characters), but its LaTeX not with another operator; an operator
+  typed in plain characters is punctuation, and raised and lowered characters count
+  alike. Of a long document the digest reads parts: its prompt also lists the
+  displayed formulas of what it leaves out.
+- **Into the report.** Writers and judge work with whole formulas in LaTeX, and
+  the judge sees the claims nearest to each sentence it checks. Notes too long for
+  one writer lose the least relevant sources; the formulas come on top of that
+  limit and have one of their own, so that they cost no source its place.
+  `autoformat` gives every other spelling the one form (`\(x\)`,
+  `\[x\]`, a `math` fence, an `align` environment, a formula without delimiters)
+  before the report is written; code, links and amounts of money stay as they are.
+  A formula typed in plain characters (`z = μ + σ ⊙ ε`, `1/sqrt(n)`) becomes LaTeX
+  too where it can be nothing else; a lone `θ` or `x_i` only in a text that has a
+  formula. One whose index has no clear end (`β_1x`, `X^TX`) stays as typed.
+- **To the reader.** The PDF draws them as vector outlines (`pdf_formulas.py`), and
+  a sign beside them that its text font lacks (`β`, `≈`, `⊙`) too or from another
+  font; the console has KaTeX, the chat as Telegram's own formulas, in the commands
+  that both of its engines know (`bot/rich.py`). What a renderer refuses stays
+  readable as its LaTeX.
+- **Older reports.** Asking for a finished report's files (`/report`, or **Send to
+  chat** in the console) first brings its `report.md` to the same form and draws
+  the formulas in `report.pdf`. Whatever fails there is said, and the files go out
+  as they are by then.
+
+Not covered: in a PDF, a formula inside a line of text or in rows too long for the
+model, a scanned page, and maths fonts without a name or under one of the
+publisher's own; on a web page, MathML without its LaTeX; and a page that refuses the fetcher (Exa's
+text stays). A page whose text lacks some of a formula's signs, often its minus or a root,
+cannot confirm it: that formula is refused.
+
 ## Run configuration
 
 Each run carries a `RunConfig` (`graph/run_config.py`): length, depth preset

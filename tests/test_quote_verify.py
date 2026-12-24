@@ -17,6 +17,7 @@ import time
 
 import pytest
 
+from argus.formulas import SIGNS
 from argus.graph.research import QuoteIndex, _digest_reply, quote_verified
 
 
@@ -218,6 +219,76 @@ def test_a_legitimate_quote_verifies(label, quote):
     assert quote_verified(quote, PROSE_IDX) is True, label
 
 
+# A formula has two spellings, LaTeX and Unicode: a page's formula verifies in either, never another formula.
+FORMULAS = QuoteIndex(
+    r"We compare $\sqrt{n}\left(\hat{\theta}_{n,j}-\theta_{0}\right)$ with $1/\sqrt{n}$ and take $\varepsilon \leq 1$. "
+    r"The variance is \(\sigma^{2}=\frac{\mathbb{E}[m(W,\eta_{0})]}{n^{-1/2}} \tag{2.10}\) where m is the moment. "
+    r"Under the bound $\displaystyle \delta_{\mu}^{\mathrm{appr}}\cdot\delta_{\pi}^{\mathrm{appr}}$ inference holds. "
+    "In print, θ0 = β₀ and x̄ converge as n → ∞, the encoder is Eθ(⋅) and 𝔼[𝑋] ≥ 0 over 5 µm. "
+    r"It holds when $k_{i}\in\{0,1\}$, $C=0$. The gain is $V(s^{\prime})-V(s), \dots, V(s_{T})$.")
+
+
+@pytest.mark.parametrize("quote", [
+    r"We compare $\sqrt{n}\left(\hat{\theta}_{n,j}-\theta_{0}\right)$ with",
+    "We compare √n(θ̂_{n,j} − θ₀) with 1/√n and take ε ≤ 1.",
+    "The variance is σ² = E[m(W, η₀)] / n⁻¹/² where m is the moment.",
+    "Under the bound δ_μ^appr·δ_π^appr inference holds.",
+    r"In print, $\theta_0 = \beta_{0}$ and $\bar{x}$ converge as $n \to \infty$, the encoder is $E_\theta(\cdot)$",
+    r"$\mathbb{E}[X] \geq 0$ over 5 μm",
+    "when k_i ∈ {0,1}, C = 0", "when k_{i} in {0,1}, C=0",
+    "The gain is $V(s') - V(s), ..., V(s_T)$", "The gain is V(s′)−V(s)", "The gain is $V(s') - ... V(s_T)$",
+])
+def test_a_formula_verifies_in_either_spelling(quote):
+    assert quote_verified(quote, FORMULAS) is True
+
+
+@pytest.mark.parametrize("quote", [
+    "We compare n(θ̂_{n,j} − θ₀) with", "We compare √n(θ_{n,j} − θ₀) with", "We compare √n(θ̂_{n,j} − θ₁) with",
+    "with 1/n and take", "take ε ≥ 1", "The variance is σ = E[m(W, η₀)]", "/ n¹/² where m", r"$\theta_0 = \eta_{0}$ and",
+    "the encoder is Eφ(⋅)", r"We compare $\sqrt{n}\left(\hat{\theta}_{n,j}+\theta_{0}\right)$ with", "The gain is $V(s)-V(s)$",
+    r"The gain is $V(s^{\prime})+V(s), \dots, V(s_T)$"])
+def test_another_formula_never_verifies(quote):
+    assert quote_verified(quote, FORMULAS) is False
+
+
+@pytest.mark.parametrize("page, quote", [
+    (r"$\frac{a}{b}$", "a/b"), ("a/b", r"$\dfrac{a}{b}$"), (r"${a \over b}$", r"$\frac{a}{b}$"), (r"$\frac{a+c}{b}$", "(a + c) / b"),
+    (r"$a+\frac{c}{b}$", "a + c/b"), (r"$\log\frac{p(x)}{q(x)}$", "log p(x)/q(x)"), (r"$\frac{E[Y \mid X]}{2\sigma^2}$", "E[Y | X] / 2σ²"),
+    ("E[Y | X] / n", r"$\frac{E[Y \mid X]}{n}$"), ("a/b/c", r"$\frac{\frac{a}{b}}{c}$"), (r"$\frac{\frac{a}{b}}{c}$", "a / b / c"), (r"$N^{-1/2}$", "N⁻¹/²"), ("$\\frac{a\n+c}{b}$", r"$\frac{a+c}{b}$"),
+    (r"$\cfrac{a}{b}$", "a/b"), (r"$a\cdot b$", "a · b"), ("a ∙ b", r"$a\cdot b$"), (r"$a \times b$", "a×b"), (r"$a\odot b$", "a ⊙ b"), (r"$f\circ g$", "f ∘ g"), (r"$\theta^{\star}$", r"$\theta^*$"),
+    (r"$p(x\mid z)$", "p(x|z)"), (r"$\|x\|$", "‖x‖"), (r"$D(q\,\|\,p)$", "D(q||p)"), (r"$\langle x, y\rangle$", "⟨x, y⟩"),
+    (r"$x\to y$", "x → y"), (r"$p \iff q$", "p ⇔ q"), (r"$p \Rightarrow q$", r"$p \implies q$"), (r"$X\sim p$", "X ∼ p"), (r"$\lfloor x\rfloor$", "⌊x⌋"), (r"$(x_1, \dots, x_n)$", "(x₁, . . . , xₙ)"),
+    ("x₁ + · · · + xₙ", r"$x_1 + \cdots + x_n$"), ("X ~ p", r"$X \sim p$"), (r"$P(A ~ | ~ B) ~ = ~ \theta$", r"$P(A \mid B) = \theta$"),
+    ("f\0a\1", r"$f\big(a\big)$"), ("a = b □", "$a = b$")])
+def test_an_operator_verifies_in_any_spelling(page, quote):
+    assert quote_verified(f"the score is {quote} for each c", QuoteIndex(f"Here the score is {page} for each c.")) is True
+
+
+@pytest.mark.parametrize("page, quote", [
+    (r"$\frac{a}{b}$", r"$a\cdot b$"), (r"$\frac{a}{b}$", "a·b"), (r"$\frac{a}{b}$", "$a b$"), (r"$a\cdot b$", r"$\frac{a}{b}$"), (r"$a\cdot b$", "a/b"),
+    ("a/b", r"$a\cdot b$"), ("a/b/c", r"$\frac{a}{\frac{b}{c}}$"), (r"$|a|/|b|$", r"$|a|\cdot|b|$"), (r"$a+\frac{c}{b}$", r"$\frac{a+c}{b}$"), (r"$a+\frac{c}{b}$", "(a + c)/b"),
+    (r"$a\odot b$", r"$a\otimes b$"), (r"$a\odot b$", "a·b"), (r"$f\circ g$", "f g"), (r"$f(a\cdot b)$", "f(a, b)"), (r"$\theta^{\star}$", "θ"),
+    (r"$p(x\mid z)$", "p(x, z)"), (r"$\|x\|$", "$|x|$"), (r"$x\to y$", "x ← y"), (r"$X\sim p$", r"$X\approx p$"), (r"$\lfloor x\rfloor$", "⌈x⌉"),
+    (r"$(x_1, \dots, x_n)$", "(x₁, xₙ)"), ("1□ε", r"$1 \epsilon$"), ("a \0 b", "$a b$"), ("a\ufffdb", "$a b$")])      # the last: a sign that the page's text has lost
+def test_another_operator_never_verifies(page, quote):
+    idx = QuoteIndex(f"Here the score is {page} for each c.")
+    assert quote_verified(f"the score is {quote} for each c", idx) is False
+    assert "$" not in quote or quote_verified(f"{quote} for each c", idx) is False, "nor where a quote in LaTeX begins with it"
+
+
+@pytest.mark.parametrize("page", [
+    r"Cells were treated with 10 $\mu$g/mL insulin for two days.", r"The [$\alpha$/Fe] ratio is high.", r"It is $\epsilon$/$\delta$-private.", "The rate is $r$/day.",
+    "其中$a/b$是两个概率的比率。", r"Here $\gamma \in [0,1]$ is the discount factor.", "Pixels lie in $[0,255]$ before that.", r"We get $L = \color{red}{a} + b$ after one step."])
+def test_a_sentence_copied_with_its_formula_verifies(page):
+    assert quote_verified(page, QuoteIndex(f"Some words come first. {page} More words follow.")) is True
+
+
+def test_every_sign_counts_as_one_in_either_spelling():
+    for sign, latex in {**SIGNS, "≃": r"\simeq ", "⊤": r"\top "}.items():
+        page, quote = (f"The paper takes a {x} b = c here." for x in (sign, latex))
+        assert quote_verified(quote, QuoteIndex(page)) and quote_verified(page, QuoteIndex(quote)), sign
+
+
 NEGATORS = ["not", "never", "cannot", "can't", "don't", "doesn't", "isn't", "aren't", "wasn't", "weren't", "won't",
             "wouldn't", "shouldn't", "couldn't", "without",
             # WP-B closeout: the rest of the n't contractions (spec §2.8)
@@ -231,6 +302,13 @@ def test_an_excerpt_never_cuts_a_negation_off(negator):
     assert quote_verified(quote, QuoteIndex(negated)) is False
     later = f"{negated} The next release will retry failed jobs after a timeout."
     assert quote_verified(quote, QuoteIndex(later)) is True, "a later occurrence no negator precedes still matches"
+
+
+@pytest.mark.parametrize("page, quote", [
+    ("The clinic is run by a not-for-profit organisation.", "for-profit organisation"), ("It is not - as the maker claims - safe for children.", "as the maker claims - safe for children"),
+    ("The model does not ... converge on this data.", "converge on this data"), ("The rate is not ≈ 5 percent of it.", "5 percent of it")])
+def test_a_negation_is_not_cut_off_with_the_signs_after_it(page, quote):
+    assert quote_verified(quote, QuoteIndex(page)) is False
 
 
 def test_ellipsis_segments_must_be_in_order_and_near():
@@ -286,6 +364,13 @@ def test_indexing_stays_linear(label):
     assert best <= 0.050, f"{label}: {best * 1000:.1f} ms to index"
 
 
+def test_a_run_of_raised_digits_takes_no_time():
+    """Each could be a fraction's numerator: 60,000 of them took 97 seconds."""
+    t0 = time.perf_counter()
+    assert QuoteIndex("¹" * 20_000).signed
+    assert time.perf_counter() - t0 < 2
+
+
 @pytest.mark.parametrize("case", ["exact", "altered", "miss"])
 def test_verification_bound(case):
     exact = _quote_at(31_000)
@@ -330,3 +415,31 @@ def test_the_digest_cuts_a_long_quote_at_a_word_boundary():
     assert LONG.startswith(verbatim) and LONG[len(verbatim)].isspace()
     assert quote_verified(verbatim, idx) is True
     assert _digested_quote("x" * 300) == "x" * 250, "a single token longer than the limit keeps the hard cut"
+
+
+def test_a_digest_reply_has_slots_for_formulas_apart_from_its_claims():
+    """Five facts leave room for a formula, which is its own quote unless the document spells it otherwise."""
+    formulas = [{"says": "The ELBO, a bound on $\\log p(x)$.", "latex": r"\mathcal{L} = \mathbb{E}_q[\log p(x|z)] - D_{KL}(q \| p) \tag{3}"},
+                {"says": "The latent sample", "latex": "\\[\nz = \\mu + \\sigma \\odot \\epsilon\n\\]", "quote": "z = µ + σ ⊙ ε"},
+                {"says": "", "latex": "$$\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}$$", "quote": ""},
+                {"says": "no formula", "latex": ""}, "neither", {"says": "one too many", "latex": "a = b"}]
+    claims = _digest_reply(json.dumps({"relevance": 5, "formulas": formulas,
+                                       "claims": [{"text": f"fact {i}", "quote": "q"} for i in range(6)]}))["claims"]
+    assert [c["text"] for c in claims[:5]] == [f"fact {i}" for i in range(5)]
+    elbo = r"$\mathcal{L} = \mathbb{E}_q[\log p(x|z)] - D_{KL}(q \| p)$"
+    both = r"$\begin{aligned} a &= b \\ c &= d \end{aligned}$"
+    assert [(c["text"], c["quote"]) for c in claims[5:]] == [
+        (rf"The ELBO, a bound on $\log p(x)$: {elbo}", elbo),
+        (r"The latent sample: $z = \mu + \sigma \odot \epsilon$", "z = µ + σ ⊙ ε"), (f"Formula: {both}", both)]
+    page = QuoteIndex(r"the bound \[\mathcal{L}=\mathbb{E}_{q}\left[\log p(x|z)\right]-D_{KL}(q\|p)\tag{3}\] holds")
+    assert quote_verified(claims[5]["quote"], page) is True
+    assert _digest_reply('{"relevance": 1, "claims": [], "formulas": null}')["claims"] == []
+
+
+@pytest.mark.parametrize("formulas, found", [
+    ({"says": "It", "latex": "a = b"}, ["It: $a = b$"]), ([[{"says": "It", "latex": "a = b"}]], []), ("a = b", []), (["a = b"], []),
+    (3, []), (True, []), (None, [])])
+def test_damaged_formulas_cost_a_digest_reply_none_of_its_claims(formulas, found):
+    reply = {"relevance": 4, "claims": [{"text": "A fact", "quote": "q", "formula": "$x = 1$"}], "formulas": formulas}
+    claims = _digest_reply(json.dumps(reply))["claims"]
+    assert [c["text"] for c in claims] == ["A fact", *found] and claims[0]["formula"] == "", "a key of the model's own is none of ours"

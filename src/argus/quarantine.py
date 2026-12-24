@@ -3,7 +3,9 @@ and the whole-sentence cutter behind report_builder's cuts.
 
 A markdown body is read as blocks: paragraphs and list items (with their
 continuation lines) hold the cuttable sentences; headings, code fences,
-tables, block quotes and rules are never cut. ``locate(text, md)`` finds a
+tables, block quotes and rules are never cut. A displayed formula belongs to
+the sentence that leads to it ("The loss is:") and to the one that goes on
+below it ("where …"): they are cut together. ``locate(text, md)`` finds a
 finding's verbatim ``sentence`` as whole normalised sentences (every
 occurrence), else by normalised containment, else by the best ``difflib``
 ratio ≥ 0.85 over a window of 1–3 adjacent sentences (the probe's condensed f6
@@ -34,6 +36,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from difflib import SequenceMatcher
 
+from .formulas import PLACEHOLDER, autoformat, mask, stated, unmask
+
 # = graph.assemble.CITE_RE; not imported: the graph package imports this module.
 _CITE = re.compile(r"\[(\d{1,3})\]")
 # = graph.research._QUOTE_FOLD and _NEGATORS: quote verification's fold (quote marks and "*" out, dashes
@@ -53,11 +57,14 @@ _HEADING = re.compile(r"^\s{0,3}(#{1,6})\s")
 _ITEM = re.compile(r"^(\s*(?:[-*+•]|\d+[.)])\s+)")
 _FIXED_LINE = re.compile(r"^\s*[|>]|^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$")      # tables, quotes, rules
 _END = re.compile(r"[.!?]+[\"'”’)\]]*(?:\s*\[\d{1,3}\])*")                    # terminator, closers, trailing [n]
+_ENDED = re.compile(_END.pattern + r"\s*$")
+_DISPLAYED = re.compile(r"\s*\$\$.+\$\$\s*(?:\[\d{1,3}\]\s*)*")                 # a displayed formula's line
 _OPENERS = "\"'“‘([*_`"
 # ponytail: an English abbreviation list and single-letter initials guard the "."
 # split ("plan B. Then" stays one sentence); a language-aware splitter if reports
 # in other languages appear.
-_ABBREV = frozenset("e.g i.e vs al fig figs no nos dr mr mrs ms prof st jr sr approx cf eq u.s u.k".split())
+_ABBREV = frozenset("e.g i.e vs al fig figs no nos dr mr mrs ms prof st jr sr approx cf eq u.s u.k w.r.t s.t i.i.d"
+                    .split())
 _WINDOW = 3
 _MIN_RATIO = 0.85
 _TWIN_RATIO = 0.85             # = compose._DUP_RATIO: the dedupe rule's near-duplicate
@@ -80,27 +87,39 @@ def _abbreviation(before: str) -> bool:
 def _split(text: str) -> list[str]:
     """Sentences of one block's text: a terminator (with closing quotes or
     brackets and trailing ``[n]`` markers) followed by whitespace and a capital,
-    a digit, a quote or markup."""
+    a digit, a quote, markup or a formula. A formula's own signs end none."""
+    text, found = mask(text)
     out, start = [], 0
     for m in _END.finditer(text):
         ws = re.match(r"\s+", text[m.end():])
         if not ws or m.end() + ws.end() >= len(text):
             continue
         nxt = text[m.end() + ws.end()]
-        if not (nxt.isupper() or nxt.isdigit() or nxt in _OPENERS):
+        if not (nxt.isupper() or nxt.isdigit() or nxt in _OPENERS or PLACEHOLDER.match(text, m.end() + ws.end())):
             continue
         if m.group(0) == "." and _abbreviation(text[:m.start()]):
             continue
         out.append(text[start:m.end()].strip())
         start = m.end() + ws.end()
     tail = text[start:].strip()
-    return [*out, tail] if tail else out
+    return [unmask(s, found) for s in ([*out, tail] if tail else out)]
+
+
+def _goes_on(block: _Block, below: list[str]) -> bool:
+    """Does a sentence of ``block`` go on past the blank line above ``below``: to the
+    displayed formula it leads to, or from one to the text that explains it?"""
+    last = next(line for line in reversed(block.lines) if line.strip())
+    nxt = next((line for line in below if line.strip()), "")
+    if _DISPLAYED.fullmatch(nxt):
+        return not _ENDED.search(last)
+    return bool(_DISPLAYED.fullmatch(last)) and nxt.lstrip()[:1].islower()
 
 
 def _blocks(md: str) -> list[_Block]:
     blocks: list[_Block] = []
     in_fence = False
-    for line in md.split("\n"):
+    lines = md.split("\n")
+    for k, line in enumerate(lines):
         if in_fence:
             blocks[-1].lines.append(line)
             in_fence = not _FENCE.match(line)
@@ -108,7 +127,10 @@ def _blocks(md: str) -> list[_Block]:
             blocks.append(_Block("fixed", [line]))
             in_fence = True
         elif not line.strip():
-            blocks.append(_Block("blank", [line]))
+            if blocks and blocks[-1].kind == "text" and _goes_on(blocks[-1], lines[k + 1:]):
+                blocks[-1].lines.append(line)
+            else:
+                blocks.append(_Block("blank", [line]))
         elif m := _HEADING.match(line):
             blocks.append(_Block("heading", [line], level=len(m.group(1))))
         elif _FIXED_LINE.match(line):
@@ -289,14 +311,16 @@ def twins(a: str, b: str, a_ids: Iterable[int], b_ids: Iterable[int]) -> bool:
     negator token: not twins by (i)), or (ii) they carry the same set of ≥ 2
     distinct numeric values and share a cited source (``a_ids`` / ``b_ids``) —
     negators ignored, as a restatement adds caveats ("… should not be
-    attributed to …", live q013). A different value makes a different claim."""
+    attributed to …", live q013); a formula's indices and powers are none of
+    those two. A different value makes a different claim."""
     values = _values(a)
     if values != _values(b):
         return False
     x, y = claim_norm(a), claim_norm(b)
     if _negated(a) == _negated(b) and x and y and SequenceMatcher(None, x, y, autojunk=False).ratio() >= _TWIN_RATIO:
         return True
-    return len(values) >= 2 and not {int(i) for i in a_ids}.isdisjoint(int(i) for i in b_ids)
+    given = unmask(*mask(a), lambda f: f" {' '.join(stated(f.tex))} ")
+    return len(_values(given)) >= 2 and not {int(i) for i in a_ids}.isdisjoint(int(i) for i in b_ids)
 
 
 def _twin(f: dict, cut_findings: list[dict]) -> str | None:
@@ -385,9 +409,10 @@ def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[st
 
 
 def _reason(text: str) -> str:
-    """A judge's reason as report text: square brackets escaped (spec B1) —
-    a reason quoting a printed list "[42, 42]" is no citation."""
-    return text.replace("[", r"\[").replace("]", r"\]")
+    """A judge's reason as report text: square brackets escaped (spec B1),
+    outside formulas — a reason quoting a printed list "[42, 42]" is no citation."""
+    masked, found = mask(autoformat(text))
+    return unmask(masked.replace("[", r"\[").replace("]", r"\]"), found)
 
 
 def render_cut_appendix(rows: list[dict]) -> str:

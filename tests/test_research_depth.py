@@ -296,6 +296,317 @@ def test_chunked_digest_merges_the_chunks(facade, tmp_path):
     assert (note["source_type"], note["authority"]) == ("official_doc", 2)
 
 
+def _paper(tmp_path):
+    """~28,000 chars: a formula where the digest reads, one between its head and its middle, 90 after them."""
+    prose = "The encoder and the decoder are trained together on the whole data set. "
+    md = tmp_path / "paper.md"
+    md.write_text("The evidence is \\[p(x) = \\int p(x|z)\\,p(z)\\,dz\\] here. " + prose * 100
+                  + "The latent is then sampled as\n\n\\[z = \\mu + \\sigma \\odot \\epsilon\\]\n\n"
+                  + "where $\\epsilon$ is standard normal noise. " + prose * 200
+                  + "".join(f"Bound {i} of the appendix is\n\n$$b_{{{i}}} \\leq \\sqrt{{{i} n}}$$\n\n" for i in range(90)),
+                  encoding="utf-8")
+    return md
+
+
+@pytest.mark.parametrize("question", ["How is z sampled?", "How is z sampled? " * 150])
+def test_the_digest_sees_the_displayed_formulas_of_the_parts_it_leaves_out(facade, tmp_path, question):
+    by_system, _ = facade
+    prompts = []
+
+    def digest(human):
+        prompts.append(human)
+        return json.dumps({"relevance": 5, "stance": "supports", "source_type": "paper", "claims": [
+            {"text": r"z is sampled as $z = \mu + \sigma \odot \epsilon$", "confidence": "high",
+             "quote": r"sampled as \[z = \mu + \sigma \odot \epsilon\] where $\epsilon$ is standard normal noise"}]})
+
+    by_system[research_mod.DIGEST_SYSTEM] = digest
+    rc = RunConfig.model_validate(make_run_config("short"))            # digest_chunks_long_doc = 1
+    note, _, errors = research_mod.digest_one(
+        {"url": "https://p.example/p", "title": "P", "sub_qs": [0], "markdown_path": str(_paper(tmp_path))}, 1, BRIEF,
+        question, rc=rc, rnd=1)
+    prompt, = prompts
+    assert errors == [] and [c["quote_verified"] for c in note["claims"]] == [True]
+    assert (r"The latent is then sampled as \[z = \mu + \sigma \odot \epsilon\] where $\epsilon$ is standard "
+            "normal noise.") in prompt, "with the words that say what it is"
+    assert prompt.count(r"\int p(x|z)") == 1, "one that is read is not listed again"
+    assert r"$$b_{0} \leq \sqrt{0 n}$$" in prompt and r"$$b_{60} \leq" not in prompt, "as many as fit"
+    assert len(prompt) <= 12000 and prompt.endswith("\n\nReturn the evidence JSON.")
+
+
+def test_a_formula_that_leaves_steps_out_becomes_the_documents_own(facade, tmp_path):
+    """Models hand back ``a = c`` for the page's ``a = b = c``: what counts is what the page says, whole."""
+    by_system, _ = facade
+    md = tmp_path / "kl.md"
+    md.write_text("The regulariser is " + r"""
+
+\[\begin{aligned} L_{reg} &= D_{KL}(q_\phi(z|x) \| p(z)) \tag{6} \\ &= \tfrac{1}{2} \sum_{j=1}^{d} (\mu_j^2 + \sigma_j^2 - \log \sigma_j^2 - 1). \tag{7} \end{aligned}\]
+
+The rate is $R = I(x; z)$ and the distortion is $D = \beta$, so $\beta \geq 1$ costs detail. """ + "More words follow. " * 20, encoding="utf-8")
+    formulas = [{"says": "The KL term in closed form", "quote": "",
+                 "latex": r"L_{reg} = \tfrac{1}{2} \sum_{j=1}^{d} (\mu_j^2 + \sigma_j^2 - \log \sigma_j^2 - 1)"},
+                {"says": "A part of it, its quote in LaTeX", "latex": r"D_{KL}(q_\phi(z|x) \| p(z)) = \tfrac{1}{2} \sum_{j=1}^{d}"
+                 r" (\mu_j^2 + \sigma_j^2 - \log \sigma_j^2 - 1)", "quote": r"D_{KL} = \tfrac{1}{2} \sum_{j=1}^{d}"},
+                {"says": "Made of two formulas", "latex": r"R = \beta"},
+                {"says": "The rate", "latex": "R = I(x; z)"}]
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({"relevance": 5, "claims": [], "formulas": formulas})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/kl", "title": "KL", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    whole = (r"$\begin{aligned} L_{reg} &= D_{KL}(q_\phi(z|x) \| p(z)) \\ &= \tfrac{1}{2} \sum_{j=1}^{d} "
+             r"(\mu_j^2 + \sigma_j^2 - \log \sigma_j^2 - 1). \end{aligned}$")
+    part = f"${formulas[1]['latex']}$"
+    assert [(c["text"], c["quote"], c["quote_verified"]) for c in note["claims"]] == [
+        (f"The KL term in closed form: {whole}", whole, True), (f"A part of it, its quote in LaTeX: {part}", part, True),
+        (r"Made of two formulas: $R = \beta$", r"$R = \beta$", False), ("The rate: $R = I(x; z)$", "$R = I(x; z)$", True)]
+
+
+def test_a_documents_formula_may_stand_in_pieces(facade, tmp_path):
+    """Search results have each step of a paper's derivation as a formula of its own, its number after it."""
+    by_system, _ = facade
+    md = tmp_path / "pieces.md"
+    md.write_text(r"""The regularization loss has a closed form expression given by:
+
+$\displaystyle L_{reg}$
+
+$\displaystyle=D_{KL}(q_{\phi}(z|x)||p(z))$
+
+(6)
+
+$\displaystyle=\frac{1}{2}||\mu_{\phi}(x)||_{2}^{2}-d$
+
+(7)
+
+The decoder is only affected by the reconstruction loss $L_{rec}$ and $=d$ is no step of it. """ + "More words follow. " * 20, encoding="utf-8")
+    formulas = [{"says": "The KL term in closed form", "latex": r"L_{reg}=\frac{1}{2}||\mu_{\phi}(x)||_{2}^{2}-d"},
+                {"says": "No formula there", "latex": "L_{rec}=d"}]
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({"relevance": 5, "claims": [], "formulas": formulas})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/kl", "title": "KL", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    whole = r"$L_{reg} =D_{KL}(q_{\phi}(z|x)||p(z)) =\frac{1}{2}||\mu_{\phi}(x)||_{2}^{2}-d$"
+    assert [(c["text"], c["quote_verified"]) for c in note["claims"]] == [
+        (f"The KL term in closed form: {whole}", True), ("No formula there: $L_{rec}=d$", False)]
+
+
+_PAGE = r"""The bound follows from Jensen's inequality:
+
+\[\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv\] \[\equiv \mathcal{L}(\theta, \phi)\]
+
+For the evidence of the data that is
+
+$\log P(X) \geq E_q[\log \frac{P(X,Z)}{q(Z)}] = F$
+
+and the latent variable of a data point is
+
+$$\begin{aligned} L(x) &\simeq \frac{1}{2} \sum_{j} v_j \\ \text{where} \quad z &= \mu + \sigma \odot \epsilon \quad \text{and} \quad \epsilon \sim \mathcal{N}(0, I) \end{aligned}$$
+
+which the next part reads as
+
+$$G(q) = \underbrace{E_q[\log p(y)]}_{\text{fit}} - \underbrace{K(q \| p)}_{\text{penalty}}$$
+
+and, from the text of a PDF,
+
+*pθ*(x) = Z
+
+*pθ*(x*|*z)*p*(z)dz*.* (1)
+
+Its target is $y = r + \gamma \max_{a^{\prime}} Q(s^{\prime}, a^{\prime}; \theta^{\star}) -2 b$ where
+${\rm KL}(q \parallel p) = {a \over b}$ and $\int f(x) d x = 1$ hold, so $-\mathcal{L}(\phi) = E_q[r] + 1$. Two formulas share a block:
+
+$$\begin{aligned} s(x) &= u(x) - v(x) \\ &= - c (e(x, y) - e(x)) \\ \bar{e}(x) &= e(x, y) + w (e(x, y) - e(x)) \\[4pt]
+&= (w + 1) e(x, y) - w e(x) \end{aligned}$$
+
+At last $a = 1 \quad b = 2$ and $$\begin{array}{l} y_1 = a \\ y_2 = b \end{array}$$ hold, and $m = E[x] \left(a - b\right)$.
+Treatment is ignorable, $(Y_1, Y_0) \perp\!\!\!\perp D \mid X$, the policy is $a^* = \underset{a}{\arg\max}\, Q(s, a)$,
+its step $\theta \leftarrow \theta - \alpha \nabla J$ and the mean $\bar{v} = \frac{1}{J} \sum_{j=1}^{J} v_j$.
+"""
+
+
+@pytest.mark.parametrize("given, shown", [
+    (r"\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)",          # the page repeats the sign at its line break
+     r"\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)"),
+    (r"\log p(x) \geq \mathcal{L}(\theta, \phi)",
+     r"\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)"),
+    (r"\log P(X) \geq F = E_q\left[\log \frac{P(X,Z)}{q(Z)}\right]", r"\log P(X) \geq E_q[\log \frac{P(X,Z)}{q(Z)}] = F"),
+    (r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(0, I)",
+     r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(0, I)"),
+    (r"G(q) = E_q[\log p(y)] - K(q \| p)", r"G(q) = E_q[\log p(y)] - K(q \| p)"),                      # without the labels
+    (r"p_{\theta}(x) = \int p_{\theta}(x|z)p(z)\,dz", r"p_{\theta}(x) = \int p_{\theta}(x|z)p(z)\,dz"),   # "Z" is the integral
+    (r"p_{\theta}(x) = \sum p_{\theta}(x|z)p(z)\,dz", ""),
+    (r"y = r + \gamma \max_{a'} Q(s', a'; \theta^*) - 2b", r"y = r + \gamma \max_{a'} Q(s', a'; \theta^*) - 2b"),    # notation only
+    (r"\mathrm{KL}(q \| p) = \frac{a}{b}", r"{\rm KL}(q \parallel p) = {a \over b}"),                    # laid out otherwise: the page's own
+    (r"\mathrm{KL}(q \| p) = a^b", r"{\rm KL}(q \parallel p) = {a \over b}"),
+    (r"p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)",                # its first word lost
+     r"\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)"),
+    (r"\log p(X) \geq E_q[\log p(X|z)] - D(q(z|X) \| p(z)) \equiv \mathcal{L}(\theta, \phi)",           # other letters
+     r"\log p(x) \geq E_q[\log p(x|z)] - D(q(z|x) \| p(z)) \equiv \mathcal{L}(\theta, \phi)"),
+    (r"y = r + \gamma \max_{a'} Q(s', a'; \theta) - 2b",                                                # a star lost
+     r"y = r + \gamma \max_{a^{\prime}} Q(s^{\prime}, a^{\prime}; \theta^{\star}) -2 b"),
+    (r"f(x) dx = 1", r"\int f(x) d x = 1"), (r"e(x) = e(x, y) + w (e(x, y) - e(x))",                    # an integral, a bar
+     r"\begin{aligned} \bar{e}(x) &= e(x, y) + w (e(x, y) - e(x)) \\ &= (w + 1) e(x, y) - w e(x) \end{aligned}"),
+    (r"\epsilon \approx \mathcal{N}(0, I)", r"\begin{aligned} \text{where} \quad z &= \mu + \sigma \odot \epsilon \quad"
+     r" \text{and} \quad \epsilon \sim \mathcal{N}(0, I) \end{aligned}"),
+    (r"\int f(x)\,dx = 1", r"\int f(x)\,dx = 1"),
+    (r"y = r - \gamma \max_{a'} Q(s', a'; \theta^*) - 2b", ""),                                         # a flipped sign
+    (r"y = r + \gamma \max_{a} Q(s', a'; \theta^*) - 2b",                                               # a prime lost
+     r"y = r + \gamma \max_{a^{\prime}} Q(s^{\prime}, a^{\prime}; \theta^{\star}) -2 b"),
+    (r"G(q) = E_q[\log p(y)] + K(q \| p)", ""), (r"z = \mu - \sigma \odot \epsilon", ""),
+    (r"\bar{e}(x) = (w+1) e(x, y) - w e(x)",
+     r"\begin{aligned} \bar{e}(x) &= e(x, y) + w (e(x, y) - e(x)) \\ &= (w + 1) e(x, y) - w e(x) \end{aligned}"),
+    (r"s(x) = - c (e(x, y) - e(x))", r"\begin{aligned} s(x) &= u(x) - v(x) \\ &= - c (e(x, y) - e(x)) \end{aligned}"),
+    (r"y = r + \gamma \max_{a'} Q(s', a'; \theta^*)",                                                   # cut before its last term: whole
+     r"y = r + \gamma \max_{a^{\prime}} Q(s^{\prime}, a^{\prime}; \theta^{\star}) -2 b"),
+    (r"\frac{1}{2} \sum_j w_j = 0", ""), (r"\mathcal{L}(\phi) = E_q[r]", r"-\mathcal{L}(\phi) = E_q[r] + 1"),       # its first sign lost
+    (r"D(q(z|x) \| p(z))", r"D(q(z|x) \| p(z))"),                                                       # a term may stand alone
+    (r"z = \mu + \sigma \epsilon, \quad \epsilon \sim \mathcal{N}(0, I)", r"\begin{aligned} \text{where} \quad z"       # both parts of one: once
+     r" &= \mu + \sigma \odot \epsilon \quad \text{and} \quad \epsilon \sim \mathcal{N}(0, I) \end{aligned}"),
+    (r"a = 1, \quad b = 2", r"a = 1, \quad b = 2"), (r"a = 1", "a = 1"), (r"b = 2, \quad y_1 = a", r"b = 2, \quad y_1 = a"),
+    (r"(Y_1, Y_0) \perp D \mid X", r"(Y_1, Y_0) \perp\!\!\!\perp D \mid X"),                             # one sign, one formula, spelled otherwise
+    (r"a^* = \arg\max_a Q(s, a)", r"a^* = \underset{a}{\arg\max}\, Q(s, a)"), (r"a^* = \arg\min_a Q(s, a)", ""),
+    (r"\theta \gets \theta - \alpha \nabla J", r"\theta \leftarrow \theta - \alpha \nabla J"),
+    (r"\bar{v} \coloneqq \frac{1}{J} \sum^{J}_{j=1} v_j", r"\bar{v} = \frac{1}{J} \sum_{j=1}^{J} v_j"),
+    (r"m = E[x](a - b)", r"m = E[x](a - b)"), (r"m = E[x](a + b)", ""),                                  # no Markdown link
+    (r"s(x) = (w+1) e(x, y) - w e(x)", ""),                                                             # one's left, the other's right side
+    (r"\log P(X) \leq F", ""), (r"F \leq E_q[\log \frac{P(X,Z)}{q(Z)}]", ""),                           # another sign
+    (r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(1, I)", ""),                    # one of the two is not there
+    (r"G(q) = E_q[\log p(y)] - \underbrace{K(q \| p)}_{\text{reward}}",                                 # a label of its own
+     r"G(q) = \underbrace{E_q[\log p(y)]}_{\text{fit}} - \underbrace{K(q \| p)}_{\text{penalty}}"),
+])
+def test_a_formula_in_other_steps_than_the_documents(facade, tmp_path, given, shown):
+    """What pages and models made of one formula in live runs: the claim is the page's formula, or refused."""
+    by_system, _ = facade
+    md = tmp_path / "bound.md"
+    md.write_text(_PAGE + "More words follow. " * 20, encoding="utf-8")
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps(
+        {"relevance": 5, "claims": [], "formulas": [{"says": "It", "latex": given}]})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/b", "title": "B", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    claim, = note["claims"]
+    assert (claim["text"], claim["quote_verified"]) == (f"It: ${shown or given}$", bool(shown))
+
+
+_IN_PLAIN = """The latent is then sampled as
+
+z = µ + σ ⊙ ϵ, ϵ ∼ N (0, I) (4)
+
+and the loss that gradient descent minimises is the sum
+
+L(θ, φ) = −Eq[log pθ(x|z)] + DKL(qφ(z|x)||p(z)). (5)
+
+The value function is then V (s) = max
+a
+Q(s, a) − b and the rate is 0.5 there. The mean of the outcomes is
+
+ȳ = 1
+n
+nX
+i=1
+yi. (6)
+
+Given that (Y1, Y0) ⫫ D | X, the policy θ′ ← arg maxθ J(θ) is the best and p ≠ q.
+
+It is *y*ˆ = θˆ + *x*<sub>1</sub>, which reads \\[\\hat{y} = \\hat{\\theta} + x_1\\]
+"""
+
+
+@pytest.mark.parametrize("given, quote, shown", [
+    (r"z = \mu + \sigma \odot \epsilon, \quad \epsilon \sim \mathcal{N}(0, I)", "The latent is then sampled as", True),
+    (r"z = \mu - \sigma^2 / \epsilon", "The latent is then sampled as", False),                              # a sentence of the page proves nothing
+    (r"\mathcal{L}(\theta, \phi) = -\mathbb{E}_q[\log p_\theta(x|z)] + D_{KL}(q_\phi(z|x) \| p(z))", "", True),
+    (r"\mathcal{L}(\theta, \phi) = -\mathbb{E}_q[\log p_\theta(z|x)] + D_{KL}(q_\phi(z|x) || p(z))", "the loss that gradient descent minimises", False),
+    (r"\mathcal{L}(\theta, \phi) = -\mathbb{E}_q[\log p_\theta(x|z)] - D_{KL}(q_\phi(z|x) || p(z))", "the loss that gradient descent minimises", False),
+    (r"V(s) = \max_a Q(s, a) - b", "", True), (r"V(s) = \max_a Q(s, a)", "The value function is then", False),        # its last term lost
+    (r"V(s)) = \max_a Q(s, a) - b", "The value function is then", False),                                     # a bracket that nothing opens
+    (r"V(s) = \min_a Q(s, a) - b", "The value function is then", False), (r"\eta = 5", "the rate is 0.5 there", False),
+    (r"\bar{y} = \frac{1}{n} \sum_{i=1}^{n} y_i", "The mean of the outcomes is", True),
+    (r"\bar{y} = \frac{1}{n} \prod_{i=1}^{n} y_i", "The mean of the outcomes is", False),
+    (r"(Y_1, Y_0) \perp\!\!\!\perp D \mid X", "", True), (r"(Y_1, Y_0) \perp D", "Given that", False),       # its condition lost
+    (r"\theta' \gets \underset{\theta}{\arg\max}\, J(\theta)", "", True), (r"\theta' = \arg\min_\theta J(\theta)", "the policy", False),
+    (r"y = \theta + x_1", "", r"\hat{y} = \hat{\theta} + x_1"),                                              # its hats lost
+])
+def test_a_formula_in_plain_characters_is_looked_for_itself(facade, tmp_path, given, quote, shown):
+    """The text of a PDF: what the model typeset from it stands for its letters, digits and signs, in its place."""
+    by_system, _ = facade
+    md = tmp_path / "plain.md"
+    md.write_text(_IN_PLAIN + "More words follow. " * 20, encoding="utf-8")
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps(
+        {"relevance": 5, "claims": [], "formulas": [{"says": "It", "latex": given, "quote": quote}]})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/p", "title": "P", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    claim, = note["claims"]
+    assert (claim["text"], claim["quote_verified"]) == (f"It: ${shown if isinstance(shown, str) else given}$", bool(shown))
+
+
+def test_a_formula_is_found_by_the_place_it_was_copied_from(facade, tmp_path):
+    """The model tidied the formula up, but the copy that came with it is the page's: the page's own is shown."""
+    by_system, _ = facade
+    md = tmp_path / "hazard.md"
+    md.write_text(r"""The hazard function is \[\lambda(t)=\underset{\delta\rightarrow 0}{\lim}\>\frac{\Pr(t\leq T<t+\delta\>|\>T\geq t)}{\delta}. \tag{1}\]
+The bound is a sum: $$\begin{aligned} L &= L_1 + L_0 \\ \text{where } L_1 &= K(q \parallel p) \text{ for } t \geq 1 \\ L_0 &= - \log p \end{aligned}$$
+and the outcome is $Y=D\theta_{0}+X^{\prime}\beta_{0}+U$. """ + "More words follow. " * 20, encoding="utf-8")
+    formulas = [{"says": "The hazard", "latex": r"\lambda(t)=\lim_{\delta\to 0}\frac{\Pr(t\leq T<t+\delta\,|\,T\geq t)}{\delta}",
+                 "quote": r"\lambda(t)=\underset{\delta\rightarrow 0}{\lim}\>\frac{\Pr(t\leq T<t+\delta\>|\>T\geq t)}{\delta}"},
+                {"says": "The bound", "latex": r"L = L_1 + L_0, \; \text{where } L_1 = K(q \| p), \; L_0 = - \log p", "quote": ""},
+                {"says": "The outcome", "latex": r"Y=D\theta_0+g(X)", "quote": "Y=Dθ_0+X′β_0+U"},
+                {"says": "Not on the page", "latex": r"\mu(t)=0", "quote": r"\lambda(t)"}]
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({"relevance": 5, "claims": [], "formulas": formulas})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/h", "title": "H", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    assert [(c["text"], c["quote_verified"]) for c in note["claims"]] == [
+        (r"The hazard: $\lambda(t)=\underset{\delta\rightarrow 0}{\lim}\>\frac{\Pr(t\leq T<t+\delta\>|\>T\geq t)}{\delta}.$", True),
+        (r"The bound: $L = L_1 + L_0, \quad \text{where } L_1 = K(q \| p), \quad L_0 = - \log p$", True),
+        (r"The outcome: $Y=D\theta_{0}+X^{\prime}\beta_{0}+U$", True), (r"Not on the page: $\mu(t)=0$", False)]
+
+
+def test_a_formula_that_a_page_repeats_is_looked_up_once(monkeypatch):
+    """Each look goes over the whole page: 15,000 times "$x$" took 45 seconds."""
+    looks = []
+    monkeypatch.setattr(research_mod, "printed", lambda tex: looks.append(tex) or tex)
+    assert [tex for tex, *_ in research_mod.QuoteIndex("where $x$ is " * 50).formulas] == ["x"] and len(looks) <= 2
+
+
+@pytest.mark.parametrize("page, given, shown", [
+    ("s = a/b", r"s = \frac{a}{b}", True), ("s = a/b", r"s = a \cdot b", False), ("s = a · b", r"s = \frac{a}{b}", False),
+    ("z = a b", r"z = a \odot b", False), ("s = x1 + · · · + xn", r"s = x_1 + \cdots + x_n", True), ("V*(s) = c", "V^*(s) = c", True),
+    # an old PDF's text has a mark for a sign that its font does not name, often a minus. Two codes that are a pair of brackets, and the box after a proof, are none
+    ("s = a \0 b", "s = a b", False), ("s = a□b", "s = a b", False), ("s = a\ufffdb", "s = a b", False), ("s = a□b", r"s = a \pm b", False),
+    ("s = f\0a\1", r"s = f\big(a\big)", True), ("s = a b □", "s = a b", True),
+    # in LaTeX: a term is not one without its minus, and of two formulas with the same letters the one with the operator
+    ("$s = a - b + c$", "b + c", False), ("$s = a + b + c$", "b + c", True), ("$s = ab$, or $s = a/b$", r"s = \frac{a}{b}", "s = a/b"),
+    # a page whose converter lost all LaTeX between its dollars: text in plain characters, what the model typeset from it stays
+    ("$Y=Dθ0+g0(X)+U,E[U∣X,D]=0,$", r"Y = D\theta_0 + g_0(X) + U", True), ("$Y=Dθ0+g0(X)+U$", r"Y = D\theta_0 - g_0(X) + U", False),
+    ("$θ^=1n∑iYi$", r"\hat{\theta} = \frac{1}{\sqrt{n}} \sum_i Y_i", False), ("$y=θ1$, never $y=θ2$", r"y = \theta_1", True),
+    ("$y=θ1$, never $y=θ2$", r"y = \theta_2", False), ("$y=D0$ for $x_1$", "y = D_0", "y=D0"),
+    (r"$\text{with}\qquad E[u|X] = 0$", r"\text{with}\qquad E[u|X] = 0", r"\text{with}\ E[u|X] = 0"),
+    (r"$z = b \quad\text{with}\quad b \sim p$", r"z = b \quad\text{with}\quad b \sim p", r"z = b \quad \text{with}\ b \sim p")])
+def test_a_formula_has_the_pages_operators(facade, tmp_path, page, given, shown):
+    by_system, _ = facade
+    md = tmp_path / "typed.md"
+    md.write_text(f"The score of a step is\n\n{page}\n\nfor every one of them. " + "More words follow. " * 20, encoding="utf-8")
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps(
+        {"relevance": 5, "claims": [], "formulas": [{"says": "The score", "latex": given}]})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/t", "title": "T", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    assert [(c["text"], c["quote_verified"]) for c in note["claims"]] == [
+        (f"The score: ${shown if isinstance(shown, str) else given}$", bool(shown))]
+
+
+@pytest.mark.parametrize("tex, stated", [("x = 1", False), ("x < 2", True), ("y = 3", False), ("a = b", True),
+                                         (r"x < 2, \quad x = 1", False), (r"x < 2, \quad a = b", True), ("E = mc^2", False), ("L = c + d", False),
+                                         ("f = g", False), (r"w \in [0,1]", False), ("u = v", True), ("p = q", True)])
+@pytest.mark.parametrize("field", ["claims", "formulas"])
+def test_a_formula_may_not_lose_the_not_before_it(facade, tmp_path, field, tex, stated):
+    by_system, _ = facade
+    md = tmp_path / "not.md"
+    md.write_text("The solution is not $x = 1$ but the bound is $x < 2$. It is not y = 3 here, and we never use $a = b$ alone; still $a = b$ holds. "
+                  "The energy is not E = m c² here, nor is it. The loss isn't\nL = c + d there. The gain is not\n$$f = g$$\nand the weights are not "
+                  "$w \\in [0,1]$ in general. If not, $u = v$ is kept. Some do not:\n\n$$p = q$$\n\n"
+                  + "More words follow. " * 20, encoding="utf-8")
+    given = {"claims": {"text": f"The solution is ${tex}$.", "quote": f"${tex}$"}, "formulas": {"says": "The solution", "latex": tex}}
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({"relevance": 5, "claims": [], field: [given[field]]})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/n", "title": "N", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    assert [c["quote_verified"] for c in note["claims"]] == [stated]
+
+
 def test_digest_verifies_quotes_against_the_document(facade, tmp_path):
     by_system, _ = facade
     by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({

@@ -18,10 +18,10 @@
   ``existing`` with its run, live or finished, before the busy check; the
   ref is claimed with the run (in the registry, then the library row).
   ``notify_chat`` False posts nothing to the chat for that run (no progress
-  card, gate message, line or file); ``auto_approve_plan`` /
-  ``auto_send_report`` act on that gate as soon as the drive reaching it
-  ends (actor ``auto``). The options live on the library row, so they
-  outlast a restart.
+  card, gate message, line or file) but the answer to a ``/report`` there;
+  ``auto_approve_plan`` / ``auto_send_report`` act on that gate as soon as the
+  drive reaching it ends (actor ``auto``). The options live on the library
+  row, so they outlast a restart.
 - **Cancel = drain**: ``request_drain``; LangGraph raises ``GraphDrained``
   at the next superstep boundary with the checkpoint saved. ``task.cancel()``
   only after ``ARGUS_CANCEL_DRAIN_TIMEOUT_S`` (it cannot stop a node's
@@ -66,6 +66,7 @@ from ..graph.run_config import PRESETS, RunConfig, ensure_in_checkpoint, require
 from ..graph.search_providers import exa_enabled
 from ..graph.state import DEFAULT_LENGTH, VALID_LENGTHS, ResearchBrief
 from ..library import mirror_run_md, new_run_id
+from ..tools import refresh_report
 from . import common, rich, tgx
 from .common import _safe_send, _send_md_doc, _set_run_status
 from .progress import RunEventBus, TelegramCard, edit_text
@@ -710,7 +711,7 @@ async def _answer(h: RunHandle, text: str) -> None:
                 logger.warning("run %s: the rich answer could not be sent: %s: %s", h.run_id, type(e).__name__, e)
                 await tgx.notice_once(_app.bot, h.chat_id, "rich-error", f"⚠️ The rich answer message could not be "
                                       f"sent ({type(e).__name__}: {_cut(str(e), 80)}), so the answer comes as text.")
-    await _say(h, text, mode=ParseMode.MARKDOWN)
+    await _say(h, rich.answer_md(text), mode=ParseMode.MARKDOWN)
 
 
 async def _drained(h: RunHandle, reason: str) -> None:
@@ -1433,6 +1434,51 @@ async def _rich_report(h: RunHandle, md_path: Path) -> None:
                                                                  f"({_cut(str(e), 80)}), so the report comes as files only.")
 
 
+def _inside(paths: dict) -> bool:
+    """Does the report lie in the reports folder? The rule of the console's Send: no link leads out of it."""
+    root = get_settings().reports_root.resolve()
+    return all(Path(paths[key]).resolve().is_relative_to(root) for key in ("folder", "md", "pdf") if paths.get(key))
+
+
+async def _send_report(h: RunHandle, paths: dict) -> None:
+    """The report in the chat: the rich message, then its files, an older
+    report's formulas first written and drawn as a new one's are. A failure
+    there is said after the files, which go out all the same."""
+    note = ""
+    try:
+        if not _inside(paths):
+            raise RuntimeError("the report is outside the reports folder")
+        if problems := await asyncio.to_thread(refresh_report, Path(paths["folder"]), title=h.topic, pdf=bool(paths.get("pdf"))):
+            note = "⚠️ report.pdf shows as source what it could not draw:\n" + "\n".join(problems)
+    except Exception as e:
+        logger.exception("run %s: the report's formulas could not be brought up to date", h.run_id)
+        note = f"⚠️ The report's formulas could not all be brought up to date, and its files come as they are now: {_cut(str(e), 300)}"
+    if paths.get("md") and Path(paths["md"]).exists():
+        await _rich_report(h, Path(paths["md"]))
+    cap = f"Argus report — folder: `{paths.get('folder', '')}`"
+    for key in ("md", "pdf"):
+        if paths.get(key) and Path(paths[key]).exists():
+            await _send_md_doc(_app.bot, h.chat_id, Path(paths[key]), caption=cap)
+    if note:
+        await _safe_send(_app.bot, h.chat_id, note, parse_mode=None)
+
+
+async def resend_report(row: dict, *, chat_id: int) -> Outcome:
+    """/report: the run's report again, as Send gives it, also of a run with
+    ``notify_chat`` off (the chat asked for it). The run does not move."""
+    h = RunHandle.of(row, chat_id)
+    try:
+        paths = ((await h.graph.aget_state(h.cfg)).values or {}).get("report_paths") or {}
+        if not paths.get("md") or not Path(paths["md"]).exists():
+            return Outcome("refused", f"Run `{h.run_id}` has no report file.", h.run_id)
+        if not _inside(paths):
+            return Outcome("refused", f"The report of run `{h.run_id}` is outside the reports folder.", h.run_id)
+        await _send_report(h, paths)
+    except Exception as e:
+        return _refused(h.run_id, "send the report of", e)
+    return Outcome("sent", "", h.run_id)
+
+
 async def _deliver(h: RunHandle, actor: str) -> Outcome:
     """Send: the report files to the chat, then the run is finished — the
     checkpoint moves past the report gate (``as_node="deliver"`` → END), so a
@@ -1449,13 +1495,9 @@ async def _deliver(h: RunHandle, actor: str) -> Outcome:
     paths = values.get("report_paths") or {}
     bus.publish(h.run_id, "gate", "", {"kind": REPORT, "actor": actor})
     await _edit_gate(h, "📤 Sent" + (" from console." if actor == "webapp" else "."))
-    if h.notify and paths.get("md") and Path(paths["md"]).exists():
-        await _rich_report(h, Path(paths["md"]))
     try:
-        cap = f"Argus report — folder: `{paths.get('folder', '')}`"
-        for key in ("md", "pdf"):
-            if h.notify and paths.get(key) and Path(paths[key]).exists():
-                await _send_md_doc(_app.bot, h.chat_id, Path(paths[key]), caption=cap)
+        if h.notify and paths:
+            await _send_report(h, paths)
         await _say(h, "✅ Delivered.")
     except Exception as e:
         logger.exception("run %s: sending the report failed", h.run_id)
@@ -1600,5 +1642,5 @@ async def snapshot(run_id: str) -> dict | None:
 
 
 __all__ = ["Outcome", "RunHandle", "bus", "init", "start_run", "approve_plan", "edit_plan", "await_reply",
-           "set_plan_choice", "plan_payload", "report_action", "cancel_run", "continue_run", "snapshot",
+           "set_plan_choice", "plan_payload", "report_action", "resend_report", "cancel_run", "continue_run", "snapshot",
            "console_url", "tracked", "drain_all"]

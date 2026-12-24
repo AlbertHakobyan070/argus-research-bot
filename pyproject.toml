@@ -15,6 +15,7 @@ dependencies = [
     "python-dotenv>=1.0",
     "markdown>=3.6",
     "reportlab>=4.0",
+    "mathra==1.12.0",               # LaTeX formulas in the PDF (pdf_formulas); a young project, so pinned
     "ddgs>=9.0",
     "yt-dlp>=2026.6",
     "imageio-ffmpeg>=0.6",
@@ -30,6 +31,7 @@ dependencies = [
 dev = [
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
+    "pypdfium2>=5.16,<6",            # tests/test_formula_reader.py reads PDFs written by hand
 ]
 asr = [
     "faster-whisper>=1.1",
@@ -46,6 +48,13 @@ web = [
 # Word, PowerPoint and Excel pages, through MarkItDown (PDFs stay on pypdf).
 convert = [
     "markitdown[docx,pptx,xlsx]>=0.1.9,<0.2",
+]
+# A PDF's displayed formulas as LaTeX (engines/formula_reader.py): an image-to-LaTeX model on the
+# CPU, about 120 MB from Hugging Face for the first formula.
+ocr = [
+    "pypdfium2>=5.16,<6",
+    "onnxruntime>=1.27,<2",
+    "tokenizers>=0.23,<1",
 ]
 
 [build-system]

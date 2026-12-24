@@ -38,9 +38,10 @@ HELP_TEXT = """\
   /transcripts · /media · /repos · /swiss — library, repos, sync
 
 *Runs*
-  /runs — list · /status — in flight + console link
+  /runs — list · /status — in flight + console
   /cancel [id|all] — stop after this step
-  /continue <id> — resume, re-attach or extend
+  /continue <id> — resume or extend
+  /report <id> — its files again
   /append <id> <url|asset:N> — queue sources
   /delete — free up space
 
@@ -48,7 +49,7 @@ HELP_TEXT = """\
   /engines — models per role · /engines use <profile>
   /engines transcriber — speech-to-text
 
-_Tip: paste a link or send a file to save it._
+_Tip: send a file to save it._
 """
 
 # Loaded lazily from docs/help.md (repo) for `/help full`.
@@ -194,9 +195,9 @@ def _allowed(settings: Settings, user_id: int | None) -> bool:
 async def _send_md_doc(bot, chat_id: int, path: Path, caption: str = ""):
     if not path.exists():
         return
-    with path.open("rb") as f:
-        await bot.send_document(chat_id=chat_id, document=f,
-                                filename=path.name, caption=caption[:1024])
+    # read first: Windows cannot replace a file (tools.refresh_report) that is open for an upload
+    await bot.send_document(chat_id=chat_id, document=path.read_bytes(),
+                            filename=path.name, caption=caption[:1024])
 
 
 TG_LIMIT = 4096        # Telegram's message limit, in UTF-16 code units after entity parsing

@@ -17,8 +17,11 @@ Contract:
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
+from argus.graph import jsonx
 from argus.graph.nodes import _parse_json_obj, _salvage_findings
 
 
@@ -89,3 +92,53 @@ def test_salvage_findings_extracts_finding_objects():
 def test_salvage_findings_empty_when_none():
     assert _salvage_findings("no json at all here") == []
     assert _salvage_findings('{"draft_md": "no findings key"}') == []
+
+
+# --- LaTeX in JSON strings: a model writes "\frac" with one backslash --------------------------------------------
+
+@pytest.mark.parametrize("tex", [
+    r"\frac{a}{b}", r"\beta", r"\bar{x}", r"\theta", r"\text{if }", r"\nu", r"\nabla f", r"\neq 0", r"\rho", r"\right)",
+    r"\sum_{i}", r"\mathbb{E}", r"\{x\}", r"\| x \|", r"\, dx", r"\underbrace{a}_{b}", r"\_", r"\%", r"\(x\)",
+    r"{\textstyle\sum}", r"\textsc{ate}"])
+def test_a_latex_command_with_one_backslash_survives_the_parse(tex):
+    """``\\frac`` parsed as a form feed and "rac"; ``\\sum`` made the whole reply unparseable."""
+    got = jsonx.parse_json_obj('{"claims": [{"text": "It is %s here."}]}' % tex, require_any=("claims",))
+    assert got["claims"][0]["text"] == f"It is {tex} here."
+
+
+def test_escapes_that_are_right_already_stay_as_they_are():
+    want = {"text": "E = \\frac{a}{b}\nThe next line\tand \"quoted\" é / \\\\ end\nnew nodes\rthe rest"}
+    assert jsonx.parse_json_obj(json.dumps(want)) == want
+
+
+@pytest.mark.parametrize("quote", ["the objective $x \\ne 0$ given at\neq. (7),\ne.g. for all\nu in U,\n\ne 2 t \f, \b.",
+                                   "\ne.g. the estimator is unbiased", "\neq. (7) holds", "see \ne.g. this and \neq. (7)",
+                                   "La crescita \ne lo sviluppo del mercato", "Revenue rose to $5 million in\ne-commerce sales"])
+def test_a_quotes_line_break_before_a_short_word_stays(quote):
+    """``\\ne`` is also a line break and "e.g."; the evidence check needs the quote as it was."""
+    want = {"quote": quote}
+    assert jsonx.parse_json_obj(json.dumps(want)) == want
+    assert jsonx.salvage_objects(f'{{"claims": [{json.dumps(want)}, {{"quote": "cut', required_keys=("quote",)) == [want]
+
+
+@pytest.mark.parametrize("quote", [
+    r"It is $x\neq0$ here", r"It is $$a\ne b$$ here", r"It is \(x\neq0\) here", r"It is $a$ or $\mu\nu$ here", r"It is (\nu) here",
+    r"It is E[\nu] here", r"\nu = 1", r"\neq 0", r"\ne .5", r"p \ne.5", r"the viscosity \nu. It is",
+    r"It is $x \ne yz$ here", r"It is $2\nu$ here", r"It costs $5 and $x \ne yz$ here"])
+def test_a_short_command_in_a_formula_survives_the_parse(quote):
+    assert jsonx.parse_json_obj('{"quote": "%s"}' % quote) == {"quote": quote}
+
+
+@pytest.mark.parametrize("reply", [r'{"latex": "x \ne yz"}', r'{"latex":"x \ne yz"}', r'{"latex" : "x \ne yz"}', '{"latex":\n    "x \\ne yz"}'])
+def test_the_latex_field_is_a_formula_without_dollars(reply):
+    assert jsonx.parse_json_obj(reply) == {"latex": r"x \ne yz"}
+
+
+def test_a_backslash_outside_a_string_changes_nothing():
+    assert jsonx.escape_latex(r'\frac {"a": "\frac"}') == r'\frac {"a": "\\frac"}'
+
+
+def test_salvaged_objects_keep_their_latex():
+    text = r'{"claims": [{"text": "the slope \beta", "quote": "\frac{1}{2}"}, {"text": "cut'
+    assert jsonx.salvage_objects(text, required_keys=("text", "quote")) == [
+        {"text": r"the slope \beta", "quote": r"\frac{1}{2}"}]

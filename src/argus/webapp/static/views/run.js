@@ -2,7 +2,7 @@
 // on stage end), the plan gate, the report gate, the report reader with tap-to-verify, Send to chat.
 import { continueRun, get, post } from "../api.js";
 import {
-  $, $$, act, clearMainButton, confirmDialog, esc, exaEstimate, LENGTHS, mainButton, openLink, RECENCY,
+  $, $$, act, clearMainButton, confirmDialog, drawFormulas, esc, exaEstimate, LENGTHS, mainButton, openLink, RECENCY,
   showProblem, statusHtml, toast, usd, when,
 } from "./common.js";
 
@@ -456,6 +456,13 @@ async function loadReport(s, body, check) {
     const cite = e.target.closest(".cite[data-n]");
     if (cite && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); showCite(s, cite); }
   });
+  drawFormulas(body).catch((e) => showProblem(s.notice, e));
+}
+
+/** An element's text as HTML, its formulas (not drawn yet) still elements. */
+function texHtml(n) {
+  if (n.nodeType === Node.TEXT_NODE) return esc(n.data);
+  return n.classList.contains("tex") ? n.outerHTML : Array.from(n.childNodes, texHtml).join("");
 }
 
 /** Reading aids, after the trust header has read the report's banners: the run's own metadata block (the
@@ -481,7 +488,7 @@ function tidyReport(body) {
   nav.className = "report-toc";
   nav.setAttribute("aria-label", "Report contents");
   nav.innerHTML = `<details class="acc"><summary><span class="acc-t">Contents <span class="meta">${heads.length} sections</span></span></summary>`
-    + `<div class="acc-b"><ol>${heads.map((h, i) => `<li><a href="${esc(location.hash)}" data-h="${i}">${esc(h.textContent)}</a></li>`).join("")}</ol></div></details>`;
+    + `<div class="acc-b"><ol>${heads.map((h, i) => `<li><a href="${esc(location.hash)}" data-h="${i}">${texHtml(h)}</a></li>`).join("")}</ol></div></details>`;
   (body.querySelector(":scope > h1") || body.firstElementChild)?.after(nav);
 }
 
@@ -494,7 +501,7 @@ function jumpTo(body, i) {
 const pop = () => document.getElementById("cite-pop");
 function hidePop() { const p = pop(); if (p.matches(":popover-open")) p.hidePopover(); }
 
-function showCite(s, cite) {
+async function showCite(s, cite) {
   const n = Number(cite.dataset.n);
   const ev = s.evidence || {};
   let inner;
@@ -510,9 +517,9 @@ function showCite(s, cite) {
       const claims = (ev.notes || []).filter((x) => x.source_id === n).flatMap((x) => x.claims || []).filter((c) => c.quote);
       const facts = [src.domain, src.published && `published ${String(src.published).slice(0, 10)}`, src.source_type,
                      src.pinned && "pinned by you"].filter(Boolean).join(" · ");
-      inner = `<span class="kicker">Source [${n}]</span><h4>${esc(src.title || src.domain || src.url)}</h4>
+      inner = `<span class="kicker">Source [${n}]</span><h4>${src.title_html || esc(src.title || src.domain || src.url)}</h4>
         <p class="meta">${esc(facts)}</p>
-        ${claims.slice(0, 3).map((c) => `<blockquote class="cite-quote"><p>${esc(c.quote)}</p>
+        ${claims.slice(0, 3).map((c) => `<blockquote class="cite-quote"><p>${c.quote_html || esc(c.quote)}</p>
           <span class="tag" data-kind="${c.quote_verified ? "cost" : "trap"}">${c.quote_verified ? "quote verified in the page" : "quote not verified"}</span></blockquote>`).join("")
           || '<p class="faint">No quoted claims were kept from this source.</p>'}
         ${/^https?:\/\//i.test(src.url || "") ? `<p><a href="${esc(src.url)}" data-ext>Open the source <i data-icon="external-link"></i></a></p>` : ""}`;
@@ -525,6 +532,14 @@ function showCite(s, cite) {
   if (ext) ext.addEventListener("click", (e) => { e.preventDefault(); openLink(ext.href); });
   if (!p.matches(":popover-open")) p.showPopover();
   p.scrollTop = 0;
+  placeCite(p, cite);
+  s.cite = cite;
+  try {
+    if (await drawFormulas(p) && !s.stopped && s.cite === cite) placeCite(p, cite);      // drawn, they take another height
+  } catch (e) { showProblem(s.notice, e); }
+}
+
+function placeCite(p, cite) {
   window.UI.place(p, cite, "bottom", "start");
   // place() keeps a too-tall pop below the citation; lift it so its end (the source link) stays on screen
   const r = p.getBoundingClientRect();

@@ -331,3 +331,69 @@ RANGE_PAIRS = [
 @pytest.mark.parametrize("a,b,twin", RANGE_PAIRS)
 def test_twins_read_range_bounds_but_never_a_names_number(a, b, twin):                 # re-review 3
     assert quarantine.twins(a, b, _ids(a), _ids(b)) is twin
+
+
+# ---------------------------------------------------------------------------
+# formulas: LaTeX holds no sentence, value or citation, and a displayed formula
+# belongs to the sentence around it
+# ---------------------------------------------------------------------------
+
+LOSS = ("Training needs one objective. The loss is:\n\n$$L(x) = \\sum_i a_i! B_{i}$$ [1]\n\nwhere $a$ is a weight. "
+        "It dates from 2014 [2].\n\nA new paragraph follows.")
+
+
+def test_a_displayed_formula_belongs_to_the_sentence_that_introduces_it():
+    assert sentences(LOSS) == [
+        "Training needs one objective.",
+        "The loss is:\n\n$$L(x) = \\sum_i a_i! B_{i}$$ [1]\n\nwhere $a$ is a weight.",
+        "It dates from 2014 [2].", "A new paragraph follows."]
+    assert cut(LOSS, {1}) == "Training needs one objective. It dates from 2014 [2].\n\nA new paragraph follows."
+    assert cut(LOSS, {0}) == LOSS.removeprefix("Training needs one objective. ")
+    assert locate("The loss is: $$L(x) = \\sum_i a_i! B_{i}$$ [1] where $a$ is a weight.", LOSS) == [1]
+
+
+def test_a_formula_after_a_whole_sentence_stands_alone():
+    md = "The loss is convex [1].\n\n$$L = a \\cdot b$$ [2]\n\nIt is smooth. $x$ is its input."
+    assert sentences(md) == ["The loss is convex [1].", "$$L = a \\cdot b$$ [2]", "It is smooth.", "$x$ is its input."]
+
+
+def test_a_list_items_formula_and_two_in_a_row():
+    md = "- The loss is\n\n  $$L = a$$ [1]\n\n- Both hold:\n\n$$a = b$$\n\n$$c = d$$ [2]\n\n- Next [3]."
+    assert sentences(md) == ["The loss is\n\n  $$L = a$$ [1]", "Both hold:\n\n$$a = b$$\n\n$$c = d$$ [2]", "Next [3]."]
+    assert cut(md, {1}) == "- The loss is\n\n  $$L = a$$ [1]\n\n- Next [3]."
+
+
+def test_an_unknown_id_after_a_formula_is_stripped_where_it_stands():
+    md = "The loss is:\n\n$$L = [{0},1]$$ [1][9]\n\nwhere $L$ is bounded."
+    assert strip_unknown_ids(md, 3) == ("The loss is:\n\n$$L = [{0},1]$$ [1]\n\nwhere $L$ is bounded.", [9])
+
+
+def test_a_formulas_indices_make_no_twins_but_its_values_part_them():
+    a, b = r"The estimator $\hat{\theta}_{0}$ uses residuals $r_{1}$", r"Assumption $A_{0}$ bounds the rate $\delta_{1}$"
+    assert not quarantine.twins(a, b, [3], [3]), "indices 0 and 1 are no shared numbers"
+    assert not quarantine.twins(r"Training sets $\beta = 0.9$ here", r"Training sets $\beta = 0.99$ here", [3], [3])
+    assert quarantine.twins(r"Training sets $\beta = 0.9$ here", r"Training sets $\beta = 0.9$ here.", [3], [3])
+    a, b = r"The objective is $\sum_{i=2}^{8} x_i + \sum_{j=3}^{9} y_j$", r"The bound needs $\prod_{i=2}^{8} a_i > \prod_{j=3}^{9} b_j$"
+    assert not quarantine.twins(a, b, [3], [3]), "nor where a sum begins"
+
+
+@pytest.mark.parametrize("a, b", [
+    (r"The method sets $\beta = 0.9$ and $n = 100$", r"Tuning uses $n = 100$ observations with $\beta = 0.9$"),
+    (r"The method sets $\beta = 0.9$ and $n = 100$", "Tuning uses 100 observations with a rate of 0.9"),
+    (r"The method sets $\beta = 0.9, n = {100}$", r"Tuning uses 100 observations with $\beta = 0.9$")])
+def test_two_values_that_formulas_state_make_twins(a, b):
+    assert quarantine.twins(a, b, [3], [3]) and quarantine.twins(b, a, [3], [3])
+    assert not quarantine.twins(a, b, [3], [4]), "of one source only"
+
+
+@pytest.mark.parametrize("number", [r"1\,000", "1{,}000", r"2\,500", "2{,}500"])
+def test_a_number_with_its_thousands_apart_is_one_value(number):
+    plain = "".join(filter(str.isdigit, number))
+    a, b = f"The corpus does not hold $n = {number}$ documents or $m = {plain}$ examples", f"Each hidden layer has $x = {number}$ inputs and $y = {plain}$ weights"
+    assert not quarantine.twins(a, b, [3], [3]), "one number in two spellings, not two that agree"
+
+
+def test_a_judges_reason_keeps_its_formula():
+    rows = [{"section": "Loss", "text": "The loss is:\n\n$$L = a$$ [1]", "reason": r"the source gives \([0, 1]\), not [42]"}]
+    assert render_cut_appendix(rows).endswith(
+        r"- **Loss:** The loss is: $$L = a$$ [1] — the source gives $[{0}, 1]$, not \[42\]")

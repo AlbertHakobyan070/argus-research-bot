@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from argus import config as config_mod
 from argus.graph import nodes as nodes_mod
 from argus.graph.panel import panel_node
@@ -35,6 +37,28 @@ def test_scan_skips_headings_code_and_tables():
 def test_a_list_item_is_reported_without_its_marker():
     assert scan("1. The model has 7 billion parameters.\n2. It is open [1].") == [
         "The model has 7 billion parameters."]
+
+
+def test_a_formula_is_no_amount_and_its_indices_no_figures():
+    md = (r"The encoder $K$ maps $x_{1}^{2}$ to $\mathbb{R}^{d}$. The rate is set to $\beta = 0.9$ here. "
+          r"It holds for $x \geq 0$. Accuracy reaches $95\%$ there. The run cost $12 in total.")
+    assert scan(md) == [r"The rate is set to $\beta = 0.9$ here.", r"Accuracy reaches $95\%$ there.",
+                        "The run cost $12 in total."]
+
+
+@pytest.mark.parametrize("tex, figure", [
+    (r"\eta = {0.9}", True), (r"n{=}100", True), ("p < .05", True), (r"p \leq {.05}", True), (r"\eta = {-0.9}", True),
+    ("n = 1,000", True), (r"\alpha = 0,05", True), ("+3.2", True), (r"\mathbf{85.2}", True), ("[0.12, 0.58]", True), (r"x \in [0,255]", True), (r"x \in [0, 1]", False),
+    (r"\eta = −0.9", True), (r"\sum_{i=2}^{8} x_i", False), (r"F(x)|_{x=2}^{x=3}", False), (r"x = {1}", False), (r"x > {0}", False), (r"y = {x_2}", False), (r"y = x^{12}", False), (r"y = {x}^{12}", False)])
+def test_a_value_counts_in_braces_and_without_its_zero(tex, figure):
+    assert bool(scan(f"The rate is ${tex}$ here.")) is figure
+
+
+@pytest.mark.parametrize("tex, figure", [
+    (r"\lambda = 1 \times 10^{-4}", True), (r"1 \times 10^{-4}", True), (r"1\cdot 10^5", True), ("1e-4", True), (r"1\%", True), (r"p < 1\%", True), ("n = 1{,}000", True),
+    (r"n = 1\,000", True), ("k = 1", False), ("x > 0", False), (r"n = 1 \times m", False), ("p = 1 - q", False), ("O(1)", False), (r"\sum_{i=1}^{n} x_i", False)])
+def test_a_one_is_a_figure_only_with_more_behind_it(tex, figure):
+    assert bool(scan(f"The rate is ${tex}$ here.")) is figure
 
 
 FETCHED = [{"url": "https://a.example/p", "title": "A"}, {"url": "https://b.example/p", "title": "B"}]

@@ -7,8 +7,10 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from io import BytesIO
 from pathlib import Path
 
+import pypdf
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -286,6 +288,18 @@ async def test_report_html_is_rendered_and_sanitised(client, app, fake):
     assert (await _json(await client.get("/api/runs/done0001/report?format=pdf", headers=auth()), 400))
 
 
+async def test_evidence_for_the_console_has_its_formulas_marked(client, app, fake):
+    doc = {"sources": [{"id": 1, "title": "$\\beta$-VAE"}, {"id": 2, "title": "Plain", "url": "https://x.example"}],
+           "notes": [{"source_id": 1, "claims": [{"quote": "the bound \\(L_1\\) < 0"}, {"quote": "it costs $5"}, {"quote": None}]}]}
+    raw = json.dumps(doc).encode()
+    _report(app, fake, evidence=("evidence.json", raw))
+    assert await (await client.get("/api/runs/done0001/evidence", headers=auth())).read() == raw, "the file as it is"
+    body = await _json(await client.get("/api/runs/done0001/evidence?format=html", headers=auth()))
+    assert body["sources"][0].pop("title_html") == '<span class="tex">\\beta</span>-VAE'
+    assert body["notes"][0]["claims"][0].pop("quote_html") == 'the bound <span class="tex">L_1</span> &lt; 0'
+    assert body == doc, "and nothing else"
+
+
 async def test_the_reports_trust_banners_are_served_as_top_level_quotes(client, app, fake):   # final review I2
     """The console's header reads the banners from the served HTML (``:scope >
     blockquote > p``) and ``degraded``/``panel`` from evidence.json."""
@@ -348,6 +362,64 @@ async def test_send_checks_every_file_before_sending_any(client, app, fake):
     _report(app, fake, md=("report.md", "# R"))
     body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["md", "pdf"]}), 404)
     assert "pdf" in body["error"]["message"] and app[api.DEPS].bot.documents == []
+
+
+async def test_send_brings_an_older_reports_formulas_up_to_date(client, app, fake):
+    old = "# R\r\n\r\nAn \\(x^2\\) here [1].\r\n"
+    folder = _report(app, fake, md=("report.md", old), pdf=("report.pdf", b"%PDF-1.4 old"), evidence=("evidence.json", "{}"))
+    await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["evidence"]}))
+    assert (folder / "report.md").read_bytes() == old.encode(), "only a report file asked for is brought up to date"
+    body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["pdf", "md"]}))
+    assert body["message"] == "Sent report.pdf, report.md to the chat."
+    _, pdf, md = [d["data"] for d in app[api.DEPS].bot.documents]
+    assert md == (folder / "report.md").read_bytes() == b"# R\r\n\r\nAn $x^2$ here [1].\r\n"
+    reader = pypdf.PdfReader(BytesIO(pdf))
+    assert "An $x^2$ here [1]." in reader.pages[0].extract_text() and reader.metadata.title == "topic of done0001"
+
+
+async def test_send_names_a_formula_the_pdf_shows_as_source(client, app, fake):
+    _report(app, fake, md=("report.md", "So $a \\nosuchcommand b$.\n"), pdf=("report.pdf", b"%PDF-1.4 old"))
+    body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["pdf"]}))
+    assert body["sent"] == ["report.pdf"] and "nosuchcommand" in body["message"]
+
+
+async def test_send_that_cannot_draw_the_formulas_says_why_and_sends_the_files_as_they_are(client, app, fake, monkeypatch):
+    def locked(*a, **k):
+        raise PermissionError("report.pdf could not be replaced, it may be open in another program")
+
+    _report(app, fake, md=("report.md", "So $x^2$.\n"), pdf=("report.pdf", b"%PDF-1.4 old"))
+    monkeypatch.setattr(api, "refresh_report", locked)
+    body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["md", "pdf"]}))
+    assert body["sent"] == ["report.md", "report.pdf"] and "open in another program" in body["message"]
+    assert "could not all be brought up to date" in body["message"]             # report.md may be new by then
+    assert [d["data"] for d in app[api.DEPS].bot.documents] == [b"So $x^2$.\n", b"%PDF-1.4 old"]
+
+
+async def test_send_leaves_the_report_that_a_linked_file_leads_to_alone(client, app, fake, monkeypatch):
+    mine = _report(app, fake, md=("report.md", "So \\(x\\).\n"))
+    other = _report(app, fake, "done0002", md=("report.md", "So \\(y\\).\n"))
+    # done0001's report.md as a link to done0002's: a real one needs rights on Windows
+    monkeypatch.setattr(api, "_checked_path", lambda raw, root: (other / Path(raw).name, True, True))
+    monkeypatch.setattr(Path, "is_symlink", lambda path: path == mine / "report.md")
+    body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["md"]}))
+    assert body["sent"] == ["report.md"] and "report.md is a link to another file" in body["message"]
+    assert app[api.DEPS].bot.documents[0]["data"] == (other / "report.md").read_bytes() == b"So \\(y\\).\n"
+
+
+async def test_send_writes_only_to_the_report_whose_files_it_sends(client, app, fake, monkeypatch):
+    """A Revise may register the next report while Send looks at the run."""
+    root = app[api.DEPS].reports_root
+    first = _report(app, fake, folder=root / "first", md=("report.md", "So \\(x\\).\n"), evidence=("evidence.json", "{}"))
+    looks = [fake.snapshots["done0001"]]
+    second = _report(app, fake, folder=root / "second", md=("report.md", "So \\(y\\).\n"), evidence=("evidence.json", "[]"))
+
+    async def snapshot(run_id):
+        return looks.pop(0) if looks else fake.snapshots[run_id]
+
+    monkeypatch.setattr(fake, "snapshot", snapshot)
+    await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["md", "evidence"]}))
+    assert [d["data"] for d in app[api.DEPS].bot.documents] == [b"So $x$.\n", b"{}"] and (first / "report.md").read_bytes() == b"So $x$.\n"
+    assert (second / "report.md").read_bytes() == b"So \\(y\\).\n"
 
 
 @pytest.mark.parametrize("payload", [{}, {"what": []}, {"what": "md"}, {"what": ["md", "metadata"]}])

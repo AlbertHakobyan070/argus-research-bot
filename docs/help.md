@@ -343,7 +343,7 @@ sent before a restart keep working.
 
 ### `/runs`
 List this chat's runs (newest first) with their short ids and status glyphs.
-Use the ids with `/continue` and `/append`. Runs other programs started with
+Use the ids with `/continue`, `/append` and `/report`. Runs other programs started with
 the service token are hidden; `/runs all` lists them too.
 
 ### `/status`
@@ -372,6 +372,16 @@ named to you with the reasons, and `/append`ing it again queues it again.
 
 Appended local files are cited as `file:///…` sources and pinned through
 ranking, so your own materials always make it into the report.
+
+### `/report <run-id>`
+Sends a run's report again: the message, `report.md` and `report.pdf`. A report
+from before Argus drew formulas is brought up to date first: in `report.md` its
+formulas are rewritten as `$…$` and `$$…$$` (nothing else changes, so your own
+edits stay), and `report.pdf` is rendered again with the formulas drawn. That is
+also how a formula you add to `report.md` gets into the PDF. A PDF with notes of
+your own in it stays beside the new one, as `report-<when you saved it>.pdf`. The
+console's **Send to chat** does the same. If the PDF is open in a program that
+locks it, Argus says so and sends it as it is: close it and ask again.
 
 ### `/cancel [run-id|all]`
 Stop a run. A run that is working **finishes its current step**, saves its
@@ -416,6 +426,11 @@ page does the same, one change at a time, and lists the fetchers.
   `python -m playwright install chromium` for the browser's Chromium.
 - `uv pip install -e ".[convert]"` — Word, PowerPoint and Excel pages, through
   MarkItDown.
+- `uv pip install -e ".[ocr]"` — the displayed formulas of PDFs as LaTeX: a
+  PDF's text has them only as loose letters, so a small model reads them from
+  the page's picture (CPU only, one PDF at a time, up to a minute each). The first formula found
+  downloads the model, about 120 MB. On a slow line the run waits five minutes
+  for it; until it is there, PDFs come without their formulas.
 - Jina Reader needs nothing; keyless it is rate-limited, so Argus spaces its
   requests — a `JINA_API_KEY` in `.env` lifts that.
 

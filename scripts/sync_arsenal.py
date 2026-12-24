@@ -2,9 +2,10 @@
 
     ./venv/Scripts/python.exe scripts/sync_arsenal.py [--arsenal DIR] [--pair ledger] [--out DIR]
 
-Copies ``FIXED_FILES`` plus the chosen pairing (``kits/web-ui/type/pair-<pair>.css``,
-the faces it ``@import``s, and the font files and licences those faces and
-``tokens/fonts.css`` reference) from the arsenal root to ``--out`` (default
+Copies ``FIXED_FILES`` (with the fonts of KaTeX's stylesheet) plus the chosen
+pairing (``kits/web-ui/type/pair-<pair>.css``, the faces it ``@import``s, and the
+font files and licences those faces and ``tokens/fonts.css`` reference) from the
+arsenal root to ``--out`` (default
 ``src/argus/webapp/static/vendor/arsenal``), mirroring the relative tree so the
 kit's relative references keep working. The old snapshot is removed first.
 Every relative ``@import`` / ``url()`` in a copied stylesheet must resolve to a
@@ -28,11 +29,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUT = ROOT / "src" / "argus" / "webapp" / "static" / "vendor" / "arsenal"
 _COMPONENTS = ("core", "shell", "content", "overlay", "study", "layouts", "themes.gen")
+_KATEX = "vendor/js/katex@0.19.0"               # the console draws formulas with it (static/views/common.js)
 FIXED_FILES: tuple[str, ...] = (
     "tokens/tokens.css", "tokens/base.css", "tokens/fonts.css",
     "kits/web-ui/ui.css", *(f"kits/web-ui/components/{c}.css" for c in _COMPONENTS),
     "kits/web-ui/ui.classic.js", "kits/web-ui/icons/icons.js", "kits/web-ui/motion/motion.css",
     "kits/web-ui/templates/app-shell.html", "kits/web-ui/templates/console.html",
+    f"{_KATEX}/katex.min.js", f"{_KATEX}/katex.woff2.min.css", f"{_KATEX}/LICENSE",
 )
 # The snapshot is committed byte for byte (no line-ending conversion), so the
 # sha256 sums hold on every checkout.
@@ -59,8 +62,8 @@ def _resolve(rel: str, ref: str) -> str:
 
 
 def file_list(arsenal: Path, pair: str) -> list[str]:
-    """The fixed files, the pairing, its faces, and the fonts (with each font
-    folder's LICENSE.txt) the faces and ``tokens/fonts.css`` reference."""
+    """The fixed files, the pairing, its faces, the fonts (with each font
+    folder's LICENSE.txt) the faces and ``tokens/fonts.css`` reference, and KaTeX's."""
     pair_css = f"kits/web-ui/type/pair-{pair}.css"
     files = [*FIXED_FILES, pair_css]
     for rel in files:
@@ -73,7 +76,9 @@ def file_list(arsenal: Path, pair: str) -> list[str]:
             raise FileNotFoundError(f"{arsenal / css} (imported by {pair_css}) does not exist")
         fonts += [_resolve(css, r) for r in _refs((arsenal / css).read_text(encoding="utf-8"))]
     licences = [posixpath.join(posixpath.dirname(f), "LICENSE.txt") for f in fonts]
-    every = sorted(set(files) | set(faces) | set(fonts) | set(licences))
+    katex_css = f"{_KATEX}/katex.woff2.min.css"
+    maths = [_resolve(katex_css, r) for r in _refs((arsenal / katex_css).read_text(encoding="utf-8"))]
+    every = sorted({*files, *faces, *fonts, *licences, *maths})
     missing = [f for f in every if not (arsenal / f).is_file()]
     if missing:
         raise FileNotFoundError(f"referenced by the kit but missing in {arsenal}: {', '.join(missing)}")

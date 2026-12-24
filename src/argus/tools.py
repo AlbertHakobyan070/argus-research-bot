@@ -18,19 +18,25 @@ gives us isolation + lets us time-bound them.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from .formulas import PLACEHOLDER, SIGNS, Formula, autoformat, mask
 
 logger = logging.getLogger("argus.tools")
 
@@ -333,14 +339,89 @@ def normalize_to_markdown(source: str, *, md_only: bool = True,
                            title=title, duration_s=duration)
 
 
-def markdown_to_pdf(md_text: str, pdf_path: str, *, title: str = "") -> None:
+def markdown_to_pdf(md_text: str, pdf_path: str, *, title: str = "") -> list[str]:
     """Render markdown -> PDF with ReportLab Platypus (no browser).
 
     ReportLab is the only renderer. A failure is raised to the caller;
     there is no Chromium / intel-stack fallback. ``report_builder_node``
-    catches it and records ``pdf: <exc>`` in the run's errors.
+    catches it and records ``pdf: <exc>`` in the run's errors, as it does
+    what comes back: the formulas the finished PDF could not draw as they
+    are meant, one line per kind of problem.
     """
-    _render_pdf_reportlab(md_text, pdf_path, title=title)
+    return _render_pdf_reportlab(md_text, pdf_path, title=title)
+
+
+def _drawn(found: Sequence[Formula]) -> str:
+    """The first line of the keywords of a PDF that has these formulas drawn. Below it stands what could not be drawn."""
+    if not found:
+        return ""
+    return "formulas drawn " + hashlib.sha256("\n".join(f"{f.display} {f.tex}" for f in found).encode()).hexdigest()[:12]
+
+
+def _keywords(pdf_path: Path) -> list[str]:
+    """The lines of the keywords that Argus gave a PDF (``_drawn``). One that pypdf cannot read has none."""
+    import pypdf
+    try:
+        meta = pypdf.PdfReader(pdf_path).metadata
+    except pypdf.errors.PyPdfError:
+        return [""]
+    keywords = meta and meta.keywords or ""
+    return keywords.split("\n") if keywords.startswith("formulas drawn ") else [""]
+
+
+@contextmanager
+def _replacing(path: Path) -> Iterator[Path]:
+    """A new file to write beside ``path``, whose place it takes once it is whole."""
+    new = path.with_name(f".{path.stem}-{secrets.token_hex(4)}{path.suffix}")
+    try:
+        yield new
+        try:
+            os.replace(new, path)
+        except PermissionError as e:
+            raise PermissionError(f"{path.name} could not be replaced, it may be open in another program "
+                                  f"({e.strerror})") from e
+    finally:
+        new.unlink(missing_ok=True)
+
+
+def refresh_report(folder: Path, *, title: str, pdf: bool = True) -> list[str]:
+    """A saved report as a new one is, before it is sent again: its formulas in the
+    canonical form in report.md, where nothing else changes, and with ``pdf`` drawn in
+    report.pdf, which is rendered anew unless it has them and no other. One with the
+    reader's own notes in it stays beside the new one, named after the time they were
+    saved. A report without a formula keeps its files. Returns what the PDF could not
+    draw (``markdown_to_pdf``); a failure is raised, and leaves the file it concerns whole.
+    """
+    md_path, pdf_path = folder / "report.md", folder / "report.pdf"
+    for path in (md_path, pdf_path):
+        if path.is_symlink():           # it may lead out of the folder that the caller has checked
+            raise RuntimeError(f"{path.name} is a link to another file")
+    if not md_path.exists():
+        return []
+    saved = md_path.read_bytes()
+    text = saved.decode("utf-8").replace("\r\n", "\n")
+    fresh = autoformat(text)
+    found = mask(fresh)[1]
+    if found and fresh != text:         # before the PDF: rendering takes seconds, and an edit saved while it runs stays
+        with _replacing(md_path) as new:
+            new.write_text(fresh, encoding="utf-8", newline="\r\n" if b"\r\n" in saved else "\n")
+            if md_path.read_bytes() != saved:
+                raise RuntimeError("report.md was saved by another program at this moment; ask for it once more")
+    if not pdf or not pdf_path.exists():
+        return []
+    mark, *problems = _keywords(pdf_path)
+    if mark == _drawn(found):
+        return problems
+    with _replacing(pdf_path) as new:
+        problems = markdown_to_pdf(fresh, str(new), title=title)
+        old = pdf_path.read_bytes()
+        if b"ReportLab" not in old[:99] or old.count(b"%%EOF") > 1:     # another program has saved it: a viewer, with notes
+            saved_at = time.strftime("%Y%m%d_%H%M%S", time.localtime(pdf_path.stat().st_mtime))
+            with _replacing(pdf_path.with_name(f"report-{saved_at}.pdf")) as kept:       # never through a link of that name
+                kept.write_bytes(old)
+        if pdf_path.read_bytes() != old:
+            raise RuntimeError("report.pdf was saved by another program at this moment; ask for it once more")
+        return problems
 
 
 # ---------------------------------------------------------------------------
@@ -407,23 +488,24 @@ def _register_report_fonts() -> dict[str, str]:
 # carry color/symbol glyphs). Stripped only in the PDF text path — the
 # .md file and Telegram messages keep their emoji untouched.
 _EMOJI_RE = re.compile(
-    "["
+    "(?:["
     "\U0001F300-\U0001FAFF"   # pictographs, symbols, supplemental, emoticons
     "\U00002600-\U000027BF"   # misc symbols + dingbats (incl. warning sign)
     "\U0001F1E6-\U0001F1FF"   # regional indicator flags
-    "\U00002190-\U000021FF"   # arrows
     "\U0000FE0F"              # variation selector-16 (emoji presentation)
     "\U0000200D"              # zero-width joiner
-    "]+\\s?",
+    "]|[\U00002190-\U000021FF]\U0000FE0F)+\\s?",       # an arrow only as an emoji: "E → 0" is text
     flags=re.UNICODE,
 )
+# In a paragraph's markup, outside code: a sign with its accents that the text's font may lack.
+_SIGN_RE = re.compile(r'(?P<code><font name="Courier".*?</font>)|[^\x00-\u02ff\ue000-\uf8ff][\u0300-\u036f]*', re.S)
 
 
 def _strip_emoji(text: str) -> str:
     return _EMOJI_RE.sub("", text or "")
 
 
-def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
+def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[str]:
     """Old-money editorial PDF via ReportLab (no browser).
 
     Design: warm ivory page, a single hairline frame, one serif type
@@ -446,11 +528,13 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.lib.enums import TA_LEFT
+    from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.platypus import (
         BaseDocTemplate, PageTemplate, Frame, Paragraph, Spacer,
         Preformatted, Table, TableStyle, HRFlowable, Flowable,
     )
     from reportlab.lib import colors
+    from reportlab.pdfbase import pdfmetrics
 
     fonts = _register_report_fonts()
 
@@ -550,6 +634,68 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
         # after the [n] styling, so an escaped "\[3\]" is no citation
         return s.replace("\\[", "[").replace("\\]", "]")
 
+    # ---- formulas ----------------------------------------------------------
+    # Placeholders from here on: no rule below reads LaTeX. (A source PDF's text can hold
+    # private-use characters of its own; no font here has a glyph for them.)
+    masked, found = mask(autoformat(re.sub("[\ue000-\ue002]", "", md_text or "")))
+    if found:
+        from . import pdf_formulas
+    alone = re.compile(rf"\s*{PLACEHOLDER.pattern}\s*((?:\[\d{{1,3}}\]\s*)*)")
+    undrawn: dict[str, str] = {}            # a problem -> the first formula that has it
+    mark = _drawn(found)                    # before ``sign`` adds to them
+
+    def draw_formula(k: int, style, room: float):
+        """Formula ``k`` no wider than ``room``; its LaTeX in the code face if the engine refuses it."""
+        try:
+            drawn = pdf_formulas.Drawn(found[k], style, room)
+            problems = drawn.problems
+        except ValueError as e:
+            drawn, problems = f'<font name="Courier">{esc(found[k].tex)}</font>', [str(e)]
+        for problem in problems:
+            undrawn.setdefault(problem, found[k].tex)
+        return drawn
+
+    def sign(m: re.Match, glyphs: dict) -> str:
+        """One that the text's font lacks, and would print as an empty box: from the headings' font ("β", "≈"), and
+        a mathematical one that this lacks too ("⊙", "⇒") as a formula."""
+        nonlocal pdf_formulas
+        if m["code"] or ord(m[0][0]) in glyphs:
+            return m[0]
+        if ord(m[0][0]) in pdfmetrics.getFont(fonts["display"]).face.charToGlyph:
+            return f'<font name="{fonts["display"]}">{m[0]}</font>'
+        if not re.match("[ℓ←-⇪∀-⋿]", m[0]):
+            return m[0]
+        from . import pdf_formulas
+        found.append(Formula(SIGNS.get(m[0], m[0]).strip(), False, m[0]))
+        return f"\ue000{len(found) - 1}\ue001"
+
+    def prose(html: str, style, room: float = content_width, **kwargs):
+        """A paragraph, with its formulas drawn in it."""
+        glyphs = pdfmetrics.getFont(style.fontName).face.charToGlyph
+        html = _SIGN_RE.sub(lambda m: sign(m, glyphs), html)
+        if not PLACEHOLDER.search(html):
+            return Paragraph(html, style, **kwargs)
+        return pdf_formulas.paragraph(html, style, lambda k: draw_formula(k, style, room or content_width), **kwargs)
+
+    def equation(k: int, cites: str):
+        """A displayed formula on a line of its own, its citations at the right edge."""
+        beside = stringWidth(cites, fonts["body_bold"], body.fontSize) + 10 if cites else 0
+        drawn = draw_formula(k, body, content_width - beside)
+        if isinstance(drawn, str):
+            return Paragraph(f"{drawn} {md_inline_to_rl(cites)}", body)
+        return pdf_formulas.Equation(drawn, cites, fonts["body_bold"], ACCENT)
+
+    def cell_room(grid: list[list[str]]) -> float:
+        """How wide a formula in the table may be: what the columns without one leave, and they
+        keep their longest word and 60 % of an equal share."""
+        columns, pad = max(map(len, grid)), 14
+        share = content_width / columns
+        with_formula = {k for row in grid for k, cell in enumerate(row) if PLACEHOLDER.search(cell)}
+        taken = sum(max([0.6 * share, *(Paragraph(md_inline_to_rl(row[k]), body).minWidth() + pad
+                                        for row in grid if k < len(row))])
+                    for k in range(columns) if k not in with_formula)
+        return max((content_width - taken) / max(1, len(with_formula)), share, 2 * pad) - pad
+
     class _OrnamentalRule(Flowable):
         """A slender hairline-gap-hairline rule with a small centred
         diamond mark -- a chapter-break flourish in place of a flat solid
@@ -590,12 +736,15 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
         used for the quality summary, warnings, and blockquotes. Replaces
         the old per-line paragraph rendering, which fragmented a single
         callout into loose disconnected lines."""
-        para = Paragraph("<br/>\n".join(lines_html), card_text)
-        tbl = Table([[para]], colWidths=[content_width - 6])
+        para = prose("<br/>\n".join(lines_html), card_text, content_width - 28)
+        room = PAGE_H - 2 * MARGIN - 18                         # a page's, less the card's padding
+        tbl = Table([[para]], colWidths=[content_width - 6],
+                    splitInRow=int(para.wrap(content_width - 28, room)[1] > room))      # only where no page holds it
         tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), fill),
             ("BOX", (0, 0), (-1, -1), 0.6, border),
             ("LINEBEFORE", (0, 0), (0, -1), 3, accent),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),                # a split that leaves the page no line is none
             ("TOPPADDING", (0, 0), (-1, -1), 9),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
             ("LEFTPADDING", (0, 0), (-1, -1), 13),
@@ -667,15 +816,14 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
     def flush_table() -> list:
         if not table_buf:
             return []
-        rows = []
-        for row in table_buf:
-            cells = [c.strip() for c in row.strip().strip("|").split("|")]
-            rows.append([Paragraph(md_inline_to_rl(c), body) for c in cells])
-        if len(rows) >= 2 and all(
+        grid = [[c.strip() for c in row.strip().strip("|").split("|")] for row in table_buf]
+        if len(grid) >= 2 and all(
             set(c.replace("|", "").replace(":", "").replace("-", "").strip()) == set()
             for c in table_buf[1]
         ):
-            rows.pop(1)
+            grid.pop(1)
+        room = cell_room(grid) if found else 0
+        rows = [[prose(md_inline_to_rl(c), body, room) for c in row] for row in grid]
         tbl = Table(rows, hAlign="LEFT", colWidths=None)
         tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), ACCENT),
@@ -689,6 +837,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
             ("RIGHTPADDING", (0, 0), (-1, -1), 7),
             ("GRID", (0, 0), (-1, -1), 0.4, GOLD_SOFT),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [PAPER, PAPER_EDGE]),
+            *([("VALIGN", (0, 0), (-1, -1), "MIDDLE")] if any(map(PLACEHOLDER.search, table_buf)) else []),
         ]))
         return [tbl, Spacer(1, 8)]
 
@@ -719,7 +868,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
         return _card(html_lines, border=GOLD_SOFT, accent=GOLD,
                     fill=PAPER_EDGE)
 
-    for raw in (md_text or "").splitlines():
+    for raw in masked.splitlines():
         line = _strip_emoji(raw.rstrip())
         if in_table and not line.lstrip().startswith("|"):
             flow.extend(flush_table())
@@ -747,32 +896,34 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
         if not line.strip():
             flow.append(Spacer(1, 4))
             continue
-        if line.startswith("# "):
+        if (m := alone.fullmatch(line)) and found[int(m[1])].display:
+            flow.append(equation(int(m[1]), "".join(m[2].split())))
+        elif line.startswith("# "):
             text = line[2:].strip()
             if not seen_h1:
                 flow.append(Paragraph(_track(esc("ARGUS RESEARCH DOSSIER")),
                                       kicker))
-                flow.append(Paragraph(esc(text), h1))
+                flow.append(prose(esc(text), h1))
                 flow.append(Spacer(1, 8))
                 flow.append(_OrnamentalRule(content_width))
                 flow.append(Spacer(1, 6))
                 seen_h1 = True
             else:
-                flow.append(Paragraph(esc(text), h1))
+                flow.append(prose(esc(text), h1))
                 flow.append(Spacer(1, 6))
                 flow.append(HRFlowable(width="100%", thickness=0.8,
                                        color=GOLD, spaceBefore=2,
                                        spaceAfter=8))
         elif line.startswith("## "):
             flow.append(Spacer(1, 3))
-            flow.append(Paragraph(esc(line[3:].strip()), h2))
+            flow.append(prose(esc(line[3:].strip()), h2))
             flow.append(HRFlowable(width="100%", thickness=0.6,
                                    color=GOLD_SOFT, spaceBefore=1,
                                    spaceAfter=7, hAlign="LEFT"))
         elif line.startswith("### "):
-            flow.append(Paragraph(esc(line[4:].strip()), h3))
+            flow.append(prose(esc(line[4:].strip()), h3))
         elif line.startswith("#### "):
-            flow.append(Paragraph(esc(line[5:].strip()), h4))
+            flow.append(prose(esc(line[5:].strip()), h4))
         elif _is_quote_line(line):
             in_quote = True
             raw_marker = _quote_marker(line)
@@ -780,18 +931,18 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
             quote_buf.append((raw_marker, html))
         elif line.lstrip().startswith("- "):
             text = md_inline_to_rl(line.lstrip("- ").strip())
-            flow.append(Paragraph(text, bullet, bulletText="•"))
+            flow.append(prose(text, bullet, content_width - bullet.leftIndent, bulletText="•"))
         elif line.lstrip()[:2].isdigit() and line.lstrip()[2:4] == ". ":
             text = md_inline_to_rl(line.strip())
-            flow.append(Paragraph(text, bullet, bulletText="•"))
+            flow.append(prose(text, bullet, content_width - bullet.leftIndent, bulletText="•"))
         elif line.strip() == "---":
             flow.append(HRFlowable(width="55%", thickness=0.6,
                                    color=GOLD_SOFT, spaceBefore=10,
                                    spaceAfter=10, hAlign="CENTER"))
         elif line.startswith("_") and line.endswith("_") and len(line) > 1:
-            flow.append(Paragraph(md_inline_to_rl(line.strip("_")), meta))
+            flow.append(prose(md_inline_to_rl(line.strip("_")), meta))
         else:
-            flow.append(Paragraph(md_inline_to_rl(line), body))
+            flow.append(prose(md_inline_to_rl(line), body))
 
     if in_table:
         flow.extend(flush_table())
@@ -800,7 +951,11 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> None:
     if in_code and code_buf:
         flow.extend(_code_card("\n".join(code_buf)))
 
-    doc.build(flow)
+    problems = [f"formula `{tex[:80].replace('`', chr(39))}`: {problem}" for problem, tex in undrawn.items()]
+    if found:
+        doc.keywords = "\n".join([mark, *problems])
+    doc.build(flow, **({"canvasmaker": pdf_formulas.FormulaCanvas} if found else {}))
+    return problems
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""Run history: /runs, /status, /cancel, /append, /continue, and /help."""
+"""Run history: /runs, /status, /cancel, /append, /continue, /report, and /help."""
 from __future__ import annotations
 
 import logging
@@ -159,7 +159,8 @@ async def runs_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                      f" · {(r['topic'] or '')[:44]}")
     lines.append("")
     lines.append("↪ /continue <id> resumes or extends a run; "
-                 "/append <id> <url|asset:N> queues sources for it.")
+                 "/append <id> <url|asset:N> queues sources for it; "
+                 "/report <id> sends its files again.")
     await update.message.reply_text("\n".join(lines))
 
 
@@ -365,6 +366,30 @@ async def continue_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await _safe_send(ctx.application.bot, chat_id, out.text)
 
 
+async def report_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """/report <run-id> — the run's report again: the message and the files,
+    an older report's formulas written and drawn as a new one's are."""
+    s = get_settings()
+    if not _allowed(s, update.effective_user.id):
+        await update.message.reply_text("Unauthorized.")
+        return
+    lib = _get_library(ctx)
+    if lib is None:
+        await update.message.reply_text("⚠️ Library unavailable.")
+        return
+    if not ctx.args:
+        await update.message.reply_text("Usage: /report <run-id> — see /runs.")
+        return
+    chat_id = update.effective_chat.id
+    run = await lib.resolve_run(chat_id, ctx.args[0])
+    if run is None:
+        await update.message.reply_text(f"No unique run matches '{ctx.args[0]}' — see /runs.")
+        return
+    out = await runs.resend_report(run, chat_id=chat_id)
+    if out.text:
+        await _safe_send(ctx.application.bot, chat_id, out.text)
+
+
 async def help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     s = get_settings()
     if not _allowed(s, update.effective_user.id):
@@ -391,6 +416,7 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("runs", runs_cmd))
     app.add_handler(CommandHandler("append", append_cmd))
     app.add_handler(CommandHandler("continue", continue_cmd))
+    app.add_handler(CommandHandler("report", report_cmd))
     app.add_handler(CommandHandler("status", status_cmd))
     app.add_handler(CommandHandler("cancel", cancel_cmd))
     app.add_handler(CommandHandler("help", help_cmd))

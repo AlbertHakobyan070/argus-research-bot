@@ -47,7 +47,8 @@ uv venv --python 3.12 venv
 VIRTUAL_ENV=venv uv pip install -e ".[dev]"     # add ",asr" for local faster-whisper,
                                                 #   ",web" for the Scrapling and browser fetchers
                                                 #   (then: venv/Scripts/python -m playwright install chromium),
-                                                #   ",convert" for Word/PowerPoint/Excel via MarkItDown
+                                                #   ",convert" for Word/PowerPoint/Excel via MarkItDown,
+                                                #   ",ocr" for the formulas of PDF sources as LaTeX
 
 # 3) start the bot (Windows: Git Bash; macOS/Linux: scripts/run_mac.sh)
 ./scripts/run.sh
@@ -91,7 +92,7 @@ too):
 
 - `notify_chat` (default `true`): `false` posts nothing to your chat for the
   run (no progress card, plan card, report preview or restart notice); your
-  own `/continue` of it still shows its card.
+  own `/continue` of it still shows its card, and `/report` sends its files.
 - `external_ref`: an idempotency key, 1-128 characters of `A-Z a-z 0-9 . _ : -`.
   A key already used by a run of the same origin answers `200` with
   `"outcome": "existing"` and that run's id, live or finished.

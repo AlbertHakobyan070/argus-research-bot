@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 
+from ..formulas import PLACEHOLDER, mask, stated
 from ..quarantine import sentences
 from .assemble import CITE_RE
 
@@ -21,7 +22,9 @@ def scan(md: str) -> list[str]:
     order and without repeats (headings, code, tables and quotes hold none)."""
     out: list[str] = []
     for s in sentences(md):
-        if _SPECIFIC.search(s) and not CITE_RE.search(s) and s not in out:
+        prose, found = mask(s)
+        specific = _SPECIFIC.search(PLACEHOLDER.sub(" ", prose)) or any(stated(f.tex) for f in found)
+        if specific and not CITE_RE.search(s) and s not in out:
             out.append(s)
     return out
 

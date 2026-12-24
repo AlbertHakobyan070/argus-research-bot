@@ -30,6 +30,7 @@ from langgraph.runtime import Runtime
 from .. import llm
 from ..engines.roles import DEGRADABLE_ROLES
 from ..engines.urls import registrable_domain
+from ..formulas import autoformat, clip
 from . import run_config
 from .archetypes import AGREEMENT, IMPLICATIONS, OPEN_QUESTIONS, SCENARIOS, TAKEAWAYS, TEMPLATES
 from .assemble import (ANALYSIS_SECTION, CITE_RE, assemble_draft, normalize_cite_markers, strip_fences,
@@ -77,6 +78,8 @@ Rules:
 4. Under "Key takeaways" write bullets ("- "), each one sentence that
    answers part of the question and ends with its citations, e.g.
    "- … [2][5]".
+5. Write every formula and symbol in LaTeX between $ signs, inside its
+   sentence: $q_\\phi(z|x)$, not q_φ(z|x).
 """
 
 _GUIDE = {
@@ -171,7 +174,7 @@ def _findings_block(findings: list[dict]) -> str:
     groups: dict[str, list[str]] = {}
     for f in findings:
         ids = "".join(f"[{i}]" for i in f.get("source_ids") or [])
-        claim = " ".join(str(f.get("claim") or "").split())[:300]
+        claim = clip(" ".join(str(f.get("claim") or "").split()), 300)
         groups.setdefault(f.get("section") or "Report", []).append(f"- {claim} {ids}".rstrip())
     lines: list[str] = []
     total = shown = 0
@@ -381,7 +384,7 @@ def _analyse(state, runtime: Runtime | None = None) -> dict:
     except llm.EngineDegraded as e:
         return degraded(str(e), [a.model_dump() for a in e.attempts])
     calls = [r.model_dump() for r in res.records]
-    text, defs = strip_footnote_definitions(normalize_cite_markers(strip_fences(res.text)))
+    text, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(strip_fences(res.text))))
     if not text.strip():
         return degraded("empty reply", calls)
     before, parts = _split(text)

@@ -54,6 +54,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 
 from .. import llm, quarantine
+from ..formulas import autoformat, clip
 from . import run_config
 from .assemble import (ANALYSIS_SECTION, CITE_RE, assemble_draft, normalize_cite_markers, strip_duplicate_heading,
                        strip_fences, strip_footnote_definitions)
@@ -72,6 +73,7 @@ _MIN_CHARS = 40                 # a shorter writer reply is an empty write (a sk
 _MAX_REVISION_NOTES = 8
 _DUP_RATIO = 0.85               # = bench.metrics.cross_section_duplicate_ratio's threshold
 WRITER_NOTES_CHARS = 24_000     # chars of notes per writer prompt (spec §3 WP-C)
+WRITER_FORMULA_CHARS = 4_000    # and of their formulas on top of that
 EVIDENCE_ANALYSIS = "Evidence analysis"     # an outline section titled "Analysis" (a reserved title, §2.8)
 
 
@@ -90,7 +92,14 @@ Rules:
    evidence.
 4. Where sources conflict, present both sides with their citations.
 5. Write tight, information-dense prose. ### sub-headings allowed.
-6. Output RAW MARKDOWN for the section BODY ONLY. Do NOT start with a
+6. Show a formula the section rests on (a definition, an objective, an
+   estimator, a bound) instead of describing it: from the notes, in LaTeX,
+   $…$ inside a sentence or $$…$$ on a line of its own for a main one,
+   cited like any claim, its symbols explained. Where a note gives the
+   formula, never write only that there is one ("has a closed form").
+   A symbol in a sentence is LaTeX too: $q_\\phi(z|x)$, not q_φ(z|x). No
+   \\tag, no \\label, and never a formula the notes do not give.
+7. Output RAW MARKDOWN for the section BODY ONLY. Do NOT start with a
    heading, title, or bolded restatement of the section name — it is
    rendered separately; begin directly with the first sentence of
    prose. No JSON, no code fences, no Sources list (added
@@ -108,13 +117,18 @@ Rules:
 3. Write the findings as short paragraphs or a numbered list, each point
    1-2 sentences with its citations. No headings (added automatically), no
    summary paragraph, no Sources section (added automatically).
-4. Output RAW MARKDOWN only — no JSON, no code fences.
+4. Show a formula the answer rests on instead of describing it or saying
+   that there is one: from the notes, in LaTeX, $…$ inside a sentence or
+   $$…$$ on a line of its own, cited like any claim, its symbols explained,
+   in LaTeX too ($q_\\phi(z|x)$, not q_φ(z|x)). Never one the notes do not
+   give.
+5. Output RAW MARKDOWN only — no JSON, no code fences.
 """
 
 TLDR_SYSTEM = """Write a single short paragraph (80-400 chars) answering
 the user's question from the evidence notes only. Cite with [n] inline
-(n = source id). If the evidence can't answer, say so plainly. Output
-raw text only."""
+(n = source id). Write a formula or a symbol in LaTeX between $ signs. If
+the evidence can't answer, say so plainly. Output raw text only."""
 
 EXTRACT_SYSTEM = """Extract the factual findings from ONE section of a
 research report. A finding = one claim with the source ids it cites.
@@ -127,7 +141,8 @@ Rules:
 - claim: the fact, condensed from the section — never invented.
 - sentence: the section's own sentence (or adjacent sentences) stating
   it, copied VERBATIM with its [n] markers: character for character, no
-  rewording, no shortening.
+  rewording, no shortening. A formula between $ signs is copied too (in
+  JSON every backslash is doubled).
 - source_ids: the [n] numbers cited by that sentence.
 - Skip sentences with no citation.
 """
@@ -152,36 +167,47 @@ def render_notes(evidence: list[dict], note_ids, *, max_chars: int = WRITER_NOTE
     return _notes_within(evidence, note_ids, max_chars=max_chars, pinned=pinned)[0]
 
 
+def _note_block(n: dict, formulas: bool = True) -> str:
+    """One note as a writer gets it, without the claims that are a formula ("The bound: $…$") if not ``formulas``."""
+    claims = "\n".join(
+        f"   • {c.get('text')} (conf: {c.get('confidence', 'medium')})"
+        + (f'\n     quote: "{c.get("quote")}"'
+           if c.get("quote") and c["quote"] not in (c.get("text") or "") else "")      # a formula is its own quote
+        for c in n.get("claims") or []
+        if c.get("quote_verified") is not False and (formulas or not re.search(r": \$.+\$$", str(c.get("text") or ""))))
+    return (f"[{n.get('source_id')}] {n.get('title') or '(untitled)'} — {n.get('source_url')}\n"
+            f"   relevance {n.get('relevance')}/5, stance: {n.get('stance')}\n{claims}")
+
+
 def _notes_within(evidence: list[dict], note_ids, *, max_chars: int = WRITER_NOTES_CHARS,
-                  pinned: frozenset[int] = frozenset()) -> tuple[str, list[int]]:
-    """``render_notes``' block and the ids of the notes it dropped over ``max_chars``."""
+                  pinned: frozenset[int] = frozenset()) -> tuple[str, str]:
+    """``render_notes``' block, and what it leaves out, "" for nothing: over ``max_chars`` whole notes, the
+    least relevant first. The formulas come on top, the most relevant notes' first: every source of a
+    topic has the same few, so they cost no note its place."""
     def is_pinned(n: dict) -> bool:
         return _is_local_note(n) or int(n.get("source_id") or 0) in pinned
 
     wanted = None if note_ids is None else set(note_ids)
     picked = [n for n in evidence if wanted is None or int(n.get("source_id") or 0) in wanted or is_pinned(n)]
     picked.sort(key=lambda n: (is_pinned(n), int(n.get("relevance") or 0)), reverse=True)
-    blocks: list[str] = []
-    dropped: list[int] = []
-    total = 0
-    for n in picked:
-        claims = "\n".join(
-            f"   • {c.get('text')} (conf: {c.get('confidence', 'medium')})"
-            + (f'\n     quote: "{c.get("quote")}"' if c.get("quote") else "")
-            for c in n.get("claims") or [] if c.get("quote_verified") is not False)
-        block = (f"[{n.get('source_id')}] {n.get('title') or '(untitled)'} — {n.get('source_url')}\n"
-                 f"   relevance {n.get('relevance')}/5, stance: {n.get('stance')}\n{claims}")
-        if dropped or total + len(block) > max_chars:
-            dropped.append(int(n.get("source_id") or 0))
-            continue
-        blocks.append(block)
-        total += len(block)
-    return "\n\n".join(blocks) or "(no evidence notes)", dropped
+    ids = [int(n.get("source_id") or 0) for n in picked]
+    blocks = [_note_block(n, formulas=False) for n in picked]
+    while sum(map(len, blocks)) > max_chars:
+        blocks.pop()
+    bare: list[int] = []
+    for i, n in enumerate(picked[:len(blocks)]):
+        block = _note_block(n)
+        if sum(map(len, blocks)) - len(blocks[i]) + len(block) <= max_chars + WRITER_FORMULA_CHARS:
+            blocks[i] = block
+        else:
+            bare.append(ids[i])
+    left_out = [f"{what}notes [{', '.join(map(str, some))}]"
+                for what, some in (("", ids[len(blocks):]), ("the formulas of ", bare)) if some]
+    return "\n\n".join(blocks) or "(no evidence notes)", ", ".join(left_out)
 
 
-def _budget_lines(rnd: int, title: str, dropped: list[int]) -> list[str]:
-    return ([f'[r{rnd}] compose: section "{title}" — notes [{", ".join(map(str, dropped))}] over the writer budget']
-            if dropped else [])
+def _budget_lines(rnd: int, title: str, left_out: str) -> list[str]:
+    return [f'[r{rnd}] compose: section "{title}" — {left_out} over the writer budget'] if left_out else []
 
 
 def _footnote_lines(rnd: int, title: str, ids: list[int]) -> list[str]:
@@ -246,7 +272,7 @@ def extract_findings(title: str, md: str, fetched: list[dict], *, engines, rnd: 
         if not ids:
             continue
         confidence = fd.get("confidence") if fd.get("confidence") in ("high", "medium", "low") else "medium"
-        out.append({"claim": claim[:600], "citation_urls": [by_id[i] for i in ids if by_id.get(i)],
+        out.append({"claim": clip(autoformat(claim), 600), "citation_urls": [by_id[i] for i in ids if by_id.get(i)],
                     "confidence": confidence, "section": title, "source_ids": ids, "sentence": sentence,
                     "status": "kept"})
     return out, [r.model_dump() for r in res.records], []
@@ -347,8 +373,8 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
     title = section.title
     covered = "\n".join(f"- {ctx.brief.sub_questions[i].q}" for i in section.sub_qs
                         if i < len(ctx.brief.sub_questions))
-    notes, dropped = _notes_within(ctx.notes, note_ids, pinned=ctx.pinned)
-    lines = _budget_lines(ctx.rnd, title, dropped)
+    notes, left_out = _notes_within(ctx.notes, note_ids, pinned=ctx.pinned)
+    lines = _budget_lines(ctx.rnd, title, left_out)
     human = (
         f"Report topic: {ctx.state.get('user_request')}\n"
         f"Section: {title}\n"
@@ -368,8 +394,8 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
         logger.warning("compose.section skipped for %r (%s)", title, e)
         return None, [a.model_dump() for a in e.attempts], [*lines, f"[r{ctx.rnd}] skip: compose.section {title} ({e})"]
     records = [r.model_dump() for r in res.records]
-    md, defs = strip_footnote_definitions(normalize_cite_markers(strip_duplicate_heading(strip_fences(res.text),
-                                                                                          title)))
+    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(
+        strip_duplicate_heading(strip_fences(res.text), title))))
     md = md.strip()
     if len(md) < _MIN_CHARS:
         records[-1].update(ok=False, error="empty reply")
@@ -483,15 +509,16 @@ def _flat_body(text: str) -> tuple[str, list[int]]:
     footnote definitions (and their ids), at least as long as a section's and
     no JSON object — bare, or behind a leading ```json fence line, closed or
     not (either is retried, then the role raises)."""
-    md, defs = strip_footnote_definitions(normalize_cite_markers(strip_fences(text)))
+    reply = strip_fences(text)
+    obj = strip_footnote_definitions(reply)[0].strip()      # as it came: written anew, a formula or [1, 2] in it is no JSON
+    if fence := _JSON_FENCE.match(obj):         # strip_fences keeps a fence it finds no match for
+        obj = re.sub(r"\n[ \t]*```[ \t]*\Z", "", obj[fence.end():]).strip()
+    if obj.startswith("{") and _json_object(obj):
+        raise ValueError("a JSON object is no report body")
+    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(reply)))
     md = md.strip()
     if len(md) < _MIN_CHARS:
         raise ValueError(f"a {len(md)}-char reply is no report body (at least {_MIN_CHARS})")
-    obj = md
-    if fence := _JSON_FENCE.match(md):          # strip_fences keeps a fence it finds no match for
-        obj = re.sub(r"\n[ \t]*```[ \t]*\Z", "", md[fence.end():]).strip()
-    if obj.startswith("{") and _json_object(obj):
-        raise ValueError("a JSON object is no report body")
     return md, defs
 
 
@@ -506,7 +533,7 @@ def _flat(state, ctx: _Ctx, pv: dict, runtime: Runtime | None) -> dict:
     else:
         mode = get_mode(rc.length)
         system = (TLDR_SYSTEM if rc.length == "tldr" else FLAT_SYSTEM) + ctx.grounding_warn
-        notes, dropped = _notes_within(ctx.notes, None, pinned=ctx.pinned)
+        notes, left_out = _notes_within(ctx.notes, None, pinned=ctx.pinned)
         human = (f"Question: {state.get('user_request')}\n"
                  f"Target length: {mode.target_chars_min}-{mode.target_chars_max} chars."
                  f"{_revision_block(ctx.revision_notes)}\n\n"
@@ -520,7 +547,7 @@ def _flat(state, ctx: _Ctx, pv: dict, runtime: Runtime | None) -> dict:
         section = {"title": "Report", "md": md, "note_ids": [int(n["source_id"]) for n in ctx.notes]}
         found, ecalls, eerrors, all_skipped = _extract_all(ctx, {"Report": md}, 1)
         calls.extend(ecalls)
-        errors = [*_budget_lines(ctx.rnd, "Report", dropped), *_footnote_lines(ctx.rnd, "Report", defs), *eerrors]
+        errors = [*_budget_lines(ctx.rnd, "Report", left_out), *_footnote_lines(ctx.rnd, "Report", defs), *eerrors]
         findings = found["Report"]
         if all_skipped:
             raise llm.EngineError(f"compose: the findings extraction was skipped ({eerrors[0]})",

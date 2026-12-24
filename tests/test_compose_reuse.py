@@ -140,6 +140,13 @@ def test_render_notes_puts_pinned_notes_first():
     assert block.index("[4] ") < block.index("[1] ") and "[3] " not in block
 
 
+def test_a_formula_that_is_its_own_quote_is_printed_once():
+    elbo, sample = r"$\log p(x) \geq \mathcal{L}(x)$", r"$z = \mu + \sigma \odot \epsilon$"
+    block = render_notes([_note(1, [0], claims=[{"text": f"The bound: {elbo}", "quote": elbo, "quote_verified": True},
+                                                {"text": f"The sample: {sample}", "quote": "z = µ + σ ⊙ ε", "quote_verified": True}])], [1])
+    assert block.count(elbo) == 1 and block.count("quote:") == 1 and 'quote: "z = µ + σ ⊙ ε"' in block
+
+
 def _big(i: int, relevance: int) -> dict:
     """A note whose block is ~7 000 chars: three fit the 24 000-char writer budget, four do not."""
     return _note(i, [0], relevance=relevance,
@@ -153,6 +160,27 @@ def test_render_notes_keeps_24000_chars_dropping_the_lowest_relevance_first():
     block = render_notes(BIG, [1, 2, 3, 6])
     assert [int(i) for i in re.findall(r"^\[(\d+)\] ", block, re.M)] == [4, 2, 3], (
         "the pinned note first, then by relevance — no longer the silent 7 000-char cap")
+
+
+def test_formulas_cost_no_note_its_place_in_the_writer_budget(monkeypatch):
+    """Every source of a mathematical topic has the same few formulas: they must not cost another source its place."""
+    bound = "$" + r"\mathcal{L}(x) + " * 150 + "0$"             # ~2 500 chars: beside three notes there is room for two of them
+    others = [{"text": t, "quote_verified": True} for t in ("A run costs 20 US$", r"The level was $\alpha = 0.1$")]
+    notes = [{**n, "claims": [*n["claims"], *others, {"text": f"The bound: {bound}", "quote": bound, "quote_verified": True}]}
+             for n in (_big(2, 5), _big(3, 4), _big(6, 3), _big(1, 3))]
+    seen = _llm(monkeypatch)
+    outline = {"sections": [{"title": "A", "sub_qs": [0, 1, 2], "note_ids": [1, 2, 3, 6]}], "changed_sections": ["A"]}
+    out = compose_node(_state(evidence=notes[:3], outline=outline))
+    (_, prompt), = _writes(seen)
+    blocks = {int(b.split("]")[0]): b for b in re.split(r"^\[(?=\d+\] )", prompt, flags=re.M)[1:]}
+    assert {i: bound in b for i, b in blocks.items()} == {2: True, 3: True, 6: False}, "the least relevant one's first"
+    assert all(c["text"] in blocks[6] for c in others), "a claim that ends in a price or a value stays"
+    assert '[r1] compose: section "A" — the formulas of notes [6] over the writer budget' in out["errors"]
+    seen.clear()
+    out = compose_node(_state(evidence=notes, outline=outline))
+    (_, prompt), = _writes(seen)
+    assert re.findall(r"^\[(\d+)\] ", prompt, re.M) == ["2", "3", "6"] and prompt.count(bound) == 2
+    assert '[r1] compose: section "A" — notes [1], the formulas of notes [6] over the writer budget' in out["errors"]
 
 
 def test_notes_over_the_writer_budget_are_recorded(monkeypatch):
@@ -685,8 +713,12 @@ def test_a_too_short_flat_reply_is_retried_for_markdown_never_json(monkeypatch):
     assert out["sections"][0]["md"] == body, "the body is the markdown, never a JSON object"
 
 
-def test_a_json_reply_is_never_the_flat_body(monkeypatch):                          # re-review probe (item 20)
-    replies = iter(["", '{"report": "X is true, as the source states it plainly [1]. More text here."}'])
+@pytest.mark.parametrize("reply", [
+    '{"report": "X is true, as the source states it plainly [1]. More text here."}',
+    '{"report": "The bound is $$a=b$$ and holds, as the source states it plainly [1]."}',             # set on a line of its own,
+    '{"report": "X is true, as the source states it plainly [1]. More.", "sources": [1, 2]}'])        # or as [1][2], it is no JSON
+def test_a_json_reply_is_never_the_flat_body(monkeypatch, reply):                   # re-review probe (item 20)
+    replies = iter(["", reply])
     seen = fake_llm(monkeypatch, lambda system, human: next(replies) if system.startswith(FLAT_SYSTEM)
                     else pytest.fail("no extraction without a body"))
     with pytest.raises(llm.EngineError, match="unparseable"):
