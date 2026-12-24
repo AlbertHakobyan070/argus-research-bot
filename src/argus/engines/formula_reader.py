@@ -36,8 +36,9 @@ import threading
 import time
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Callable, Container, Sequence
-from itertools import islice
+from collections.abc import Callable, Container
+from functools import lru_cache
+from itertools import islice, permutations
 from typing import Any, NamedTuple
 
 logger = logging.getLogger("argus.engines")
@@ -98,14 +99,19 @@ _SIGNS = {"-": "", "+": "", ":": "colon vcentcolon", "=": "doteq", "<": "lt", ">
           "∈": "in", "⊂": "subset", "⊆": "subseteq", "∪": "cup", "∩": "cap", "\u0338": "not", "→": "to rightarrow xrightarrow mapsto",
           "⇝": "leadsto rightsquigarrow", "⇒": "Rightarrow", "⇐": "Leftarrow", "|": "mid vert lvert rvert",
           "∥": "| Vert lVert rVert parallel", "∑": "sum", "∏": "prod", "∫": "int", "∂": "partial", "∇": "nabla", "∞": "infty", "×": "times", "±": "pm", "⊥": "perp bot"}
-_SPELLED = str.maketrans({"−": "-", "⩽": "≤", "⩾": "≥", "❀": "⇝", "‖": "∥", "∣": "|", "⟂": "⊥", "≜": "Δ=", "≅": "∼=", "≐": "=", "–": "-", "∆": "Δ", "△": "Δ", "⊺": "T"})
+# and the ones that count besides them where a text has a formula in plain characters: "‧" is a decimal point, "⁎" a star
+# between two letters, which is a product or Markdown's emphasis, "�" a sign that the text has lost
+_COUNTED = {"/": "over", "·": "cdot", "⁎": "", "⊙": "odot", "⊗": "otimes", "⊕": "oplus", "∘": "circ", "√": "sqrt", "%": "%", "‧": "", "�": "",
+            "≪": "ll", "≫": "gg", "≺": "prec", "≻": "succ", "⪯": "preceq", "⪰": "succeq", "⊃": "supset", "⊇": "supseteq",
+            "∀": "forall", "∃": "exists", "¬": "neg lnot", "∧": "wedge land", "∨": "vee lor"}
+_SPELLED = str.maketrans({"−": "-", "⩽": "≤", "⩾": "≥", "❀": "⇝", "‖": "∥", "∣": "|", "⟂": "⊥", "≜": "Δ=", "≅": "∼=", "≐": "=", "–": "-", "∆": "Δ", "△": "Δ", "⊺": "T", "↦": "→", "⋅": "·", "∙": "·", "°": "∘", "⁄": "/"})
 
 
-def _plain(text: str) -> str:
-    """The letters, digits and ``_SIGNS`` of ``text``, each in one form: 𝔼 and 𝐸 are E, ≠ is
+def _plain(text: str, more: Container[str] = ()) -> str:
+    """The letters, digits, ``_SIGNS`` and signs of ``more`` in ``text``, each in one form: 𝔼 and 𝐸 are E, ≠ is
     = and its bar, a transpose's sign is the T it is read as."""
     text = unicodedata.normalize("NFKD", text).translate(_SPELLED)
-    return "".join(c for c in text if c in _SIGNS or unicodedata.category(c) in ("Lu", "Ll", "Nd"))
+    return "".join(c for c in text if c in _SIGNS or c in more or unicodedata.category(c) in ("Lu", "Ll", "Nd"))
 
 
 def _prints(ch: str, font: str) -> str:
@@ -426,10 +432,12 @@ class _Model:
 _FUNCTIONS = ("arccos arcsin arctan arg cos cosh cot coth csc deg det dim exp gcd hom inf ker lg lim liminf limsup ln log max min "
               "Pr sec sin sinh sup tan tanh").split()
 # what a command prints; the long arrows and some relations are drawn as two signs
-_PRINTED = {name: name for name in _FUNCTIONS} | {name: sign for sign, names in _SIGNS.items() for name in names.split()} | {
+_LARGE, _QUOTIENT, _HAT, _OPEN, _CLOSE, _ROW_END, _HELD, _END, _APART = "\ue010\ue011\ue012\ue013\ue014\ue015\ue016\ue017\ue018"      # marks for ``_in_order``
+_PRINTED = {name: name for name in _FUNCTIONS} | {name: sign for sign, names in (_SIGNS | _COUNTED).items() for name in names.split()} | {
     "iint": "∬", "iiint": "∭", "ell": "l", "Re": "R", "Im": "I", "hbar": "ħ", "intercal": "T", "triangle": "Δ", "triangleq": "Δ=", "coloneq": ":=", "coloneqq": ":=",
     "eqqcolon": "=:", "neq": "≠", "ne": "≠", "notin": "∉", "cong": "∼=", "models": "|=", "longrightarrow": "-→", "longmapsto": "-→",
-    "Longrightarrow": "=⇒", "implies": "=⇒", "Longleftrightarrow": "⇐⇒", "iff": "⇐⇒"}
+    "Longrightarrow": "=⇒", "implies": "=⇒", "Longleftrightarrow": "⇐⇒", "iff": "⇐⇒", "nmid": "∤", "nsubseteq": "⊈",
+    **dict.fromkeys(["frac", "cfrac", "dfrac", "tfrac"], _QUOTIENT), "widehat": _HAT, "widetilde": _HAT, "{": _OPEN, "}": _CLOSE, "\\": _ROW_END}
 for _name in ("alpha beta gamma delta epsilon zeta eta theta iota kappa lamda mu nu xi pi rho sigma tau upsilon phi chi psi omega").split():
     _letter, _command = unicodedata.lookup(f"GREEK SMALL LETTER {_name}"), _name.replace("lamda", "lambda")
     _PRINTED |= {_command: _letter, f"var{_command}": _letter, _command.capitalize(): _letter.upper()}
@@ -438,118 +446,138 @@ for _name in ("alpha beta gamma delta epsilon zeta eta theta iota kappa lamda mu
 _IN_FONT = re.compile(r"\\(?:math[a-z]+|text[a-z]*|boldsymbol|bm|operatorname\*?)\s*\{([^{}]*)\}")
 
 
-def _pieces(tex: str) -> list[str]:
-    """The letters, digits and signs that ``tex`` prints, a new piece wherever it leaves its line:
-    at an index, a fraction, a root, a tall bracket, an accent."""
+def _signs(tex: str) -> str:
+    """``tex`` with each command as the sign that it prints, "&" for one that prints none."""
     tex = re.sub(r"\\(?:begin|end)\{[^{}]*\}(?:\{[lcr|:]*\})?", "&", tex)
     for _ in range(3):
         tex = _IN_FONT.sub(r" \1 ", tex)
-    tex = re.sub(r"\\([A-Za-z]+|.)", lambda m: _PRINTED.get(m[1], "&" if m[1].isalpha() or m[1] == "\\" else ""), tex)
-    return [piece for part in re.split(r"[_^]\s*+([^\s{}&])|[_^{}&]", tex) if (piece := _plain(part or ""))]       # "k" of "C_k^T" is one
+    return re.sub(r"\\([A-Za-z]+|.)", lambda m: _PRINTED.get(m[1], "&" if m[1].isalpha() else ""), tex)
 
 
 # how a PDF's text has them: a large sign as the letter whose code it has in TeX's font. Every "is set to" is an "=",
-# every "is independent of" one sign, and what stands under an operator comes after it
-_IN_TEXT = {"sum": "&X&", "∑": "&X&", "prod": "&Y&", "∏": "&Y&", "int": "&Z&", "∫": "&Z&", "||": "∥",
-            "iint": "&Z&Z&", "∬": "&Z&Z&", "iiint": "&Z&Z&Z&", "∭": "&Z&Z&Z&",
+# every "is independent of" one sign, and what stands over or under a sign or an arrow is its limit
+_IN_TEXT = {"sum": "X", "∑": "X", "prod": "Y", "∏": "Y", "int": "Z", "∫": "Z", "||": "∥", "iint": "ZZ", "∬": "ZZ", "iiint": "ZZZ", "∭": "ZZZ",
             **dict.fromkeys(["gets", "leftarrow", "coloneqq", "triangleq", "←", "≔", "≜", ":="], "="), "⫫": "⊥"}
 _SIGN_IN_TEXT = re.compile(r"\\(sum|prod|i{0,2}int|gets|leftarrow|coloneqq|triangleq)(?![A-Za-z])|[∑∏∫∬∭←≔≜⫫]|:=|(?<!\\)\|\|")
-_UNDER = re.compile(r"\\underset\s*+(\{(?:[^{}]++|\{[^{}]*+\})*+\})\s*+(\{(?:[^{}]++|\{[^{}]*+\})*+\})")
+_UNDER = re.compile(r"\\(?:(?:under|over)set|stackrel)\s*+(\{(?:[^{}]++|\{[^{}]*+\})*+\})\s*+(\{(?:[^{}]++|\{[^{}]*+\})*+\})")
+_ARROW = re.compile(r"\\x((?:right|left)arrow)\s*+(?:\[([^][]*)\])?")
+_RELATIONS = "=<>≤≥≠≈≃≡∼∝→∈≪≫≺≻⪯⪰⊂⊆⊃⊇"
+_BAR = re.compile("\u0338[ \t]*([=<>≤≥≡∼≈∈∃|⊂⊆⊃⊇])")                # TeX sets it before the sign that it crosses
 
 
-_RELATIONS = "=<>≤≥≠≈≃≡∼∝→∈"
+def _in_text(tex: str) -> str:
+    """``tex``, or a text, with each sign as a PDF's text has it."""
+    tex = _ARROW.sub(rf"{_LARGE}\\\1_{{\2}}^", _UNDER.sub(rf"{_LARGE}\2_\1", tex))
+    tex = _SIGN_IN_TEXT.sub(lambda m: _LARGE * ((sign := _IN_TEXT[m[1] or m[0]])[0] in "XYZ") + sign, tex)
+    return _BAR.sub("\\1\u0338", re.sub("⊥(?:[^\\S\\n]*⊥)+", "⊥", _signs(tex)))
 
 
-def _text_pieces(text: str) -> list[str]:
-    text = _SIGN_IN_TEXT.sub(lambda m: _IN_TEXT[m[1] or m[0]], _UNDER.sub(r"\2_\1", text))
-    return [re.sub("⊥+", "⊥", piece) for piece in _pieces(text)]
-
-
-def printed(text: str) -> str:
+def printed(text: str, more: Container[str] = ()) -> str:
     """What ``printed_in`` compares of a document's formula or text."""
-    return "".join(_text_pieces(_TAG.sub("", text)))
+    return _plain(_in_text(_TAG.sub("", text)), more)
 
 
 # where a formula may begin or end in a text: at a space, after a mark, beside a plus, a minus or a relation. Not beside
 # a sign that binds, nor before a condition or a factor of the same line, if that does not begin a formula of its own
-_RELATED = "=≠<>≤≥⩽⩾≈∼≃≡∝→∈≪≫≲≳≍⇔⇒⇐⊂⊆⫫⊥"
+_RELATED = "=≠<>≤≥⩽⩾≈∼≃≡∝→∈≪≫≲≳≍⇔⇒⇐⊂⊆⊃⊇⫫⊥"
 _BESIDE = rf"+\-−–±{_RELATED}"
 _GAP = re.compile(rf"\s+|(?<=[,;:.!?])(?![\d=])|(?<=[{_BESIDE}])|(?<!:)(?=[{_BESIDE}])|\Z")
-_BINDS = re.compile(r"(?<![ \t])[ \t]++(?=[×·⋅/^⊙⊗∘]|[*∗][ \t])|(?<=[×·⋅/^⊙⊗∘])[ \t]+|(?<=[ \t][*∗])[ \t]+")
+_BINDS = re.compile(r"(?<![ \t])[ \t]++(?=[×·⋅/^⊙⊗⊕∘°%]|[*∗][ \t])|(?<=[×·⋅/^⊙⊗⊕∘])[ \t]+|(?<=[ \t][*∗])[ \t]+")
 _WORD = r"(?:[^\W\d_]*[a-z]{3}|(?:[Aa]n?|[Aa]s|[Aa]t|[Bb]e|[Bb]y|[Dd]o|[Ii][fnst]|[Nn]o|[Oo][fnr]|[Ss]o|[Tt]o|[Uu]s|[Ww]e)\b)"
-_FACTOR = re.compile(rf"[ \t]+(?:\|[ \t]*)?(?:(?:log|ln|exp|max|min|sin|cos|tan|det|sup|inf|lim)(?![a-z])|(?!{_WORD})[^\W_]"
+_CALLED = "(?:log|ln|exp|max|min|sin|cos|tan|det|sup|inf|lim)(?![a-z])"
+# "log p", "E x": none begins after such a term either, if that does not end one ("x = 1 y = 2")
+_TERM = re.compile(rf"(?<!\w)(?:{_CALLED}|(?<![{_RELATED}])(?<![{_RELATED}][ \t])(?!{_WORD}|[A-Z]{{3}})\w+)[ \t]+")
+_FACTOR = re.compile(rf"[ \t]+(?:\|[ \t]*)?(?:{_CALLED}|(?!{_WORD})[^\W_]"
                      rf"|[(\[](?!{_WORD}|[A-Z]{{3}}|[A-Z]?\.?[\d.]+[a-z]?[)\]])[^\W_])(?!\S*[ \t]*[{_RELATED}])")
 _TAG = re.compile("</?su[bp]>")
 _BRACE = re.compile(r"\|\s*\{z\s*\}")                              # under a formula, in the glyphs of TeX's font
 _ROW = re.compile(r"^[ \t]*\|[ \t].*[ \t]\|[ \t]*$", re.M)        # of a Markdown table: its bars are borders
 
 
-# what ``printed`` leaves out: a quotient, products, and a star, which may be one or stand over a letter
-_OPERATORS = {**dict.fromkeys(["/", "frac", "cfrac", "dfrac", "tfrac", "over"], "/"), **dict.fromkeys(["·", "⋅", "∙", "cdot"], "·"),
-              "*": "*", "∗": "*", "⊙": "⊙", "odot": "⊙", "⊗": "⊗", "otimes": "⊗", "⊕": "⊕", "oplus": "⊕", "∘": "∘", "°": "∘", "circ": "∘"}
-_OPERATOR = re.compile(r"\\([cdt]?frac|over|cdot|odot|otimes|oplus|circ)(?![A-Za-z])|[/·⋅∙*∗⊙⊗⊕∘°]")
+_NO_ZERO = re.compile(r"(?<![\w.)\]}])\.[ \t]?(?=\d)")             # ".5" is 0.5
+_POINT = re.compile(r"(?<=\d)\.(?=\d)")
 
 
-def _operates(tex: str, shown: Counter[str]) -> bool:
-    """Has the formula ``tex`` the operators that a text shows in its place? The text of a PDF may have lost a fraction's
-    bar, and a product may go without its sign."""
-    own = Counter(_OPERATORS[m[1] or m[0]] for m in _OPERATOR.finditer(tex))
-    return (shown["/"] <= own["/"] and own["·"] <= shown["·"] + max(0, shown["*"] - own["*"])
-            and (shown["·"] <= own["·"] or shown["/"] == own["/"]) and all(shown[c] == own[c] for c in "⊙⊗⊕∘"))
-
-
-def set_out(text: str) -> tuple[str, set[int], set[int], list[tuple[int, str]]]:
-    """``printed`` for a text with formulas in plain characters, the places in it where one may begin and end, and its operators."""
-    text = re.sub(r"(?<=[ \t])\*(?=[ \t])", "·", re.sub(r"([·⋅])(?: ?\1){2}", "…", text))
-    text = _BINDS.sub("", _ROW.sub(lambda m: m[0].replace("|", ";"), _BRACE.sub(";", _TAG.sub("", text))))
-    signs, starts, ends, operators, place, at = [], {0}, set(), [], 0, 0
+def set_out(text: str) -> tuple[str, set[int], set[int]]:
+    """``printed`` for a text with formulas in plain characters, its operators too, and the places in it where one may begin and end."""
+    text = re.sub(r"(?<=[ \t])\*(?=[ \t])", "·", re.sub(r"(?<=\w)\*(?=\w)", "⁎", re.sub(r"([·⋅])(?: ?\1){2}", "…", text)))
+    text = _BAR.sub("\\1\u0338", _ROW.sub(lambda m: m[0].replace("|", ";"), _BRACE.sub(";", _TAG.sub("", text))))
+    text = _NO_ZERO.sub("0.", _BINDS.sub("", text))
+    signs, starts, ends, at = "", {0}, set(), 0
+    inside = {m.end() for m in _TERM.finditer(text)}
     for gap in _GAP.finditer(text):
-        for m in (*_OPERATOR.finditer(text, at, gap.start()), gap):
-            signs.append(printed(text[at:m.start()]))
-            place, at = place + len(signs[-1]), m.end()
-            if m is not gap:
-                operators.append((place, _OPERATORS[m[1] or m[0]]))
-        starts.add(place)
+        piece = printed(_POINT.sub("‧", text[at:gap.start()]), _COUNTED)
+        if signs[-1:].isdigit() and piece[:1].isdigit():        # "1 2" is no 12
+            starts |= {len(signs) + 1} if len(signs) in starts else set()
+            signs += _APART
+        signs, at = signs + piece, gap.end()
+        if at not in inside:
+            starts.add(len(signs))
         if not _FACTOR.match(text, gap.start()):
-            ends.add(place)
-    return "".join(signs), starts, ends, operators
+            ends.add(len(signs))
+    return signs, starts, ends
 
 
-def printed_in(tex: str, text: str, starts: Container[int] | None = None, ends: Container[int] = (),
-               operators: Sequence[tuple[int, str]] = ()) -> bool:
-    """Is the formula ``tex`` in ``text`` (``printed``, or ``set_out``: whole), where it stands in plain characters?
-    The text of a PDF has an index, a fraction's parts and a sum's limits in its line, often in another
-    order. So: every piece of the formula is there unbroken, all of them in a stretch hardly longer than
-    the formula and without another plus, minus or relation, and an equation has no other term right
-    before or after it. A sign that the text has lost is not there. In a text that is ``set_out`` the
-    formula has its bars and operators as well (``_operates``)."""
-    pieces = sorted(_text_pieces(tex), key=len, reverse=True)
-    if not pieces or any(piece not in text for piece in pieces):
+_ATOM = rf"(?:{_HELD}\d+{_END}|\d+(?:‧\d+)*|[^\s{{}}_^&{_LARGE}{_QUOTIENT}])"
+_UNIT = re.compile(rf"({_LARGE}?)(?:{_QUOTIENT}\s*({_ATOM})\s*({_ATOM})|({_ATOM}))((?:[\s&]*[_^]\s*{_ATOM})*)")
+# TeX's fonts have tall brackets and wide hats under the codes of letters, and an equation's number stands at the end of its line
+_BESIDES = {"[": "h", "]": "i", _OPEN: "n", _CLOSE: "o", _HAT: "[b-g]", _ROW_END: r"[A-Z]?\d{1,3}(?:‧\d{1,3})*[a-z]?"}
+_DEEPEST, _WIDEST = 20, 50_000          # braces in braces, and the pattern's length: no formula has more
+
+
+@lru_cache(maxsize=64)
+def _in_order(tex: str, operators: bool) -> str:
+    """A pattern for what the formula ``tex`` prints, sign after sign, "" for one too intricate. Only a letter's index and its
+    power change places, and what stands around a large sign; a fraction's bar may be lost, and a product's sign left out."""
+    held: list[str] = []
+
+    def sign(atom: str) -> str:
+        if atom[0] == _HELD:
+            return held[int(atom[1:-1])]
+        return re.escape(_plain(atom, _COUNTED if operators else ())).replace("/", "/?").replace("·", "[·⁎]")
+
+    def row(m: re.Match) -> str:
+        out, before = "", ""                                    # what may stand before the next sign
+        for large, over, under, atom, scripts in _UNIT.findall(m[1]):
+            base = sign(atom) if atom else sign(over) + "/?" * operators + sign(under)
+            if atom in _BESIDES:
+                before += f"(?:{_BESIDES[atom]})?"
+            around = [s for script in re.findall(_ATOM, re.sub(r"[_^]", " ", scripts)) if (s := sign(script))]
+            if len(around) > 3:
+                around = ["".join(around)]
+            orders = permutations([base, *around]) if large else ([base, *order] for order in permutations(around))
+            unit = "|".join(dict.fromkeys(map(f"[⁎{_APART}]?".join, orders)))
+            if not unit:
+                continue
+            if before or "|" in unit:
+                unit = f"(?>(?:{before})??(?:{unit}))"
+            product = f"[·⁎{_APART}]?" if operators and out and atom not in ("/", "·") and not out.endswith(("[·⁎]", "/?")) else ""
+            out, before = out + product + unit, ""
+        held.append(out + (f"(?:{before})??" if before else ""))
+        return f"{_HELD}{len(held) - 1}{_END}"
+
+    tex = _in_text(_POINT.sub("‧", _NO_ZERO.sub("0.", tex)))
+    for _ in range(_DEEPEST):
+        if tex == (tex := re.sub(r"\{([^{}]*)\}", row, tex)):
+            row(re.fullmatch(r"([\s\S]*)", re.sub(r"[{}]", " ", tex)))
+            return re.sub(r"(?<=\d)/\?(?=\d)", f"[/{_APART}]", held[-1]) if len(held[-1]) < _WIDEST else ""
+        if max(map(len, held), default=0) > _WIDEST:
+            break
+    return ""
+
+
+def printed_in(tex: str, text: str, starts: Container[int] | None = None, ends: Container[int] = ()) -> bool:
+    """Is the formula ``tex`` in ``text`` (``printed``, or ``set_out``: whole, with its operators), where it stands in plain
+    characters? Its signs are there in its own order (``_in_order``), no minus before a sum, and no other term beside an equation."""
+    signs = printed(tex)
+    pattern = _in_order(tex, starts is not None)
+    if not pattern or not any(map(str.isalnum, signs)):
         return False
-    want, have, left = Counter("".join(pieces)), Counter(), 0
-    missing = size = sum(want.values())
-    terms = set() if want.keys().isdisjoint(_RELATIONS) else {*"+-±"}
-    for right, c in enumerate(text):
-        missing -= have[c] < want[c]
-        have[c] += 1
-        while not missing:                                      # the shortest stretch that ends here
-            if (right - left < 1.2 * size and all(have[c] == want[c] for c in _RELATIONS + "+-±")
-                    and terms.isdisjoint(text[max(0, left - 1):left] + text[right + 1:right + 2])
-                    and (starts is None or left in starts and right + 1 in ends and have[text[left]] == want[text[left]]
-                         and all(have[c] == want[c] for c in "×|∥")
-                         and _operates(tex, Counter(sign for place, sign in operators if left <= place <= right + 1)))):
-                stretch = text[left:right + 1]
-                for piece in pieces:
-                    before, there, after = stretch.partition(piece)
-                    if not there:
-                        break
-                    stretch = f"{before} {after}"
-                else:
-                    return True
-            have[text[left]] -= 1
-            missing += have[text[left]] < want[text[left]]
-            left += 1
-    return False
+    if any(c in signs for c in _RELATIONS):
+        pattern = rf"(?<![-+±])(?:{pattern})(?![-+±])"
+    elif any(c in signs for c in "+-±"):
+        pattern = rf"(?<!-)(?:{pattern})"
+    return any(starts is None or m.start() in starts and m.end(1) in ends for m in re.finditer(f"(?=({pattern}))", text))
 
 
 def _shaft(signs: list[_Glyph]) -> list[_Glyph]:
@@ -567,7 +595,7 @@ def _same(tex: str, row: _Group) -> bool:
     least the signs the PDF names there, and no plus, minus or equals sign that it does not have?"""
     shaft = _shaft(row.own)
     page = Counter("".join(g.prints for g in row.own if g not in shaft))
-    read = Counter("".join(_pieces(re.sub(r"\\long(?:rightarrow|mapsto)(?![A-Za-z])", r"\\to ", tex))))
+    read = Counter(_plain(_signs(re.sub(r"\\long(?:rightarrow|mapsto)(?![A-Za-z])", r"\\to ", tex))))
     maybe = Counter(g.ch for g in row.own if not g.prints)      # a "+" of a font of signs; and any sign may have the code 0
     if any(read[c] > page[c] + maybe[c] + maybe["\0"] for c in "+-="):
         return False

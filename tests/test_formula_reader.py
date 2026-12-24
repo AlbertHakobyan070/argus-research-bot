@@ -6,6 +6,7 @@ import json
 import logging
 import subprocess
 import threading
+import time
 from collections import Counter
 
 import pytest
@@ -306,7 +307,7 @@ def test_a_symbol_fonts_codes_are_no_letters(model):
     (r"\sum_i\prod_j\int x\iint y", "∑i∏j∫x∬y"), (r"a\implies b\iff c", "a=⇒b⇐⇒c"), (r"x\mapsto x+1", "x→x+1"), (r"\|x\|\cdot|y|", "∥x∥·|y|"),
 ])
 def test_letters_and_signs_are_the_same_in_any_spelling(tex, page):
-    assert Counter("".join(formula_reader._pieces(tex))) == Counter(formula_reader._plain(page))
+    assert Counter(formula_reader._plain(formula_reader._signs(tex))) == Counter(formula_reader._plain(page))
 
 
 @pytest.mark.parametrize("tex, text, there", [
@@ -345,6 +346,42 @@ def test_an_arrays_column_lines_are_no_part_of_the_formula():
 ])
 def test_a_formula_in_plain_characters_has_the_same_operators(tex, text, there):
     assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is there
+
+
+@pytest.mark.parametrize("tex, text, there", [
+    # a decimal point, a percent sign and the gap between two numbers count like signs
+    (r"\eta = 1.5", "so η = 1.5 is", True), (r"\eta = 15", "so η = 1.5 is", False), (r"\eta = .5", "so η = 0.5 is", True), (r"\eta = 5", "so η = .5 is", False),
+    (r"n = 5\%", "so n = 5% is", True), ("n = 5", "so n = 5% is", False), ("n = 5", "so n = 5 % is", False), ("n = 1000", "so n = 1,000 is", True), ("n = 1", "so n = 1,000 is", False),
+    (r"\eta = \frac{1}{2}", "so η = 1\n2 is", True), (r"\eta = \frac{1}{2}", "so η = 12 is", False), (r"\eta = 12", "so η = 1\n2 is", False), ("y = 10^2", "so y = 102 is", True),
+    # each sign stands in its place: only an index and a power change places, and what stands around a large sign or over an arrow
+    (r"P = \frac{TP}{TP + FP}", "so P = TP/(TP + FP) is", True), (r"P = \frac{TP + FP}{TP}", "so P = TP/(TP + FP) is", False), (r"\tau = Y_1 - Y_0", "so τ = Y1 − Y0 is", True),
+    (r"\tau = Y_0 - Y_1", "so τ = Y1 − Y0 is", False), ("y = x_i^2", "so y = x2\ni is", True), ("[x - y]^2 = 0", "so [x − y]2 = 0 is", True), (r"\lim_{n \to \infty} x_n = 0", "so lim\nn→∞\nxn = 0 is", True),
+    (r"x_n \xrightarrow{p} 0", "so xn p→ 0 as", True), (r"x_n \xrightarrow{d} 0", "so xn p→ 0 as", False), (r"x_n \xrightarrow[n \to \infty]{p} 0", "so xn p→\nn→∞ 0 as", True),
+    # a star between two letters is a product or the end of Markdown's emphasis, no quotient
+    (r"E[\psi(W; \theta_0, \eta_0)] = 0", "so *E*[*ψ*(*W*; *θ*0*, η*0)] = 0*,* is", True), (r"y = \frac{a}{b}", "so y = a*b is", False), ("y = a_2", "so y = a · 2 is", False),
+    # TeX's fonts have the tall brackets under letters, and an equation's number stands at its row's end
+    (r"y = E\left[x\right]", "so y = E\nh\nx\ni\nis", True), (r"a = b \\ c = d", "a = b (3)\nc = d (4)", True), (r"a = b \\ c = d", "a = b (3)\nc = e (4)", False),
+    # roots, relations, quantifiers, and a bar through a sign, which TeX sets before it
+    (r"y = \sqrt{x}", "so y = √x is", True), (r"y = \sqrt{x}", "so y = x is", False), ("y = x", "so y = √x is", False), (r"x \ll y", "so x ≪ y is", True), (r"x \gg y", "so x ≪ y is", False),
+    (r"A \preceq B", "so A ⪰ B is", False), (r"A \subset B", "so A ⊃ B is", False), (r"\forall x: x > 0", "so ∀x : x > 0 is", True), (r"\exists x: x > 0", "so ∀x : x > 0 is", False),
+    ("p = q", "so p = ¬q is", False), (r"\theta = 90", "so θ = 90° is", False), (r"x \neq y", "so x ̸= y is", True), ("x = y", "so x ̸= y is", False), (r"x \mapsto y", "so x ↦ y is", True),
+    (r"A \not\subset B", "so A ⊄ B is", True), (r"a \nmid b", "so a ∤ b is", True),
+    # none begins after a minus, nor after a term that belongs to it
+    ("b + c", "so a − b + c is", False), ("b + c", "so a + b + c is", True), ("p(x) = a", "so log p(x) = a holds", False), (r"\psi(W) = 0", "the condition E ψ(W) = 0 holds", False),
+    ("y = 2", "x = 1 y = 2", True), ("y = x", "the GAE y = x is", True)])
+def test_a_formula_in_plain_characters_is_there_sign_after_sign(tex, text, there):
+    assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is there
+
+
+def test_a_formula_with_braces_in_braces_takes_no_time():
+    wide = "x"
+    for _ in range(7):
+        wide = rf"\sum_{{{wide}}}^{{{wide}}}"
+    signs = formula_reader.set_out("hx=" * 40_000)
+    t0 = time.perf_counter()
+    for tex in (wide, "{" * 1500 + "x = 1" + "}" * 1500, "x_{" * 900 + "1" + "}" * 900, "=".join(["[x"] * 500)):
+        formula_reader.printed_in(tex, *signs)
+    assert time.perf_counter() - t0 < 10
 
 
 @pytest.mark.parametrize("tex, text, whole", [

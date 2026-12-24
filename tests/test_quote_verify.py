@@ -258,7 +258,8 @@ def test_another_formula_never_verifies(quote):
     (r"$\cfrac{a}{b}$", "a/b"), (r"$a\cdot b$", "a · b"), ("a ∙ b", r"$a\cdot b$"), (r"$a \times b$", "a×b"), (r"$a\odot b$", "a ⊙ b"), (r"$f\circ g$", "f ∘ g"), (r"$\theta^{\star}$", r"$\theta^*$"),
     (r"$p(x\mid z)$", "p(x|z)"), (r"$\|x\|$", "‖x‖"), (r"$D(q\,\|\,p)$", "D(q||p)"), (r"$\langle x, y\rangle$", "⟨x, y⟩"),
     (r"$x\to y$", "x → y"), (r"$X\sim p$", "X ∼ p"), (r"$\lfloor x\rfloor$", "⌊x⌋"), (r"$(x_1, \dots, x_n)$", "(x₁, . . . , xₙ)"),
-    ("x₁ + · · · + xₙ", r"$x_1 + \cdots + x_n$"), ("X ~ p", r"$X \sim p$"), (r"$P(A ~ | ~ B) ~ = ~ \theta$", r"$P(A \mid B) = \theta$")])
+    ("x₁ + · · · + xₙ", r"$x_1 + \cdots + x_n$"), ("X ~ p", r"$X \sim p$"), (r"$P(A ~ | ~ B) ~ = ~ \theta$", r"$P(A \mid B) = \theta$"),
+    ("f\0a\1", r"$f\big(a\big)$"), ("a = b □", "$a = b$")])
 def test_an_operator_verifies_in_any_spelling(page, quote):
     assert quote_verified(f"the score is {quote} for each c", QuoteIndex(f"Here the score is {page} for each c.")) is True
 
@@ -268,11 +269,18 @@ def test_an_operator_verifies_in_any_spelling(page, quote):
     ("a/b", r"$a\cdot b$"), (r"$|a|/|b|$", r"$|a|\cdot|b|$"), (r"$a+\frac{c}{b}$", r"$\frac{a+c}{b}$"), (r"$a+\frac{c}{b}$", "(a + c)/b"),
     (r"$a\odot b$", r"$a\otimes b$"), (r"$a\odot b$", "a·b"), (r"$f\circ g$", "f g"), (r"$f(a\cdot b)$", "f(a, b)"), (r"$\theta^{\star}$", "θ"),
     (r"$p(x\mid z)$", "p(x, z)"), (r"$\|x\|$", "$|x|$"), (r"$x\to y$", "x ← y"), (r"$X\sim p$", r"$X\approx p$"), (r"$\lfloor x\rfloor$", "⌈x⌉"),
-    (r"$(x_1, \dots, x_n)$", "(x₁, xₙ)")])
+    (r"$(x_1, \dots, x_n)$", "(x₁, xₙ)"), ("1□ε", r"$1 \epsilon$"), ("a \0 b", "$a b$"), ("a\ufffdb", "$a b$")])      # the last: a sign that the page's text has lost
 def test_another_operator_never_verifies(page, quote):
     idx = QuoteIndex(f"Here the score is {page} for each c.")
     assert quote_verified(f"the score is {quote} for each c", idx) is False
-    assert "$" not in quote or quote_verified(f"{quote} for each c", idx) is False, "nor where the quote begins with it"
+    assert "$" not in quote or quote_verified(f"{quote} for each c", idx) is False, "nor where a quote in LaTeX begins with it"
+
+
+@pytest.mark.parametrize("page", [
+    r"Cells were treated with 10 $\mu$g/mL insulin for two days.", r"The [$\alpha$/Fe] ratio is high.", r"It is $\epsilon$/$\delta$-private.", "The rate is $r$/day.",
+    "其中$a/b$是两个概率的比率。", r"Here $\gamma \in [0,1]$ is the discount factor.", "Pixels lie in $[0,255]$ before that.", r"We get $L = \color{red}{a} + b$ after one step."])
+def test_a_sentence_copied_with_its_formula_verifies(page):
+    assert quote_verified(page, QuoteIndex(f"Some words come first. {page} More words follow.")) is True
 
 
 def test_every_sign_counts_as_one_in_either_spelling():
@@ -294,6 +302,13 @@ def test_an_excerpt_never_cuts_a_negation_off(negator):
     assert quote_verified(quote, QuoteIndex(negated)) is False
     later = f"{negated} The next release will retry failed jobs after a timeout."
     assert quote_verified(quote, QuoteIndex(later)) is True, "a later occurrence no negator precedes still matches"
+
+
+@pytest.mark.parametrize("page, quote", [
+    ("The clinic is run by a not-for-profit organisation.", "for-profit organisation"), ("It is not - as the maker claims - safe for children.", "as the maker claims - safe for children"),
+    ("The model does not ... converge on this data.", "converge on this data"), ("The rate is not ≈ 5 percent of it.", "5 percent of it")])
+def test_a_negation_is_not_cut_off_with_the_signs_after_it(page, quote):
+    assert quote_verified(quote, QuoteIndex(page)) is False
 
 
 def test_ellipsis_segments_must_be_in_order_and_near():
@@ -347,6 +362,13 @@ def test_indexing_stays_linear(label):
         QuoteIndex(doc)
         best = min(best, time.perf_counter() - t0)
     assert best <= 0.050, f"{label}: {best * 1000:.1f} ms to index"
+
+
+def test_a_run_of_raised_digits_takes_no_time():
+    """Each could be a fraction's numerator: 60,000 of them took 97 seconds."""
+    t0 = time.perf_counter()
+    assert QuoteIndex("¹" * 20_000).signed
+    assert time.perf_counter() - t0 < 2
 
 
 @pytest.mark.parametrize("case", ["exact", "altered", "miss"])
