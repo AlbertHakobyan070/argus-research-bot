@@ -144,6 +144,16 @@ def test_a_reading_with_another_sign_than_the_page_names_is_dropped(model, sign,
     assert bool(model.formulas(page)) is kept
 
 
+@pytest.mark.parametrize("signs, reading, kept", [
+    (r"Y\000!DU", r"Y \to D U", True), (r"Y\000\000!DU", r"Y \longrightarrow D U", True), ("YY!DU", r"Y Y \longrightarrow D U", True),
+    (r"Y!D\000U", r"Y \to D U", False), (r"Y!D\000U", r"Y \to D - U", True),
+    (r"Y\000 !DU", r"Y \to D U", False), (r"Y\000 !DU", r"Y - \to D U", True), (r"Y\000!DU", r"Y - \to D U", False)])
+def test_only_the_minus_signs_that_touch_an_arrow_are_its_shaft(model, signs, reading, kept):
+    model.answers = [f"{reading} = 0"]
+    page = [*_text(700, 3), ("NS", 10, 200, 645, signs), ("T", 10, 236, 645, "= 0"), *_text(615, 3)]
+    assert bool(model.formulas(page)) is kept
+
+
 @pytest.mark.parametrize("font, code, reading, kept", [
     ("GS", r"\024", r"\leq", True), ("GS", r"\024", "<", False), ("SY", r"\241", "-", True), ("SY", r"\241", "+", False),
     ("SY", "!", r"\to", True), ("SY", "!", r"\sim", False), ("SY", "2", r"\in", True), ("SY", "2", "2", False),
@@ -319,6 +329,22 @@ def test_a_formula_typeset_from_plain_characters_is_looked_for_in_them(tex, text
 def test_an_arrays_column_lines_are_no_part_of_the_formula():
     line, dashed = (rf"x = \begin{{array}}{{c{sign}c}} a & b \end{{array}}" for sign in "|:")
     assert formula_reader.printed(line) == formula_reader.printed(dashed) and stands_in(line, dashed)
+
+
+@pytest.mark.parametrize("tex, text, there", [
+    (r"y = \frac{1}{n} \sum_i w_i \odot y_i", "so y = 1\nn\nX\ni\nwi ⊙ yi. (6)", True), (r"y = \frac{1}{n} \sum_i w_i \otimes y_i", "so y = 1\nn\nX\ni\nwi ⊙ yi. (6)", False),
+    (r"y = \frac{1}{n} \sum_i w_i y_i", "so y = 1\nn\nX\ni\nwi ⊙ yi. (6)", False), (r"y = \frac{1}{n} \sum_i w_i \odot y_i", "so y = 1\nn\nX\ni\nwi yi. (6)", False),
+    # a PDF's text may have lost a fraction's bar, but it shows no product there
+    (r"y = \frac{a}{b}", "so y = a\nb is", True), ("y = a/b", "so y = a\nb is", True), (r"y = a \cdot b", "so y = a\nb is", False),
+    (r"y = \frac{a}{b}", "so y = a / b is", True), (r"y = a \cdot b", "so y = a / b is", False), ("y = a b", "so y = a/b is", False),
+    # a product may go without its sign, but it is no quotient
+    (r"y = a \cdot b", "so y = a · b is", True), ("y = a b", "so y = a · b is", True), (r"y = \frac{a}{b}", "so y = a · b is", False), (r"y = \frac{a}{b}", "so y = a × b is", False),
+    (r"y = 2 \cdot x", "so y = 2 * x is", True), ("y = 2x", "so y = 2 * x is", True), (r"y = \frac{2}{x}", "so y = 2 * x is", False), (r"y = a \cdot b", "so y = a*b is", True),
+    (r"Q^*(s) = \frac{a}{b}", "so Q ∗ (s) = a\nb is", True), (r"y = x_1 + \cdots + x_n", "so y = x1 + · · · + xn is", True), (r"E[\psi(\cdot)] = c", "so E[ψ(·)] = c is", True),
+    (r"\|f(\cdot)\|", "the norm ∥f(·)∥ is", True), (r"\theta = 90^\circ", "so θ = 90° is", True), ("z = a", "so z = a ⊕ b is", False), (r"p(x_i, z) = c", "so p(xi|z) = c is", False),
+])
+def test_a_formula_in_plain_characters_has_the_same_operators(tex, text, there):
+    assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is there
 
 
 @pytest.mark.parametrize("tex, text, whole", [

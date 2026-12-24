@@ -56,7 +56,7 @@ from ..engines.formula_reader import printed, printed_in, set_out
 from ..engines.ledger import SpendLedger
 from ..engines.search import run_wave
 from ..engines.urls import canonical_url, domain
-from ..formulas import PLACEHOLDER, autoformat, clip, displayed, fold, mask, stands_in, unlabelled
+from ..formulas import OPERATORS, PLACEHOLDER, autoformat, clip, displayed, fold, mask, stands_in, unlabelled
 from ..tools import normalize_to_markdown
 from . import run_config
 from .credibility import (CREDIBILITY_FLOOR, authority_prior, credibility_score, note_authority,
@@ -443,6 +443,9 @@ _BLOCKQUOTE = re.compile(r"^[ \t]*(?:>[ \t]?)+", re.M)    # blockquote markers a
 # (atomic groups: a number that a letter follows never backtracks into a shorter one, so "at 2" ≠ "at 2.5GHz")
 _TOKEN = re.compile(r"(?<!\w)[-+]?(?>\d+(?:[.,:]\d+)*)%?(?!\w)|(?>\d+(?:[.,:]\d+)*)\w+|[<>≤≥≠±=]|\w+")
 _MATH_TOKEN = re.compile(r"[-+<>≤≥≠±=]|\d+(?:[.,:]\d+)*|[^\W\d_]+")      # a formula's: every sign one of its own, + and - too
+# in one spelling (``formulas.fold``) the operators count as well
+_SIGNED = re.compile(rf"[{OPERATORS}]|{_TOKEN.pattern}|[-+]")
+_SIGNED_MATH = re.compile(rf"[{OPERATORS}]|{_MATH_TOKEN.pattern}")
 _NEGATORS = frozenset("not never cannot cant dont doesnt isnt arent wasnt werent wont wouldnt shouldnt "
                       "couldnt didnt hasnt havent hadnt aint mustnt neednt mightnt shant oughtnt without"
                       .split())                           # the fold deletes apostrophes: don't → dont
@@ -452,20 +455,49 @@ _MAX_SEGMENTS = 8            # a quote with more ellipsis segments never verifie
 
 
 def _words(text: str, token: re.Pattern[str] = _TOKEN) -> str:
-    """``text`` normalised — a formula's letters and signs by their LaTeX names
-    (``formulas.fold``), ``<=`` ``>=`` ``!=`` as ``≤`` ``≥`` ``≠`` (before the markers, so a
+    """``text`` normalised — ``<=`` ``>=`` ``!=`` as ``≤`` ``≥`` ``≠`` (first, so a
     ``>=`` opening a line is no blockquote marker), markdown links and images
     (their text), footnote markers, blockquote and ordered-list markers at line
     starts, quote marks, dashes, case — as its tokens (``_TOKEN``), one space before
     each and after the last. A ``>`` anywhere else stays a symbol token."""
-    text = _MD_LINK.sub(r"\1", _FOOTNOTE.sub("", fold(text).replace("<=", "≤").replace(">=", "≥").replace("!=", "≠")))
+    text = _MD_LINK.sub(r"\1", _FOOTNOTE.sub("", text.replace("<=", "≤").replace(">=", "≥").replace("!=", "≠")))
     text = _LIST_MARKER.sub("", _BLOCKQUOTE.sub("", text))    # blockquote markers first: "> 1. x" is a list item
     return " " + "".join(t + " " for t in token.findall(text.translate(_QUOTE_FOLD).lower()))
 
 
-def _formula_words(text: str) -> str:
-    """``_words`` for comparing formulas: ``+``, ``-`` and primes count too, wherever they stand, and no bracket is a link's."""
-    return _words(re.sub(r"['’′]|\\prime(?![A-Za-z])", " prime ", re.sub(r"[][]", " ", text)), _MATH_TOKEN)
+def _formula_words(text: str, token: re.Pattern[str] = _MATH_TOKEN) -> str:
+    """``_words`` for comparing formulas, in one spelling: ``+``, ``-`` and primes count too, wherever they stand,
+    and no bracket is a link's."""
+    return _words(re.sub(r"['’′]", " prime ", re.sub(r"[][]", " ", fold(text))), token)
+
+
+def _places(words: str, text: str) -> list[int]:
+    places, at = [], text.find(words)
+    while at >= 0:
+        places.append(at)
+        at = text.find(words, at + 1)
+    return places
+
+
+def _cut_off(text: str, at: int) -> bool:
+    """Does an excerpt that begins at this place of ``text`` (``_words``) lose the negator or the fraction's sign before it?"""
+    return (before := text[text.rfind(" ", 0, at) + 1:at]) in _NEGATORS or before == "⁄"
+
+
+def _in_order(segments: list[str], text: str) -> bool:
+    """Do the segments occur in ``text`` (all ``_words``) one after the other, near enough, and nothing cut off before the first?"""
+    ends: list[int] | None = None
+    for seg in segments:
+        starts = _places(seg, text)
+        if ends is None:
+            starts = [s for s in starts if not _cut_off(text, s)]
+        else:                                     # after a previous end; its first char (s + 1) within the gap
+            starts = [s for s in starts
+                      if (i := bisect.bisect_right(ends, s)) and s + 1 - ends[i - 1] <= _SEGMENT_GAP]
+        if not starts:
+            return False
+        ends = [s + len(seg) - 1 for s in starts]     # the trailing space, where the next segment may start
+    return bool(segments)
 
 
 class QuoteIndex:
@@ -477,23 +509,32 @@ class QuoteIndex:
         self.words = _words(self.text)
 
     @cached_property
+    def signed(self) -> str:
+        return _words(fold(self.text), _SIGNED)
+
+    @cached_property
     def formula_words(self) -> str:
-        return _formula_words(unlabelled(self.text))
+        return _formula_words(unlabelled(self.text), _SIGNED_MATH)
+
+    def denies(self, tex: str) -> bool:
+        """Does the document have this formula only right after a negator ("is not $x = 1$")?"""
+        places = _places(_words(fold(tex), _SIGNED), self.signed)
+        return bool(places) and all(_cut_off(self.signed, at) for at in places)
 
     @cached_property
     def chains(self) -> list[tuple[str, set[str]]]:
-        """The document's formulas (``_chains``), shortest first, each with its steps."""
+        """The formulas that the document states (``_chains``), shortest first, each with its steps."""
         return [(c, set().union(*map(_steps, {c, unlabelled(c)})))
-                for c in sorted(dict.fromkeys(_chains(self.text)), key=len)]
+                for c in sorted(dict.fromkeys(_chains(self.text)), key=len) if not self.denies(c)]
 
     @cached_property
     def formulas(self) -> list[tuple[str, str, str]]:
         """The same and the blocks of lines they stand in, each with its words and what it prints."""
         texts = [_in_text(f.tex)[1:-1] for f in mask(self.text)[1]] + [c for c, _ in self.chains]
-        return [(t, _formula_words(unlabelled(t)), printed(unlabelled(t))) for t in sorted(dict.fromkeys(texts), key=len)]
+        return [(t, _formula_words(unlabelled(t)), printed(unlabelled(t))) for t in sorted(dict.fromkeys(texts), key=len) if not self.denies(t)]
 
     @cached_property
-    def plain(self) -> tuple[str, set[int], set[int]]:
+    def plain(self) -> tuple[str, set[int], set[int], list[tuple[int, str]]]:
         """What the text prints outside its LaTeX: there a formula stands in plain characters."""
         return set_out(PLACEHOLDER.sub(" ", mask(self.text)[0]))
 
@@ -506,29 +547,23 @@ def quote_verified(quote: str, idx: QuoteIndex) -> bool | None:
     negation off); an ellipsis (``...`` / ``…``) splits it into at most
     ``_MAX_SEGMENTS`` segments that must each occur so, in order, each one's first
     character at most ``_SEGMENT_GAP`` chars (of the normalised document) after the
-    previous one's end. A substituted, added or dropped word, number or symbol fails,
-    and in the quote's formulas a ``+``, ``-`` or prime as well."""
-    segments = [w for w in (_words(part) for part in _ELLIPSIS.split(quote or "")) if w != " "]
-    if not segments:
+    previous one's end. A substituted, added or dropped word, number or symbol fails.
+    So does a formula in another spelling than the document's (LaTeX, Unicode) with another
+    operator in it, and in the quote's own LaTeX a changed ``+``, ``-``, prime or operator."""
+    parts = [part for part in _ELLIPSIS.split(quote or "") if _words(part) != " "]
+    if not parts:
         return None
-    if len(segments) > _MAX_SEGMENTS:
+    if len(parts) > _MAX_SEGMENTS:
         return False
-    ends: list[int] | None = None
-    for seg in segments:
-        starts, at = [], idx.words.find(seg)
-        while at >= 0:
-            starts.append(at)
-            at = idx.words.find(seg, at + 1)
-        if ends is None:                          # the first segment: not right after a negator token
-            starts = [s for s in starts if idx.words[idx.words.rfind(" ", 0, s) + 1:s] not in _NEGATORS]
-        else:                                     # after a previous end; its first char (s + 1) within the gap
-            starts = [s for s in starts
-                      if (i := bisect.bisect_right(ends, s)) and s + 1 - ends[i - 1] <= _SEGMENT_GAP]
-        if not starts:
-            return False
-        ends = [s + len(seg) - 1 for s in starts]     # the trailing space, where the next segment may start
+    if (not _in_order([_words(part) for part in parts], idx.words)
+            and not _in_order([w for part in parts if (w := _words(fold(part), _SIGNED)) != " "], idx.signed)):
+        return False
     formulas = (part for f in mask(quote)[1] for part in _ELLIPSIS.split(unlabelled(f.tex)) if _formula_words(part) != " ")
-    return all(_in_any_spacing(part).search(idx.formula_words) for part in formulas)
+    for part in formulas:
+        places = _in_any_spacing(part, token=_SIGNED_MATH).finditer(idx.formula_words)
+        if all(idx.formula_words.endswith("⁄", 0, m.start()) for m in places):      # nowhere, or without the fraction's sign
+            return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -641,10 +676,10 @@ def _steps(tex: str) -> set[str]:
     return {"".join(step.split()) for step in _RELATION.split(words)} | {*_RELATION.findall(words)}
 
 
-def _in_any_spacing(tex: str, whole: bool = False) -> re.Pattern[str]:
+def _in_any_spacing(tex: str, whole: bool = False, token: re.Pattern[str] = _MATH_TOKEN) -> re.Pattern[str]:
     """Finds a formula among ``_formula_words``, wherever its spaces stand; one without words nowhere,
     and a ``whole`` equation not where a term before or after it belongs to it as well."""
-    words = _formula_words(tex)
+    words = _formula_words(tex, token)
     find = " " + " ?".join(map(re.escape, "".join(words.split()))) + " "
     return re.compile(rf"(?<! [-+±]){find}(?![-+±])" if whole and _RELATION.search(words) else find)
 
@@ -665,7 +700,7 @@ def _own_formula(formula: str, quote: str, idx: QuoteIndex) -> str:
         wanted = _steps(part)
         return (next((c for c, steps in idx.chains if wanted <= steps), "")
                 or next((tex for tex, _, signs in idx.formulas if printed_in(bare, signs)), "")
-                or (part if printed_in(bare, *idx.plain) else ""))
+                or (part if printed_in(bare, *idx.plain) and not idx.denies(part) else ""))
 
     parts = [p.strip() for p in re.split(r"\\q?quad(?![A-Za-z])|(?<=,)\s*\\[;, ]", formula[1:-1]) if p.strip()]
     if len(parts) > _MAX_SEGMENTS or any(p.count(a) != p.count(b) or r"\begin" in p for p in parts for a, b in ("{}", "()")):
@@ -703,11 +738,9 @@ def _chains(text: str) -> list[str]:
     chains: list[list[str]] = []
     end, open_end = 0, False
     for m in PLACEHOLDER.finditer(masked):
-        if int(m[1]) >= len(found):                             # the text's own private-use characters
-            continue
         apart, end = masked[end:m.start()], m.end()
         for own in _in_block(_in_text(found[int(m[1])].tex)[1:-1]):
-            first, *more = _RELATION.split(_words(own))
+            first, *more = _RELATION.split(_words(fold(own)))
             goes_on = bool(more) and not first.strip()
             if chains and (open_end or goes_on) and re.fullmatch(r"\s*(?:\(\d+[a-z]?\)\s*)?", apart):
                 if open_end and goes_on:                        # the sign at the line's end, and again on the next
@@ -755,8 +788,6 @@ def _verified(claim: dict, idx: QuoteIndex) -> dict:
     if not formula:
         return {**c, "quote_verified": quote_verified(quote, idx)}
     own = _own_formula(formula, quote, idx)
-    if not claim["formula"] and _words(own) in idx.words and not quote_verified(own, idx):      # there only after a "not"
-        own = ""
     return {**c, "text": c["text"].replace(formula, own or formula), "quote": own or quote, "quote_verified": bool(own)}
 
 

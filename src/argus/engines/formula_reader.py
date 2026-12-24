@@ -36,7 +36,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Callable, Container
+from collections.abc import Callable, Container, Sequence
 from itertools import islice
 from typing import Any, NamedTuple
 
@@ -484,25 +484,45 @@ _BRACE = re.compile(r"\|\s*\{z\s*\}")                              # under a for
 _ROW = re.compile(r"^[ \t]*\|[ \t].*[ \t]\|[ \t]*$", re.M)        # of a Markdown table: its bars are borders
 
 
-def set_out(text: str) -> tuple[str, set[int], set[int]]:
-    """``printed`` for a text with formulas in plain characters, and the places in it where one may begin and end."""
+# what ``printed`` leaves out: a quotient, products, and a star, which may be one or stand over a letter
+_OPERATORS = {**dict.fromkeys(["/", "frac", "cfrac", "dfrac", "tfrac", "over"], "/"), **dict.fromkeys(["·", "⋅", "∙", "cdot"], "·"),
+              "*": "*", "∗": "*", "⊙": "⊙", "odot": "⊙", "⊗": "⊗", "otimes": "⊗", "⊕": "⊕", "oplus": "⊕", "∘": "∘", "°": "∘", "circ": "∘"}
+_OPERATOR = re.compile(r"\\([cdt]?frac|over|cdot|odot|otimes|oplus|circ)(?![A-Za-z])|[/·⋅∙*∗⊙⊗⊕∘°]")
+
+
+def _operates(tex: str, shown: Counter[str]) -> bool:
+    """Has the formula ``tex`` the operators that a text shows in its place? The text of a PDF may have lost a fraction's
+    bar, and a product may go without its sign."""
+    own = Counter(_OPERATORS[m[1] or m[0]] for m in _OPERATOR.finditer(tex))
+    return (shown["/"] <= own["/"] and own["·"] <= shown["·"] + max(0, shown["*"] - own["*"])
+            and (shown["·"] <= own["·"] or shown["/"] == own["/"]) and all(shown[c] == own[c] for c in "⊙⊗⊕∘"))
+
+
+def set_out(text: str) -> tuple[str, set[int], set[int], list[tuple[int, str]]]:
+    """``printed`` for a text with formulas in plain characters, the places in it where one may begin and end, and its operators."""
+    text = re.sub(r"(?<=[ \t])\*(?=[ \t])", "·", re.sub(r"([·⋅])(?: ?\1){2}", "…", text))
     text = _BINDS.sub("", _ROW.sub(lambda m: m[0].replace("|", ";"), _BRACE.sub(";", _TAG.sub("", text))))
-    signs, starts, ends, place, at = [], {0}, set(), 0, 0
+    signs, starts, ends, operators, place, at = [], {0}, set(), [], 0, 0
     for gap in _GAP.finditer(text):
-        signs.append(printed(text[at:gap.start()]))
-        place, at = place + len(signs[-1]), gap.end()
+        for m in (*_OPERATOR.finditer(text, at, gap.start()), gap):
+            signs.append(printed(text[at:m.start()]))
+            place, at = place + len(signs[-1]), m.end()
+            if m is not gap:
+                operators.append((place, _OPERATORS[m[1] or m[0]]))
         starts.add(place)
         if not _FACTOR.match(text, gap.start()):
             ends.add(place)
-    return "".join(signs), starts, ends
+    return "".join(signs), starts, ends, operators
 
 
-def printed_in(tex: str, text: str, starts: Container[int] | None = None, ends: Container[int] = ()) -> bool:
+def printed_in(tex: str, text: str, starts: Container[int] | None = None, ends: Container[int] = (),
+               operators: Sequence[tuple[int, str]] = ()) -> bool:
     """Is the formula ``tex`` in ``text`` (``printed``, or ``set_out``: whole), where it stands in plain characters?
     The text of a PDF has an index, a fraction's parts and a sum's limits in its line, often in another
     order. So: every piece of the formula is there unbroken, all of them in a stretch hardly longer than
     the formula and without another plus, minus or relation, and an equation has no other term right
-    before or after it. A sign that the text has lost is not there."""
+    before or after it. A sign that the text has lost is not there. In a text that is ``set_out`` the
+    formula has its bars and operators as well (``_operates``)."""
     pieces = sorted(_text_pieces(tex), key=len, reverse=True)
     if not pieces or any(piece not in text for piece in pieces):
         return False
@@ -515,7 +535,9 @@ def printed_in(tex: str, text: str, starts: Container[int] | None = None, ends: 
         while not missing:                                      # the shortest stretch that ends here
             if (right - left < 1.2 * size and all(have[c] == want[c] for c in _RELATIONS + "+-±")
                     and terms.isdisjoint(text[max(0, left - 1):left] + text[right + 1:right + 2])
-                    and (starts is None or left in starts and right + 1 in ends and have[text[left]] == want[text[left]])):
+                    and (starts is None or left in starts and right + 1 in ends and have[text[left]] == want[text[left]]
+                         and all(have[c] == want[c] for c in "×|∥")
+                         and _operates(tex, Counter(sign for place, sign in operators if left <= place <= right + 1)))):
                 stretch = text[left:right + 1]
                 for piece in pieces:
                     before, there, after = stretch.partition(piece)
@@ -530,15 +552,25 @@ def printed_in(tex: str, text: str, starts: Container[int] | None = None, ends: 
     return False
 
 
+def _shaft(signs: list[_Glyph]) -> list[_Glyph]:
+    """The minus signs that an arrow is drawn with: each touches the arrow or the next of them."""
+    heads = [g for g in signs if g.prints == "→"]
+    shaft: list[_Glyph] = []
+    for g in sorted((g for g in signs if g.prints == "-" and heads), key=lambda g: -g.x0):
+        if any(g.x0 < h.x0 < g.x1 + 0.2 * h.size and abs(g.base - h.base) < 0.1 * h.size for h in heads + shaft):
+            shaft.append(g)                                     # a minus before an arrow stands 0.4 em from it
+    return shaft
+
+
 def _same(tex: str, row: _Group) -> bool:
     """Does ``tex`` print the row's letters and digits, a Greek one for each without a name, at
     least the signs the PDF names there, and no plus, minus or equals sign that it does not have?"""
-    page, read = Counter("".join(g.prints for g in row.own)), Counter("".join(_pieces(tex)))
+    shaft = _shaft(row.own)
+    page = Counter("".join(g.prints for g in row.own if g not in shaft))
+    read = Counter("".join(_pieces(re.sub(r"\\long(?:rightarrow|mapsto)(?![A-Za-z])", r"\\to ", tex))))
     maybe = Counter(g.ch for g in row.own if not g.prints)      # a "+" of a font of signs; and any sign may have the code 0
     if any(read[c] > page[c] + maybe[c] + maybe["\0"] for c in "+-="):
         return False
-    if page["→"]:
-        del page["-"]                                           # an arrow over a word is drawn with minus signs
     nameless = page.pop("?", 0)
     more = {c: n for c, n in (read - page).items() if c.isalnum()}
     return not page - read and sum(more.values()) == nameless and all(c in _GREEK for c in more)

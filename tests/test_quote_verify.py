@@ -251,6 +251,30 @@ def test_another_formula_never_verifies(quote):
     assert quote_verified(quote, FORMULAS) is False
 
 
+@pytest.mark.parametrize("page, quote", [
+    (r"$\frac{a}{b}$", "a/b"), ("a/b", r"$\dfrac{a}{b}$"), (r"${a \over b}$", r"$\frac{a}{b}$"), (r"$\frac{a+c}{b}$", "(a + c) / b"),
+    (r"$a+\frac{c}{b}$", "a + c/b"), (r"$\log\frac{p(x)}{q(x)}$", "log p(x)/q(x)"), (r"$\frac{E[Y \mid X]}{2\sigma^2}$", "E[Y | X] / 2σ²"),
+    ("E[Y | X] / n", r"$\frac{E[Y \mid X]}{n}$"), (r"$N^{-1/2}$", "N⁻¹/²"), ("$\\frac{a\n+c}{b}$", r"$\frac{a+c}{b}$"),
+    (r"$\cfrac{a}{b}$", "a/b"), (r"$a\cdot b$", "a · b"), ("a ∙ b", r"$a\cdot b$"), (r"$a \times b$", "a×b"), (r"$a\odot b$", "a ⊙ b"), (r"$f\circ g$", "f ∘ g"), (r"$\theta^{\star}$", r"$\theta^*$"),
+    (r"$p(x\mid z)$", "p(x|z)"), (r"$\|x\|$", "‖x‖"), (r"$D(q\,\|\,p)$", "D(q||p)"), (r"$\langle x, y\rangle$", "⟨x, y⟩"),
+    (r"$x\to y$", "x → y"), (r"$X\sim p$", "X ∼ p"), (r"$\lfloor x\rfloor$", "⌊x⌋"), (r"$(x_1, \dots, x_n)$", "(x₁, . . . , xₙ)"),
+    ("x₁ + · · · + xₙ", r"$x_1 + \cdots + x_n$"), ("X ~ p", r"$X \sim p$"), (r"$P(A ~ | ~ B) ~ = ~ \theta$", r"$P(A \mid B) = \theta$")])
+def test_an_operator_verifies_in_any_spelling(page, quote):
+    assert quote_verified(f"the score is {quote} for each c", QuoteIndex(f"Here the score is {page} for each c.")) is True
+
+
+@pytest.mark.parametrize("page, quote", [
+    (r"$\frac{a}{b}$", r"$a\cdot b$"), (r"$\frac{a}{b}$", "a·b"), (r"$\frac{a}{b}$", "$a b$"), (r"$a\cdot b$", r"$\frac{a}{b}$"), (r"$a\cdot b$", "a/b"),
+    ("a/b", r"$a\cdot b$"), (r"$|a|/|b|$", r"$|a|\cdot|b|$"), (r"$a+\frac{c}{b}$", r"$\frac{a+c}{b}$"), (r"$a+\frac{c}{b}$", "(a + c)/b"),
+    (r"$a\odot b$", r"$a\otimes b$"), (r"$a\odot b$", "a·b"), (r"$f\circ g$", "f g"), (r"$f(a\cdot b)$", "f(a, b)"), (r"$\theta^{\star}$", "θ"),
+    (r"$p(x\mid z)$", "p(x, z)"), (r"$\|x\|$", "$|x|$"), (r"$x\to y$", "x ← y"), (r"$X\sim p$", r"$X\approx p$"), (r"$\lfloor x\rfloor$", "⌈x⌉"),
+    (r"$(x_1, \dots, x_n)$", "(x₁, xₙ)")])
+def test_another_operator_never_verifies(page, quote):
+    idx = QuoteIndex(f"Here the score is {page} for each c.")
+    assert quote_verified(f"the score is {quote} for each c", idx) is False
+    assert "$" not in quote or quote_verified(f"{quote} for each c", idx) is False, "nor where the quote begins with it"
+
+
 def test_every_sign_counts_as_one_in_either_spelling():
     for sign, latex in {**SIGNS, "≃": r"\simeq ", "⊤": r"\top "}.items():
         page, quote = (f"The paper takes a {x} b = c here." for x in (sign, latex))

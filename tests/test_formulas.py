@@ -41,6 +41,12 @@ def test_letters_side_by_side_in_a_ratio_are_a_formula():
     assert [f.tex for f in mask(text)[1]] == ["YZ/e(X)", "TP/(TP+FP)", "(TP+TN)/n", "RSS/(n-p)"]
 
 
+def test_letters_between_bars_are_a_formula_and_a_tables_amounts_are_none():
+    text = "A vocabulary of $|V|$ words, the ratio $|A|/|B|$, a norm $||x||$ and the gap $|X - Y|$."
+    assert [f.tex for f in mask(text)[1]] == ["|V|", "|A|/|B|", "||x||", "|X - Y|"]
+    assert mask("|a|b|c|\n|---|---|---|\n|$5|$6|x|\n|$5||$6|\n|$|x|$7|\n|US$|x|US$|\n| $ |x| $ |\n")[1] == []
+
+
 @pytest.mark.parametrize("raw, want", [
     (r"converge faster than \sqrt{n} [9].", r"converge faster than $\sqrt{n}$ [9]."),
     (r"the space \mathbb{R}^{d} is", r"the space $\mathbb{R}^{d}$ is"),

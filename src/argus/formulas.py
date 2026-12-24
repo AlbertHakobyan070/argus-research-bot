@@ -126,7 +126,8 @@ def _is_formula(tex: str, kind: str) -> bool:
         return len(letters) <= 5
     if kind != "paren" and re.fullmatch(r"[A-Za-z(]\S*[-+*/|]\S*", tex) and not _PROSE.search(tex):
         words = [w for w in words if len(w) > 3]                # "YZ/e(X)", "TP/(TP+FP)": a product, a short name
-    return (not words and tex[-1] not in ",.;:/|(-+"
+    whole = tex[-1] not in ",.;:/|(-+" or re.fullmatch(r"(?=.*[A-Za-z])\|(?:[^|]*\|[^|]*\|)*[^|]*\|", tex)      # "|V|"; "5|" is a table's
+    return (not words and bool(whole)
             and not (kind == "paren" and re.fullmatch(r"(?:1[89]|20)\d\d", tex)))        # "et al. \(2018\)"
 
 
@@ -623,18 +624,31 @@ _SIGNS = dict(zip("√∞∑∏∫∂∇∈∉∝≡≃≪≫⊂⊆∪∩⊥⊤�
 _ALIASES = {"varepsilon": "epsilon", "varphi": "phi", "vartheta": "theta", "varrho": "rho", "varsigma": "sigma",
             "ell": "l", "widehat": "hat", "widetilde": "tilde", "overline": "bar", "leq": "≤", "le": "≤",
             "leqslant": "≤", "geq": "≥", "ge": "≥", "geqslant": "≥", "neq": "≠", "ne": "≠", "pm": "±",
-            "top": "t", "intercal": "t"}
-# commands that only lay a formula out, or whose sign (/ · × ⊙ → ‖ * ′ ≈ …) is no token of a quote either
+            "top": "t", "intercal": "t", "prime": "′"}
+# the operators, each as the sign that it prints. A fraction's stands before its numerator, as in LaTeX: "a/b" is "⁄ a b"
+_OPERATORS = {name: sign for sign, names in {
+    "⁄": "frac cfrac dfrac tfrac", "/": "over", "·": "cdot", "×": "times", "÷": "div", "⋆": "ast star", "∘": "circ",
+    "⊙": "odot", "⊗": "otimes", "⊕": "oplus", "|": "mid vert lvert rvert", "‖": "Vert lVert rVert parallel",
+    "⟨": "langle", "⟩": "rangle", "⌊": "lfloor", "⌋": "rfloor", "⌈": "lceil", "⌉": "rceil", "∼": "sim", "≈": "approx", "…": "dots ldots cdots",
+    "→": "to rightarrow longrightarrow xrightarrow", "←": "leftarrow longleftarrow xleftarrow", "↔": "leftrightarrow longleftrightarrow",
+    "⇒": "Rightarrow Longrightarrow", "⇐": "Leftarrow Longleftarrow", "⇔": "Leftrightarrow Longleftrightarrow", "↦": "mapsto longmapsto",
+    "↑": "uparrow", "↓": "downarrow"}.items() for name in names.split()}
+OPERATORS = "".join(dict.fromkeys(_OPERATORS.values()))
+_TYPED = str.maketrans({"⋅": "·", "∙": "·", "°": "∘", "∥": "‖", "∣": "|", "∗": "⋆", "⋯": "…", "⟶": "→", "⟹": "⇒"})
+_STOPS = r"-−+=<>≤≥≠≈∼,;:|/·×⋅÷\s"
+_SLASH = re.compile(rf"([⁰¹²³⁴-⁹]+(?=/[⁰¹²³⁴-⁹])|(?<![^{_STOPS}({{\[])(?:[^{_STOPS}(){{}}\[\]]|{_BRACES}|{_GROUP}|\[[^\[\]\n]*\])++"
+                    r"(?![ ]?/[⁰¹²³⁴-⁹]))[ ]?(?:/|\\over(?![A-Za-z]))")               # a numerator typed before its sign
+# commands that only lay a formula out
 _LAYOUT = re.compile(r"(?:left|right|middle|[bB]igg?[lrm]?|(?:display|text|script)style|math[a-z]+|boldsymbol|bm|text[a-z]*"
-                     r"|rm|bf|it|cal|[hm]box|operatorname|[dt]?frac|over|(?:over|under)set|stackrel|boxed"
-                     r"|cdot|times|div|ast|star|circ|prime|o(?:dot|times|plus)|q?quad|mid|parallel|[lr]?[vV]ert"
-                     r"|[lr](?:angle|brace|brack|floor|ceil)|x?(?:[lL]ong)?(?:[lL]eft|[rR]ight|[uU]p|[dD]own){1,2}arrow"
-                     r"|to|mapsto|sim|approx|[lc]?dots|(?:no)?limits)")
+                     r"|rm|bf|it|cal|[hm]box|operatorname|(?:over|under)set|stackrel|boxed|q?quad|[lr]brac[ek]|(?:no)?limits)")
 _SCRIPTS = re.compile("[\u00b2\u00b3\u00b9\u2070-\u209c\u1d2c-\u1d6a]+")                                # x² θ₀ n⁻¹ Aᵀ xᵢ
 _LETTERS = re.compile(f"[{''.join(_SIGNS)}\u00b5\u0370-\u03ff\u2100-\u214f\U0001d400-\U0001d7ff]")        # signs, Greek, 𝔼
 
 
 _BRACED = re.compile(rf"\\(?:under|over)brace\s*+({_BRACES})(?:\s*+[_^]\s*+(?:\\[A-Za-z]++\s*+)?(?:{_BRACES}|\w))?")
+
+
+_NAMED = _ALIASES | _OPERATORS
 
 
 def unlabelled(text: str) -> str:
@@ -653,10 +667,15 @@ def _spelled(m: re.Match) -> str:
 
 
 def fold(text: str) -> str:
-    """``text`` with its formulas in one spelling, whether typed in LaTeX or in Unicode:
-    letters and signs by their LaTeX names, layout commands and equation numbers out."""
+    """``text`` with its formulas in one spelling, whether typed in LaTeX or in Unicode: letters and signs by their
+    LaTeX names, operators as the signs they print (``OPERATORS``), layout commands and equation numbers out."""
     text = re.sub(r"\\(?:tag\*?|label|begin|end)\{[^{}]*\}", " ", _spell_out(text))
-    text = re.sub(r"\\([A-Za-z]+)", lambda m: " " if _LAYOUT.fullmatch(m[1]) else f" {_ALIASES.get(m[1], m[1])} ", text)
+    for _ in range(3):                                          # "(a/b)/c": the inner one in the next round
+        text = _SLASH.sub(r" ⁄ \1 ", text)
+    text = re.sub(r"\^\s*(?:\*|\{\s*\*\s*\})", " ⋆ ", text.replace(r"\|", "‖").replace("||", "‖"))
+    text = re.sub(r"([.·⋅])(?: ?\1){2}", "…", text)
+    text = re.sub(r"(?m)^[^\\$\n]+$", lambda m: re.sub(r"(?<=\s)~(?=\s)", "∼", m[0]), text).translate(_TYPED)      # LaTeX's "~" is a space
+    text = re.sub(r"\\([A-Za-z]+)", lambda m: " " if _LAYOUT.fullmatch(m[1]) else f" {_NAMED.get(m[1], m[1])} ", text)
     text = re.sub(rf"(\w)([{''.join(_MARKS)}])", lambda m: f" {_MARKS[m[2]]} {m[1]}", text)
     text = _SCRIPTS.sub(lambda m: f" {unicodedata.normalize('NFKC', m[0])} ", text)
     return _LETTERS.sub(_spelled, text)
@@ -688,4 +707,4 @@ def stands_in(part: str, tex: str) -> bool:
     return bool(re.search(rf"(?:^|{_EDGE} ){re.escape(_laid_out(part))}(?: {_EDGE}|$)", _laid_out(tex)))
 
 
-__all__ = ["Formula", "PLACEHOLDER", "SIGNS", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "stands_in", "stated", "unlabelled", "unmask"]
+__all__ = ["Formula", "OPERATORS", "PLACEHOLDER", "SIGNS", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "stands_in", "stated", "unlabelled", "unmask"]
