@@ -10,13 +10,11 @@ from __future__ import annotations
 
 import re
 
-from ..formulas import PLACEHOLDER, mask
+from ..formulas import PLACEHOLDER, mask, stated
 from ..quarantine import sentences
 from .assemble import CITE_RE
 
 _SPECIFIC = re.compile(r"\d|[$€£¥₹]")
-# a formula states a figure when it gives a value ("$\eta = 0.9$", "$95\%$"), not by an index, a power or a bound of 0
-_VALUE = re.compile(r"(?:^|[=<>≤≥≈]|\\(?:approx|sim|leq?|geq?)(?![A-Za-z]))\s*-?(?![01](?![\d.]))\d")
 
 
 def scan(md: str) -> list[str]:
@@ -25,7 +23,7 @@ def scan(md: str) -> list[str]:
     out: list[str] = []
     for s in sentences(md):
         prose, found = mask(s)
-        specific = _SPECIFIC.search(PLACEHOLDER.sub(" ", prose)) or any(_VALUE.search(f.tex) for f in found)
+        specific = _SPECIFIC.search(PLACEHOLDER.sub(" ", prose)) or any(stated(f.tex) for f in found)
         if specific and not CITE_RE.search(s) and s not in out:
             out.append(s)
     return out

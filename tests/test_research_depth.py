@@ -514,6 +514,7 @@ It is *y*ˆ = θˆ + *x*<sub>1</sub>, which reads \\[\\hat{y} = \\hat{\\theta} +
     (r"\mathcal{L}(\theta, \phi) = -\mathbb{E}_q[\log p_\theta(z|x)] + D_{KL}(q_\phi(z|x) || p(z))", "the loss that gradient descent minimises", False),
     (r"\mathcal{L}(\theta, \phi) = -\mathbb{E}_q[\log p_\theta(x|z)] - D_{KL}(q_\phi(z|x) || p(z))", "the loss that gradient descent minimises", False),
     (r"V(s) = \max_a Q(s, a) - b", "", True), (r"V(s) = \max_a Q(s, a)", "The value function is then", False),        # its last term lost
+    (r"V(s)) = \max_a Q(s, a) - b", "The value function is then", False),                                     # a bracket that nothing opens
     (r"V(s) = \min_a Q(s, a) - b", "The value function is then", False), (r"\eta = 5", "the rate is 0.5 there", False),
     (r"\bar{y} = \frac{1}{n} \sum_{i=1}^{n} y_i", "The mean of the outcomes is", True),
     (r"\bar{y} = \frac{1}{n} \prod_{i=1}^{n} y_i", "The mean of the outcomes is", False),
@@ -555,16 +556,55 @@ and the outcome is $Y=D\theta_{0}+X^{\prime}\beta_{0}+U$. """ + "More words foll
         (r"The outcome: $Y=D\theta_{0}+X^{\prime}\beta_{0}+U$", True), (r"Not on the page: $\mu(t)=0$", False)]
 
 
-def test_a_quote_of_only_a_formula_may_not_cut_a_not_off(facade, tmp_path):
+def test_a_formula_that_a_page_repeats_is_looked_up_once(monkeypatch):
+    """Each look goes over the whole page: 15,000 times "$x$" took 45 seconds."""
+    looks = []
+    monkeypatch.setattr(research_mod, "printed", lambda tex: looks.append(tex) or tex)
+    assert [tex for tex, *_ in research_mod.QuoteIndex("where $x$ is " * 50).formulas] == ["x"] and len(looks) <= 2
+
+
+@pytest.mark.parametrize("page, given, shown", [
+    ("s = a/b", r"s = \frac{a}{b}", True), ("s = a/b", r"s = a \cdot b", False), ("s = a · b", r"s = \frac{a}{b}", False),
+    ("z = a b", r"z = a \odot b", False), ("s = x1 + · · · + xn", r"s = x_1 + \cdots + x_n", True), ("V*(s) = c", "V^*(s) = c", True),
+    # an old PDF's text has a mark for a sign that its font does not name, often a minus. Two codes that are a pair of brackets, and the box after a proof, are none
+    ("s = a \0 b", "s = a b", False), ("s = a□b", "s = a b", False), ("s = a\ufffdb", "s = a b", False), ("s = a□b", r"s = a \pm b", False),
+    ("s = f\0a\1", r"s = f\big(a\big)", True), ("s = a b □", "s = a b", True),
+    # in LaTeX: a term is not one without its minus, and of two formulas with the same letters the one with the operator
+    ("$s = a - b + c$", "b + c", False), ("$s = a + b + c$", "b + c", True), ("$s = ab$, or $s = a/b$", r"s = \frac{a}{b}", "s = a/b"),
+    # a page whose converter lost all LaTeX between its dollars: text in plain characters, what the model typeset from it stays
+    ("$Y=Dθ0+g0(X)+U,E[U∣X,D]=0,$", r"Y = D\theta_0 + g_0(X) + U", True), ("$Y=Dθ0+g0(X)+U$", r"Y = D\theta_0 - g_0(X) + U", False),
+    ("$θ^=1n∑iYi$", r"\hat{\theta} = \frac{1}{\sqrt{n}} \sum_i Y_i", False), ("$y=θ1$, never $y=θ2$", r"y = \theta_1", True),
+    ("$y=θ1$, never $y=θ2$", r"y = \theta_2", False), ("$y=D0$ for $x_1$", "y = D_0", "y=D0"),
+    (r"$\text{with}\qquad E[u|X] = 0$", r"\text{with}\qquad E[u|X] = 0", r"\text{with}\ E[u|X] = 0"),
+    (r"$z = b \quad\text{with}\quad b \sim p$", r"z = b \quad\text{with}\quad b \sim p", r"z = b \quad \text{with}\ b \sim p")])
+def test_a_formula_has_the_pages_operators(facade, tmp_path, page, given, shown):
+    by_system, _ = facade
+    md = tmp_path / "typed.md"
+    md.write_text(f"The score of a step is\n\n{page}\n\nfor every one of them. " + "More words follow. " * 20, encoding="utf-8")
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps(
+        {"relevance": 5, "claims": [], "formulas": [{"says": "The score", "latex": given}]})
+    note, _, _ = research_mod.digest_one({"url": "https://p.example/t", "title": "T", "sub_qs": [0], "markdown_path": str(md)},
+                                         1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
+    assert [(c["text"], c["quote_verified"]) for c in note["claims"]] == [
+        (f"The score: ${shown if isinstance(shown, str) else given}$", bool(shown))]
+
+
+@pytest.mark.parametrize("tex, stated", [("x = 1", False), ("x < 2", True), ("y = 3", False), ("a = b", True),
+                                         (r"x < 2, \quad x = 1", False), (r"x < 2, \quad a = b", True), ("E = mc^2", False), ("L = c + d", False),
+                                         ("f = g", False), (r"w \in [0,1]", False), ("u = v", True), ("p = q", True)])
+@pytest.mark.parametrize("field", ["claims", "formulas"])
+def test_a_formula_may_not_lose_the_not_before_it(facade, tmp_path, field, tex, stated):
     by_system, _ = facade
     md = tmp_path / "not.md"
     md.write_text("The solution is not $x = 1$ but the bound is $x < 2$. It is not y = 3 here, and we never use $a = b$ alone; still $a = b$ holds. "
+                  "The energy is not E = m c² here, nor is it. The loss isn't\nL = c + d there. The gain is not\n$$f = g$$\nand the weights are not "
+                  "$w \\in [0,1]$ in general. If not, $u = v$ is kept. Some do not:\n\n$$p = q$$\n\n"
                   + "More words follow. " * 20, encoding="utf-8")
-    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps(
-        {"relevance": 5, "claims": [{"text": f"The solution is {tex}.", "quote": tex} for tex in ("$x = 1$", "$x < 2$", "$y = 3$", "$a = b$")]})
+    given = {"claims": {"text": f"The solution is ${tex}$.", "quote": f"${tex}$"}, "formulas": {"says": "The solution", "latex": tex}}
+    by_system[research_mod.DIGEST_SYSTEM] = lambda human: json.dumps({"relevance": 5, "claims": [], field: [given[field]]})
     note, _, _ = research_mod.digest_one({"url": "https://p.example/n", "title": "N", "sub_qs": [0], "markdown_path": str(md)},
                                          1, BRIEF, "q", rc=RunConfig.model_validate(make_run_config("short")), rnd=1)
-    assert [c["quote_verified"] for c in note["claims"]] == [False, True, False, True]
+    assert [c["quote_verified"] for c in note["claims"]] == [stated]
 
 
 def test_digest_verifies_quotes_against_the_document(facade, tmp_path):

@@ -33,10 +33,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 
-from .formulas import PLACEHOLDER, Formula, autoformat, mask
+from .formulas import PLACEHOLDER, SIGNS, Formula, autoformat, mask, unmask
 
 logger = logging.getLogger("argus.tools")
 
@@ -488,20 +489,32 @@ def _register_report_fonts() -> dict[str, str]:
 # carry color/symbol glyphs). Stripped only in the PDF text path — the
 # .md file and Telegram messages keep their emoji untouched.
 _EMOJI_RE = re.compile(
-    "["
+    "(?:["
     "\U0001F300-\U0001FAFF"   # pictographs, symbols, supplemental, emoticons
     "\U00002600-\U000027BF"   # misc symbols + dingbats (incl. warning sign)
     "\U0001F1E6-\U0001F1FF"   # regional indicator flags
-    "\U00002190-\U000021FF"   # arrows
     "\U0000FE0F"              # variation selector-16 (emoji presentation)
     "\U0000200D"              # zero-width joiner
-    "]+\\s?",
+    "]|[\U00002190-\U000021FF]\U0000FE0F)+\\s?",       # an arrow only as an emoji: "E → 0" is text
     flags=re.UNICODE,
 )
+# In a paragraph's markup, outside code: a sign with its accents that the text's font may lack.
+_SIGN_RE = re.compile(r'(?P<code><font name="Courier".*?</font>)|[^\x00-\u02ff\ue000-\uf8ff][\u0300-\u036f]*', re.S)
 
 
 def _strip_emoji(text: str) -> str:
     return _EMOJI_RE.sub("", text or "")
+
+
+# [title](address "tooltip") in the PDF's text: brackets inside title and address come in pairs. A code span, matched
+# first, holds no link.
+_LINK_RE = re.compile(r"`([^`]+)`|(?<![\\!])\[((?:\[[^\[\]]*\]|[^\[\]])+)\]"
+                      r"\((https?://(?:\([^\s()]*\)|[^\s()])+)(?:\s+\"[^\"]*\")?\)")
+# The source list. A fenced block, matched first, holds none.
+_SOURCES_RE = re.compile(r"^[ \t]*```.*?(?:^[ \t]*```|\Z)|^## Sources[ \t]*$.*?(?=^#{1,2} |^-{3,}[ \t]*$|^[ \t]*```|\Z)", re.M | re.S)
+# An entry of it: a page's title can hold any sign and line breaks, a file's address spaces.
+_SOURCE_RE = re.compile(r"^(\d{1,3}\. )\[((?:.*\n(?!\d{1,3}\. ))*?.*)\]\((https?://\S*|file://.*)\)[ \t]*$", re.M)
+_URL_SIGNS = ":/?#[]@!$&'()*+,;=%"          # what an address may hold besides letters, digits and "-._~"
 
 
 def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[str]:
@@ -530,9 +543,10 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
     from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.platypus import (
         BaseDocTemplate, PageTemplate, Frame, Paragraph, Spacer,
-        Preformatted, Table, TableStyle, HRFlowable, Flowable,
+        Preformatted, Table, TableStyle, HRFlowable, Flowable, KeepTogether,
     )
     from reportlab.lib import colors
+    from reportlab.pdfbase import pdfmetrics
 
     fonts = _register_report_fonts()
 
@@ -567,15 +581,16 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
     )
     h2 = ParagraphStyle(
         "ArgusH2", fontName=fonts["display_bold"], fontSize=15, leading=19,
-        textColor=ACCENT, spaceBefore=16, spaceAfter=3,
+        textColor=ACCENT, spaceBefore=16, spaceAfter=3, keepWithNext=1,
     )
     h3 = ParagraphStyle(
         "ArgusH3", fontName=fonts["display_italic"], fontSize=12.5,
         leading=16, textColor=INK, spaceBefore=11, spaceAfter=4,
+        keepWithNext=1,
     )
     h4 = ParagraphStyle(
         "ArgusH4", fontName=fonts["body_italic"], fontSize=10.5, leading=13,
-        textColor=INK_SOFT, spaceBefore=8, spaceAfter=2,
+        textColor=INK_SOFT, spaceBefore=8, spaceAfter=2, keepWithNext=1,
     )
     body = ParagraphStyle(
         "ArgusBody", fontName=fonts["body"], fontSize=10.7, leading=15.5,
@@ -584,6 +599,14 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
     bullet = ParagraphStyle(
         "ArgusBullet", parent=body, leftIndent=14, bulletIndent=4,
         spaceAfter=3,
+    )
+    numbered = ParagraphStyle(              # room for two digits: a wider number moves its first line right
+        "ArgusNumbered", parent=bullet, leftIndent=24,
+        bulletFontName=fonts["body"], bulletFontSize=body.fontSize,
+    )
+    table_head = ParagraphStyle(            # a cell is a Paragraph: its style decides, not the TableStyle
+        "ArgusTableHead", parent=body, fontName=fonts["body_bold"],
+        textColor=PAPER,
     )
     card_text = ParagraphStyle(
         "ArgusCardText", parent=body, fontName=fonts["body_italic"],
@@ -612,34 +635,67 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
 
     def _track(s: str) -> str:
         """Manual letter-spacing for the small-caps kicker (ReportLab
-        ParagraphStyle has no native tracking support). Word gaps use
-        THREE plain spaces so they stay visually distinct from the
-        single-space inter-letter tracking regardless of how the
-        renderer collapses consecutive space glyphs."""
-        return "   ".join(" ".join(w) for w in s.split(" ") if w)
+        ParagraphStyle has no native tracking support): one space between
+        letters, three between words. The three are no-break spaces: a
+        Paragraph collapses a run of plain ones to a single space."""
+        return "\u00a0\u00a0\u00a0".join(" ".join(w) for w in s.split(" ") if w)
 
-    def md_inline_to_rl(text: str) -> str:
-        """Light inline-MD -> ReportLab miniHTML: **bold**, *em*, `code`, [n]."""
-        s = esc(text)
-        s = re.sub(r"`([^`]+)`",
-                   r'<font name="Courier" color="#2A2420" '
-                   r'backColor="#F1E9D8">\1</font>', s)
+    atoms: list[str] = []
+    letters = {*pdfmetrics.getFont(fonts["body"]).face.charToGlyph, *range(0x370, 0x400)}    # Greek: the headings' font has it
+
+    def atom(markup: str) -> str:
+        """A placeholder for finished markup: no rule of ``md_inline_to_rl`` can cut through it."""
+        atoms.append(markup)
+        return f"\ue004{len(atoms) - 1}\ue005"
+
+    def link(title: str, address: str, accent: str = "#6E2A34") -> str:
+        """``title`` (markup) that opens ``address``. Only a web address can be opened."""
+        address = unmask(address, found)
+        # Where the title says nothing, its address stands beside it: a title without a word (a formula is a drawing, and
+        # cannot be clicked, and ``sign`` makes one of "ℓ"), or with letters that print as empty boxes.
+        words = re.sub(rf"<[^>]*>|(?:{PLACEHOLDER.pattern}|ℓ)\S*", "", title)
+        if not re.search(r"\w", words) or any(char.isalpha() and ord(char) not in letters for char in words):
+            title += f" ({esc(address)})"
+        if not address.startswith("http"):
+            return atom(title)
+        return atom(f'<a href="{esc(quote(address, safe=_URL_SIGNS))}" color="{accent}">{title}</a>')
+
+    def source(m: re.Match) -> str:
+        """An entry of the source list, on one line. The title is the page's own: text, no Markdown.
+        ``verify_citations`` repeats behind an address what follows its first ")": "x_(1)/y" comes as "x_(1)/y)/y"."""
+        address = unmask(m[3], found)
+        if address.count(")") > address.count("("):
+            address = re.sub(r"^([^)]*\)(.*))\)\2$", r"\1", address)
+        return m[1] + link(esc(_strip_emoji(" ".join(m[2].split()))), address)
+
+    def md_inline_to_rl(text: str, accent: str = "#6E2A34") -> str:
+        """Light inline-MD -> ReportLab miniHTML: **bold**, *em*, `code`, [title](url), [n]."""
+        def whole(m: re.Match) -> str:
+            if m[1]:
+                return atom(f'<font name="Courier" color="#2A2420" backColor="#F1E9D8">{esc(m[1])}</font>')
+            title = f"[{m[2]}]" if re.fullmatch(r"\d{1,3}", m[2]) else m[2]         # a citation keeps its brackets
+            return link(md_inline_to_rl(title, accent), m[3], accent)
+
+        s = esc(_LINK_RE.sub(whole, text))
         s = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", s)
         s = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<i>\1</i>", s)
         s = re.sub(r"\[(\d+)\]",
-                   r'<font color="#6E2A34"><b>[\1]</b></font>', s)
+                   rf'<font color="{accent}"><b>[\1]</b></font>', s)
         # markdown's escaped brackets print bare, as report.md renders them;
         # after the [n] styling, so an escaped "\[3\]" is no citation
-        return s.replace("\\[", "[").replace("\\]", "]")
+        s = s.replace("\\[", "[").replace("\\]", "]")
+        return re.sub("\ue004(\\d+)\ue005", lambda m: atoms[int(m[1])], s)
 
     # ---- formulas ----------------------------------------------------------
     # Placeholders from here on: no rule below reads LaTeX. (A source PDF's text can hold
     # private-use characters of its own; no font here has a glyph for them.)
-    masked, found = mask(autoformat(re.sub("[\ue000-\ue002]", "", md_text or "")))
+    masked, found = mask(autoformat(re.sub("[\ue000-\ue005]", "", md_text or "")))
+    masked = _SOURCES_RE.sub(lambda m: _SOURCE_RE.sub(source, m[0]) if m[0].startswith("#") else m[0], masked)
     if found:
         from . import pdf_formulas
     alone = re.compile(rf"\s*{PLACEHOLDER.pattern}\s*((?:\[\d{{1,3}}\]\s*)*)")
     undrawn: dict[str, str] = {}            # a problem -> the first formula that has it
+    mark = _drawn(found)                    # before ``sign`` adds to them
 
     def draw_formula(k: int, style, room: float):
         """Formula ``k`` no wider than ``room``; its LaTeX in the code face if the engine refuses it."""
@@ -652,11 +708,27 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
             undrawn.setdefault(problem, found[k].tex)
         return drawn
 
+    def sign(m: re.Match, glyphs: dict) -> str:
+        """One that the text's font lacks, and would print as an empty box: from the headings' font ("β", "≈"), and
+        a mathematical one that this lacks too ("⊙", "⇒") as a formula."""
+        nonlocal pdf_formulas
+        if m["code"] or ord(m[0][0]) in glyphs:
+            return m[0]
+        if ord(m[0][0]) in pdfmetrics.getFont(fonts["display"]).face.charToGlyph:
+            return f'<font name="{fonts["display"]}">{m[0]}</font>'
+        if not re.match("[ℓ←-⇪∀-⋿]", m[0]):
+            return m[0]
+        from . import pdf_formulas
+        found.append(Formula(SIGNS.get(m[0], m[0]).strip(), False, m[0]))
+        return f"\ue000{len(found) - 1}\ue001"
+
     def prose(html: str, style, room: float = content_width, **kwargs):
         """A paragraph, with its formulas drawn in it."""
+        glyphs = pdfmetrics.getFont(style.fontName).face.charToGlyph
+        html = _SIGN_RE.sub(lambda m: sign(m, glyphs), html)
         if not PLACEHOLDER.search(html):
             return Paragraph(html, style, **kwargs)
-        return pdf_formulas.paragraph(html, style, lambda k: draw_formula(k, style, room), **kwargs)
+        return pdf_formulas.paragraph(html, style, lambda k: draw_formula(k, style, room or content_width), **kwargs)
 
     def equation(k: int, cites: str):
         """A displayed formula on a line of its own, its citations at the right edge."""
@@ -672,8 +744,8 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         columns, pad = max(map(len, grid)), 14
         share = content_width / columns
         with_formula = {k for row in grid for k, cell in enumerate(row) if PLACEHOLDER.search(cell)}
-        taken = sum(max([0.6 * share, *(Paragraph(md_inline_to_rl(row[k]), body).minWidth() + pad
-                                        for row in grid if k < len(row))])
+        taken = sum(max([0.6 * share, *(Paragraph(md_inline_to_rl(row[k]), body if n else table_head).minWidth() + pad
+                                        for n, row in enumerate(grid) if k < len(row))])
                     for k in range(columns) if k not in with_formula)
         return max((content_width - taken) / max(1, len(with_formula)), share, 2 * pad) - pad
 
@@ -711,6 +783,20 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
             p.close()
             c.drawPath(p, fill=1, stroke=0)
 
+    class _WithItsText(KeepTogether):
+        """A heading and what stands under it: both on the next page where
+        that cannot begin on this one. (``KeepTogether`` itself wants room
+        for all of it: half a page would stay empty before a long table.)"""
+
+        def split(self, availWidth, availHeight):
+            parts, text = super().split(availWidth, availHeight), self._content[-1]
+            room = availHeight - self._H + text.wrapOn(self.canv, availWidth, availHeight)[1]
+            begins = room > 0 and text.splitOn(self.canv, availWidth, room)
+            text.keepWithNext = 0       # a heading itself only at the report's end: nothing to stay with, split like any text
+            return [self.NullActionFlowable(), *self._content] if begins else parts
+
+    least = 1e-6        # Table's splitInRow, the least that a split leaves: with 1, a rest 0.9 points over a page is an error
+
     def _card(lines_html: list, *, border, accent, fill):
         """One or more already-inline-formatted lines rendered as a
         single bordered, tinted card with a coloured left accent bar --
@@ -720,7 +806,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         para = prose("<br/>\n".join(lines_html), card_text, content_width - 28)
         room = PAGE_H - 2 * MARGIN - 18                         # a page's, less the card's padding
         tbl = Table([[para]], colWidths=[content_width - 6],
-                    splitInRow=int(para.wrap(content_width - 28, room)[1] > room))      # only where no page holds it
+                    splitInRow=least * (para.wrap(content_width - 28, room)[1] > room)) # only where no page holds it
         tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), fill),
             ("BOX", (0, 0), (-1, -1), 0.6, border),
@@ -775,6 +861,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         title=title or "Argus report",
         author="Argus (coding-app)",
         subject=f"Research report: {title or 'report'}",
+        keepTogetherClass=_WithItsText,
     )
     text_frame = Frame(
         MARGIN, MARGIN, content_width, PAGE_H - 2 * MARGIN,
@@ -804,12 +891,18 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         ):
             grid.pop(1)
         room = cell_room(grid) if found else 0
-        rows = [[prose(md_inline_to_rl(c), body, room) for c in row] for row in grid]
-        tbl = Table(rows, hAlign="LEFT", colWidths=None)
+        rows = [[prose(md_inline_to_rl(c, "#FBF7EE"), table_head, room) for c in grid[0]],
+                *([prose(md_inline_to_rl(c), body, room) for c in row] for row in grid[1:])]
+        # Columns too wide for the page are scaled down together with their padding (14), and one narrower than that is
+        # an error: then only what the padding leaves is shared out.
+        words = [max(row[k].minWidth() for row in rows if k < len(row)) for k in range(max(map(len, rows)))]
+        widths = None
+        if (min(words) + 14) * content_width <= 14 * (sum(words) + 14 * len(words)):
+            shares = [max(width, 1) for width in words]                             # an empty column needs some too
+            widths = [14 + share * (content_width - 14 * len(words)) / sum(shares) for share in shares]
+        tbl = Table(rows, hAlign="LEFT", colWidths=widths)
         tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), ACCENT),
-            ("TEXTCOLOR", (0, 0), (-1, 0), PAPER),
-            ("FONTNAME", (0, 0), (-1, 0), fonts["body_bold"]),
             ("FONTNAME", (0, 1), (-1, -1), fonts["body"]),
             ("FONTSIZE", (0, 0), (-1, -1), 9.3),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
@@ -820,6 +913,10 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [PAPER, PAPER_EDGE]),
             *([("VALIGN", (0, 0), (-1, -1), "MIDDLE")] if any(map(PLACEHOLDER.search, table_buf)) else []),
         ]))
+        tbl.wrap(content_width, PAGE_H)
+        if max(tbl._rowHeights) > PAGE_H - 2 * MARGIN:          # no page holds that row: it goes on over the next
+            tbl.splitInRow = least
+            tbl.setStyle([("VALIGN", (0, 0), (-1, -1), "TOP")])
         return [tbl, Spacer(1, 8)]
 
     def _is_quote_line(s: str) -> bool:
@@ -891,6 +988,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
                 seen_h1 = True
             else:
                 flow.append(prose(esc(text), h1))
+                flow[-1].keepWithNext = 1       # not the title: one longer than its page goes on over the next
                 flow.append(Spacer(1, 6))
                 flow.append(HRFlowable(width="100%", thickness=0.8,
                                        color=GOLD, spaceBefore=2,
@@ -913,9 +1011,9 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         elif line.lstrip().startswith("- "):
             text = md_inline_to_rl(line.lstrip("- ").strip())
             flow.append(prose(text, bullet, content_width - bullet.leftIndent, bulletText="•"))
-        elif line.lstrip()[:2].isdigit() and line.lstrip()[2:4] == ". ":
-            text = md_inline_to_rl(line.strip())
-            flow.append(prose(text, bullet, content_width - bullet.leftIndent, bulletText="•"))
+        elif m := re.fullmatch(r"\s*(\d{1,3}\.)\s+(.+)", line):
+            text = md_inline_to_rl(m[2])
+            flow.append(prose(text, numbered, content_width - numbered.leftIndent, bulletText=m[1]))
         elif line.strip() == "---":
             flow.append(HRFlowable(width="55%", thickness=0.6,
                                    color=GOLD_SOFT, spaceBefore=10,
@@ -932,9 +1030,13 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
     if in_code and code_buf:
         flow.extend(_code_card("\n".join(code_buf)))
 
+    for above, under in zip(flow, flow[1:]):        # a heading takes its rule and the blank lines under it along
+        if above.getKeepWithNext() and isinstance(under, (Spacer, HRFlowable)):
+            under.keepWithNext = 1
+
     problems = [f"formula `{tex[:80].replace('`', chr(39))}`: {problem}" for problem, tex in undrawn.items()]
     if found:
-        doc.keywords = "\n".join([_drawn(found), *problems])
+        doc.keywords = "\n".join([mark, *problems])
     doc.build(flow, **({"canvasmaker": pdf_formulas.FormulaCanvas} if found else {}))
     return problems
 

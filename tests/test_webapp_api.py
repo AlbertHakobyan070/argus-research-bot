@@ -391,6 +391,7 @@ async def test_send_that_cannot_draw_the_formulas_says_why_and_sends_the_files_a
     monkeypatch.setattr(api, "refresh_report", locked)
     body = await _json(await client.post("/api/runs/done0001/send", headers=auth(), json={"what": ["md", "pdf"]}))
     assert body["sent"] == ["report.md", "report.pdf"] and "open in another program" in body["message"]
+    assert "could not all be brought up to date" in body["message"]             # report.md may be new by then
     assert [d["data"] for d in app[api.DEPS].bot.documents] == [b"So $x^2$.\n", b"%PDF-1.4 old"]
 
 

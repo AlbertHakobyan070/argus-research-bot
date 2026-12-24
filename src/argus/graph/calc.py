@@ -33,6 +33,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from .. import llm
 from ..engines.roles import DEGRADABLE_ROLES
+from ..formulas import clip
 from .jsonx import parse_json_obj
 
 logger = logging.getLogger("argus.calc")
@@ -151,6 +152,11 @@ def evaluate(formula: str, names: dict[str, float]) -> float:
     return result
 
 
+def _unit(raw: dict) -> str:
+    unit = " ".join(str(raw.get("unit") or "").split())
+    return unit if len(unit) <= 40 else clip(unit, 39) + "…"
+
+
 def check(raw: dict, findings: dict[str, dict]) -> tuple[dict | None, str]:
     """One proposed calculation → ``(calculation, "")`` or ``(None, why it was dropped)``."""
     label = " ".join(str(raw.get("label") or "").split())[:140]
@@ -170,7 +176,7 @@ def check(raw: dict, findings: dict[str, dict]) -> tuple[dict | None, str]:
             return None, f"input {name}: value {i.get('value')!r} is not a number"
         if not math.isfinite(value):
             return None, f"input {name}: value is not finite"
-        unit = " ".join(str(i.get("unit") or "").split())[:40]
+        unit = _unit(i)
         fid = str(i.get("finding") or "").strip()
         assumption = " ".join(str(i.get("assumption") or "").split())[:200]
         if fid:
@@ -193,7 +199,7 @@ def check(raw: dict, findings: dict[str, dict]) -> tuple[dict | None, str]:
     except ValueError as e:
         return None, f"formula {formula!r}: {e}"
     return {"label": label, "formula": formula, "inputs": inputs, "result": result,
-            "unit": " ".join(str(raw.get("unit") or "").split())[:40],
+            "unit": _unit(raw),
             "note": " ".join(str(raw.get("note") or "").split())[:300]}, ""
 
 

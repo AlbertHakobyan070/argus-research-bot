@@ -126,12 +126,15 @@ def _is_formula(tex: str, kind: str) -> bool:
         return len(letters) <= 5
     if kind != "paren" and re.fullmatch(r"[A-Za-z(]\S*[-+*/|]\S*", tex) and not _PROSE.search(tex):
         words = [w for w in words if len(w) > 3]                # "YZ/e(X)", "TP/(TP+FP)": a product, a short name
-    return (not words and tex[-1] not in ",.;:/|(-+"
+    whole = tex[-1] not in ",.;:/|(-+" or re.fullmatch(r"(?=.*[A-Za-z])\|(?:[^|]*\|[^|]*\|)*[^|]*\|", tex)      # "|V|"; "5|" is a table's
+    return (not words and bool(whole)
             and not (kind == "paren" and re.fullmatch(r"(?:1[89]|20)\d\d", tex)))        # "et al. \(2018\)"
 
 
 def mask(md: str) -> tuple[str, list[Formula]]:
     """``md`` with a placeholder (``PLACEHOLDER``) for each formula, and the formulas."""
+    if PLACEHOLDER.search(md):                      # private-use characters of its own that look like one: out
+        md = re.sub(f"[{_INLINE}{_DISPLAY}{_END}]", "", md)
     if not re.search(r"[\\$]|(?:```|~~~)[ \t]*(?:math|katex|latex|tex)", md, re.I):
         return md, []
     from .graph.assemble import _code_lines         # here: the graph package imports this module
@@ -254,6 +257,8 @@ _APART = [re.compile(                                           # what stands be
     rf"| (?={_FUNCTION}|{_NAME}[_^(\[{_UP}]|d[b-df-hj-np-tv-z](?![A-Za-z]))"
     rf"|(?<!\d) (?={_LETTER}[_^{_UP}{_DOWN}]|[{_GL}](?![\w-]))|(?=[^\d\s(\[])")
     for more in (rf"(?<= )[-*](?= )|(?<! )\*(?={_FACTOR})|-(?=[\d(])|(?<=[\w)\]])\|(?=[\w(])", "[-*]")]
+_APART.append(re.compile(rf"{_APART[1].pattern}| (?=[^\s)])"))   # in a cost's brackets a blank too: "O(n^2 d)"
+_COST = re.compile(r"(?<![^\W\d_])[OΘΩ]\Z")
 _OPENS_GROUP = re.compile(r"(\(|\[(?!\d{1,3}[\],;–-])|(?:(?<=∈)|(?<=∈ ))\[|‖|∥|\|\|?) ?")                       # no citation
 _LISTED = re.compile(r" ?(?:(?:\\?\|){1,2}|[,;:‖∥]) ?")         # between a group's entries: "(z|x; θ)"
 _INDEX = re.compile(_INDEXED)
@@ -261,12 +266,12 @@ _INDEX = re.compile(_INDEXED)
 
 def _typed_end(text: str, pos: int, depth: int = 0, bars: str = "") -> int:
     """Where the formula typed in plain characters at ``pos`` ends; ``pos`` itself where there is none.
-    ``bars`` are open there: the next one of the kind closes its group."""
+    ``bars`` are open there: the next one of the kind closes its group; an "O" is a cost's bracket."""
     start = end = pos
     pos += text.startswith(("-", "−"), pos)
     while end - start < 400 and (after := _operand_end(text, pos, depth, bars)) > pos:
         end = after
-        if not (apart := _APART[depth > 0].match(text, end)):
+        if not (apart := _APART[2 if "O" in bars else depth > 0].match(text, end)):
             break
         pos = apart.end()
     return end
@@ -290,6 +295,7 @@ def _group_end(text: str, pos: int, depth: int, bars: str = "") -> int:
     if not m or depth > 3 or m[1][0] in bars:
         return pos
     close, at, bars = {"(": ")", "[": "]"}.get(m[1], m[1]), m.end(), bars + m[1][0].strip("([")
+    bars += "O" * bool(_COST.search(text, max(0, pos - 2), pos))
     while (after := _typed_end(text, at, depth + 1, bars)) > at:
         if text.startswith((close, f" {close}"), after):
             return _INDEX.match(text, text.index(close, after) + len(close)).end()
@@ -312,12 +318,12 @@ _UNIT = re.compile(r"(?:\d[\d.,]*)?(?:m[²³]|[µμ](?:[smglLMAVWFHJNT]|mol|Pa|H
 _WORDS = re.compile("[α-ωά-ώ]{3}|[\U0001d400-\U0001d7ff]{3}")    # Greek; and letters styled for a post's headline
 _NONE = "\ue003"                                                # where no formula is, nor goes on
 _STARTS = re.compile(rf"(?P<kept>{_CODE}|(?:\[[^\[\]\n]*+)?\]\([^)\n]{{0,2000}}+\)|https?://\S+|</?[A-Za-z][^<>\n]*+>)"
-                     rf"|(?<![^\W\d_]['’])(?<![\w\\./:@#&^)\]}}${_INLINE}{_DISPLAY}{_END}-])"               # Cohen's κ
+                     rf"|(?<![^\W\d_]['’])(?<![\w\u0300-\u036f\\./:@#&^)\]}}${_INLINE}{_DISPLAY}{_END}-])"  # Cohen's κ
                      r"(?=[-−]?(?:[^\W_]|[(‖∥∑∏∫√∇∂]|\|\S))", re.S)
 _GOES_ON = re.compile(rf"[\w\\^@{{${_INLINE}{_DISPLAY}]|\.\w|,\d")  # "n_gpu_layers", "x_1.py", "θ$_0$", "0,05"
 _MARKED = re.compile(r"[^\s*'’]{1,12}[*'’](?= ?[=<>≤≥≠≈∼~∝≡∈∉]|[(\[_^])")                    # "*β* = 0.4", "'β' = 2"
 _HEADLINE = re.compile("[\U0001d400-\U0001d433\U0001d5a0-\U0001d6a3]{3}")                       # 𝗛𝗼𝘄 𝘁𝗼
-_HINT = re.compile(rf"[{_GL}{_FONTS}{_UP}{_DOWN}∑∏∫√∇∂∝∈⊙⊗‖∥∞]|\|\||[A-Za-z][_^]|(?<![A-Za-z])(?:[A-Za-z]|sqrt)[(\[]")
+_HINT = re.compile(rf"[{_GL}{_FONTS}{_UP}{_DOWN}∑∏∫√∇∂∝∈⊙⊗‖∥∞]|\|\||[A-Za-z][_^]|(?<![A-Za-z])(?:(?:[A-Za-z]|sqrt)[(\[]|[A-Za-z]\*(?!\*))")
 
 
 def _typed(masked: str, found: list[Formula]) -> str:
@@ -333,13 +339,15 @@ def _typed(masked: str, found: list[Formula]) -> str:
     if not found and not any(sure for *_, sure in typed):
         return masked
 
-    def greek(texs: Iterable[str]) -> set[str]:
-        return {n.removeprefix("var") for tex in texs for n in re.findall(r"\\([A-Za-z]+)", tex)} & set(_GREEK.split())
+    def symbols_in(texs: Iterable[str]) -> set[str]:            # Greek letters, and letters with a star ("b^")
+        names = {n.removeprefix("var") for tex in texs for n in re.findall(
+            r"(?<=\\)[A-Za-z]+|(?<![A-Za-z\\_])[A-Za-z]\^(?=\{?(?:\*|\\ast|\\star))", tex)}
+        return {n for n in names if n[-1] == "^" or n in _GREEK.split()}
     taken = {run for run in typed if run[2] or _LIKELY.search(masked, run[0], run[1])}
-    symbols = greek([f.tex for f in found] + [typed[run] for run in taken])
-    while more := {run for run in typed.keys() - taken if greek([typed[run]]) & symbols}:
+    symbols = symbols_in([f.tex for f in found] + [typed[run] for run in taken])
+    while more := {run for run in typed.keys() - taken if symbols_in([typed[run]]) & symbols}:
         taken |= more
-        symbols |= greek(typed[run] for run in more)
+        symbols |= symbols_in(typed[run] for run in more)
     out, last = [], 0
     for start, end, sure in sorted(taken):
         found.append(Formula(typed[start, end, sure], False, masked[start:end]))
@@ -367,13 +375,14 @@ def _runs(text: str) -> list[tuple[int, int, bool]]:
             pos = end
             continue
         mark, line = text[end - 1], text.rfind("\n", 0, pos) + 1                        # *θ*, 'the θ'
-        end -= mark in "*'" and bool(re.compile(rf"(?<![\w\\{mark}])\{mark}(?=[^\s{mark}])").search(text, max(line, pos - 300), pos + 1))
+        end -= mark in "*'" and bool(re.compile(rf"(?<![\w\\{mark}])\{mark}(?=[^\s{mark}])").search(
+            text, max(text.rfind("\n\n", 0, pos), pos - 300), pos + 1))
         run, number = text[pos:end], re.search(r"\d ?$", text[max(0, pos - 2):pos])
         sure = bool(_SURE.search(run) or _RELATED.search(run) and _SYMBOL.search(run)
                     or "sqrt(" in run and not _CODED.search(text, max(line, pos - 40), end))
         unit = _UNIT.match(run)
         if ((sure or not number and not re.match(rf"-[A-Za-z{_GL}]", text[end:end + 2])                                  # β-VAE
-             and re.search(rf"[{_GL}]|{_LIKELY.pattern}", run)) and not _WORDS.search(run)
+             and re.search(rf"[{_GL}]|(?<![A-Za-z])[A-Za-z]\*|{_LIKELY.pattern}", run)) and not _WORDS.search(run)
                 and not _HEADLINE.search(text, max(line, pos - 40), end + 40)
                 and not (unit and (number or run[0].isdigit() or unit.end() == len(run)))):                              # 5 kΩ
             runs.append((pos, end, sure))
@@ -438,9 +447,11 @@ _NUMBERED = re.compile(rf"\\(begin|end)\{{({'|'.join(_ENV_NAMES)})\*?\}}")
 # shorthands papers define for themselves, and fonts not every renderer has
 _SPELLED_OUT = ({n: rf"\mathbb{{{n[0]}}}" for n in "E EE R RR N NN Z ZZ Q QQ C CC PP".split()}
                 | {n: rf"\operatorname{{{n}}}" for n in "Var Cov Corr KL tr diag sign softmax".split()}
-                | {"mathbbm": r"\mathbb", "mathds": r"\mathbb", "symbf": r"\boldsymbol", "symbfit": r"\boldsymbol",
+                | {"mathbbm": r"\mathbb", "mathbbmss": r"\mathbb", "mathds": r"\mathbb", "symbf": r"\boldsymbol", "symbfit": r"\boldsymbol",
                    "mbox": r"\text", "textsc": r"\text", "indep": r"\perp", "upmodels": r"\perp", "mathbfcal": r"\mathcal",
-                   "nicefrac": r"\frac", "dd": r"\mathrm{d}"})
+                   "euscr": r"\mathcal", "nicefrac": r"\frac", "dd": r"\mathrm{d}", "rightsquarrow": r"\leadsto",
+                   "operatornamewithlimits": r"\operatorname*"})
+_LETTER_NAME = re.compile(r"\\operatorname(\*?)\s*\{\s*(\\math[a-z]+\s*\{[^{}]*\})\s*\}")       # \operatorname{\mathbb{E}}: "mathbbE" in the PDF
 _CITES_IN = re.compile(r"(.*?\S)(?:\\[,;: ]|\\q?quad(?![A-Za-z])|~|\s)++((?:\[\d{1,3}\]\s*)+)")
 _COLOUR = r"\s*+(?:\[\w+\]\s*+)?\{[^{}]*\}"                     # after \color: "{red}", "[HTML]{FF0000}"
 _COLOURS = [(re.compile(command), left + "\0") for command, left in (                       # and what is left without them
@@ -450,7 +461,9 @@ _COLOURS = [(re.compile(command), left + "\0") for command, left in (           
 
 
 def _spell_out(tex: str) -> str:
-    return re.sub(r"\\([A-Za-z]+)", lambda m: _SPELLED_OUT.get(m[1], m[0]), tex)
+    tex = re.sub(r"\\([A-Za-z]+)", lambda m: _SPELLED_OUT.get(m[1], m[0]), tex)
+    tex = re.sub(r"\\overset\s*\{\s*([\^~¯])\s*\}(?=\s*\{)", lambda m: {"^": r"\hat", "~": r"\tilde", "¯": r"\bar"}[m[1]], tex)
+    return _LETTER_NAME.sub(lambda m: rf"\mathop{{{m[2]}}}" if m[1] else m[2], tex)
 
 
 def _clean(body: str) -> tuple[str, str]:
@@ -477,9 +490,23 @@ def _clean(body: str) -> tuple[str, str]:
     return re.sub(r"(?<!\\)\[\s*(\d{1,3})(?=\s*(?:[\],;]|[–—-]\s*\d))", r"[{\1}", tex), cites      # else a citation
 
 
+# a value: "\eta = 0.9", "95\%", "p < {.05}", "[0.12, 0.58]"; an index, a power or a bound of 0 or 1 is none
+_STATED = re.compile(r"(?:^|[=<>≤≥≈]|\\(?:approx|sim|leq?|geq?)(?![A-Za-z]))[\s{}]*(?:\\(?:math[a-z]+|text[a-z]*|boldsymbol|bm)(?![A-Za-z])[\s{}]*)?"
+                     r"[-−+]?(?![01](?!(?:[.,]|\{,\}|\\,)?\d|e[-+]?\d|\s*(?:\\?%|\\(?:times|cdot)\s*10)))(\.?\d+(?:(?:[.,]|\{,\}|\\,)\d+)*)")
+_INTERVAL = re.compile(r"\[([^][,]*),([^][,]*)\]")
+
+
+def stated(tex: str) -> list[str]:
+    """The values that a formula states, the ends of an interval too, but none in an index or a power ("i = 2" under a sum)."""
+    tex = re.sub(rf"[_^]\s*{_BRACES}", "", tex)
+    parts = (tex, *(end for ends in _INTERVAL.findall(tex) for end in ends))
+    return [re.sub(r"\{,\}|\\,", ",", value) for part in parts for value in _STATED.findall(part)]
+
+
 def in_cell(tex: str) -> str:
-    """``tex`` for a table cell, which a "|" would end."""
-    return re.sub(r"\|", r"\\vert ", re.sub(r"\\\|", r"\\Vert ", tex)).strip()
+    """``tex`` for a table cell, which a "|" would end: an array's column line is a dashed one there."""
+    tex = re.sub(rf"(\\begin\{{array\}}(?:\[[tcb]\])?)({_BRACES})", lambda m: m[1] + m[2].replace("|", ":"), tex)
+    return re.sub(r"\\\\|\\?\|", lambda m: {"|": r"\vert ", r"\|": r"\Vert "}.get(m[0], m[0]), tex).strip()
 
 
 _CITES = r"(?:\[\d{1,3}\][ \t]*+)+"
@@ -504,17 +531,30 @@ def _apart(masked: str, found: list[Formula]) -> str:
                       if any(_SUBSTANTIAL.search(f.tex) for f in found[int(m[2]):int(m[2]) + 1]) else m[0], masked)
 
 
+_SIGNED = re.compile(rf"{_INLINE}[0-9]{{1,6}}{_END}(?: ?(?:<<|>>|<=|>=) ?{_INLINE}[0-9]{{1,6}}{_END})+")
+
+
+def _joined(masked: str, found: list[Formula]) -> str:
+    """``mask``'s text with formulas and the signs typed between them ("$a$ << $b$") as one."""
+    def one(m: re.Match) -> str:
+        signed = re.sub(" ?([<>][<>=]) ?", lambda sign: f" {_typeset(sign[1])} ", m[0])
+        tex = unmask(signed, found, lambda f: f.tex)
+        if len(tex) > _LONGEST:                                     # no formula then
+            return m[0]
+        found.append(Formula(tex, False, unmask(m[0], found), "".join(found[int(k)].cites for k in re.findall("[0-9]+", m[0]))))
+        return f"{_INLINE}{len(found) - 1}{_END}"
+    return _SIGNED.sub(one, masked)
+
+
 def _written(md: str) -> str:
     """One pass of ``autoformat``."""
     masked, found = mask(md)
-    masked = _typed(masked, found)
+    masked = _joined(_typed(masked, found), found)
     if not found:
         return md
 
     def write(line: str, row: bool = False) -> str:
         def one(m: re.Match) -> str:
-            if int(m[1]) >= len(found):                             # the text's own private-use characters
-                return m[0]
             tex, display = found[int(m[1])].tex, m[0][0] == _DISPLAY
             if row:
                 tex = in_cell(tex)
@@ -582,10 +622,9 @@ def displayed(md: str) -> list[tuple[str, str]]:
     pieces = re.split(f"{_DISPLAY}([0-9]{{1,6}}){_END}", _apart(masked, found))      # text, index, text, …, text
     out = []
     for k in range(1, len(pieces), 2):
-        if int(pieces[k]) < len(found):                             # else the text's own private-use characters
-            raw = found[int(pieces[k])].raw
-            words = [*pieces[k - 1].split()[-20:], *raw.split(), *pieces[k + 1].split()[:12]]
-            out.append((raw, unmask(" ".join(words), found)))
+        raw = found[int(pieces[k])].raw
+        words = [*pieces[k - 1].split()[-20:], *raw.split(), *pieces[k + 1].split()[:12]]
+        out.append((raw, unmask(" ".join(words), found)))
     return out
 
 
@@ -597,18 +636,32 @@ _SIGNS = dict(zip("√∞∑∏∫∂∇∈∉∝≡≃≪≫⊂⊆∪∩⊥⊤�
 _ALIASES = {"varepsilon": "epsilon", "varphi": "phi", "vartheta": "theta", "varrho": "rho", "varsigma": "sigma",
             "ell": "l", "widehat": "hat", "widetilde": "tilde", "overline": "bar", "leq": "≤", "le": "≤",
             "leqslant": "≤", "geq": "≥", "ge": "≥", "geqslant": "≥", "neq": "≠", "ne": "≠", "pm": "±",
-            "top": "t", "intercal": "t"}
-# commands that only lay a formula out, or whose sign (/ · × ⊙ → ‖ * ′ ≈ …) is no token of a quote either
+            "top": "t", "intercal": "t", "prime": "′"}
+# the operators, each as the sign that it prints. A fraction's stands before its numerator, as in LaTeX: "a/b" is "⁄ a b"
+_OPERATORS = {name: sign for sign, names in {
+    "⁄": "frac cfrac dfrac tfrac", "/": "over", "·": "cdot", "×": "times", "÷": "div", "⋆": "ast star", "∘": "circ",
+    "⊙": "odot", "⊗": "otimes", "⊕": "oplus", "|": "mid vert lvert rvert", "‖": "Vert lVert rVert parallel",
+    "⟨": "langle", "⟩": "rangle", "⌊": "lfloor", "⌋": "rfloor", "⌈": "lceil", "⌉": "rceil", "∼": "sim", "≈": "approx", "…": "dots ldots cdots",
+    "→": "to rightarrow longrightarrow xrightarrow", "←": "leftarrow longleftarrow xleftarrow", "↔": "leftrightarrow longleftrightarrow",
+    "⇒": "Rightarrow Longrightarrow implies", "⇐": "Leftarrow Longleftarrow", "⇔": "Leftrightarrow Longleftrightarrow iff", "↦": "mapsto longmapsto",
+    "↑": "uparrow", "↓": "downarrow"}.items() for name in names.split()}
+OPERATORS = "".join(dict.fromkeys(_OPERATORS.values()))
+_TYPED = str.maketrans({"⋅": "·", "∙": "·", "°": "∘", "∥": "‖", "∣": "|", "∗": "⋆", "⋯": "…", "⟶": "→", "⟹": "⇒", "⟺": "⇔", "⟼": "↦"})
+_STOPS = r"-−+=<>≤≥≠≈∼,;:|/·×⋅÷\s"
+_TERM = rf"(?:[^{_STOPS}(){{}}\[\]]|{_BRACES}|{_GROUP}|\[[^\[\]\n]*\])++(?![ ]?/[⁰¹²³⁴-⁹])"
+_SLASH = re.compile(rf"((?<![⁰¹²³⁴-⁹])[⁰¹²³⁴-⁹]++(?=/[⁰¹²³⁴-⁹])|(?<![^{_STOPS}({{\[])(?:{_TERM}[ ]?/[ ]?)*{_TERM})"
+                    r"[ ]?(?:/|\\over(?![A-Za-z]))")                      # a numerator typed before its sign: "a/b/c" is (a/b)/c
+# commands that only lay a formula out
 _LAYOUT = re.compile(r"(?:left|right|middle|[bB]igg?[lrm]?|(?:display|text|script)style|math[a-z]+|boldsymbol|bm|text[a-z]*"
-                     r"|rm|bf|it|cal|[hm]box|operatorname|[dt]?frac|over|(?:over|under)set|stackrel|boxed"
-                     r"|cdot|times|div|ast|star|circ|prime|o(?:dot|times|plus)|q?quad|mid|parallel|[lr]?[vV]ert"
-                     r"|[lr](?:angle|brace|brack|floor|ceil)|x?(?:[lL]ong)?(?:[lL]eft|[rR]ight|[uU]p|[dD]own){1,2}arrow"
-                     r"|to|mapsto|sim|approx|[lc]?dots|(?:no)?limits)")
+                     r"|rm|bf|it|cal|[hm]box|operatorname|(?:over|under)set|stackrel|boxed|q?quad|[lr]brac[ek]|(?:no)?limits)")
 _SCRIPTS = re.compile("[\u00b2\u00b3\u00b9\u2070-\u209c\u1d2c-\u1d6a]+")                                # x² θ₀ n⁻¹ Aᵀ xᵢ
 _LETTERS = re.compile(f"[{''.join(_SIGNS)}\u00b5\u0370-\u03ff\u2100-\u214f\U0001d400-\U0001d7ff]")        # signs, Greek, 𝔼
 
 
 _BRACED = re.compile(rf"\\(?:under|over)brace\s*+({_BRACES})(?:\s*+[_^]\s*+(?:\\[A-Za-z]++\s*+)?(?:{_BRACES}|\w))?")
+
+
+_NAMED = _ALIASES | _OPERATORS
 
 
 def unlabelled(text: str) -> str:
@@ -627,10 +680,16 @@ def _spelled(m: re.Match) -> str:
 
 
 def fold(text: str) -> str:
-    """``text`` with its formulas in one spelling, whether typed in LaTeX or in Unicode:
-    letters and signs by their LaTeX names, layout commands and equation numbers out."""
+    """``text`` with its formulas in one spelling, whether typed in LaTeX or in Unicode: letters and signs by their
+    LaTeX names, operators as the signs they print (``OPERATORS``), layout commands and equation numbers out."""
     text = re.sub(r"\\(?:tag\*?|label|begin|end)\{[^{}]*\}", " ", _spell_out(text))
-    text = re.sub(r"\\([A-Za-z]+)", lambda m: " " if _LAYOUT.fullmatch(m[1]) else f" {_ALIASES.get(m[1], m[1])} ", text)
+    for _ in range(3):                                          # "a/b/c": the inner one in the next round
+        if text == (text := _SLASH.sub(r" ⁄ \1 ", text)):
+            break
+    text = re.sub(r"\^\s*(?:\*|\{\s*\*\s*\})", " ⋆ ", text.replace(r"\|", "‖").replace("||", "‖"))
+    text = re.sub(r"([.·⋅])(?: ?\1){2}", "…", text)
+    text = re.sub(r"(?m)^[^\\$\n]+$", lambda m: re.sub(r"(?<=\s)~(?=\s)", "∼", m[0]), text).translate(_TYPED)      # LaTeX's "~" is a space
+    text = re.sub(r"\\([A-Za-z]+)", lambda m: " " if _LAYOUT.fullmatch(m[1]) else f" {_NAMED.get(m[1], m[1])} ", text)
     text = re.sub(rf"(\w)([{''.join(_MARKS)}])", lambda m: f" {_MARKS[m[2]]} {m[1]}", text)
     text = _SCRIPTS.sub(lambda m: f" {unicodedata.normalize('NFKC', m[0])} ", text)
     return _LETTERS.sub(_spelled, text)
@@ -642,7 +701,7 @@ _ALIKE = {name: sign for sign, names in {
     r"\to": "rightarrow", r"\frac": "dfrac tfrac", r"\dots": "ldots cdots", r"\top": "intercal", "*": "ast star", "'": "prime"
 }.items() for name in names.split()}
 _SIZES = re.compile(r"\\(?:left|right)\.|\\(?:left|right|middle|[bB]igg?[lrm]?|(?:display|text|script)style|(?:no)?limits|nonumber)"
-                    r"(?![A-Za-z])|\\(?:begin|end|tag\*?|label)\{[^{}]*\}(?:\{[lcr| ]*\})?|\\\\(?:\[[^\]]*\])?|\\[,;:!> ]|[&~]")
+                    r"(?![A-Za-z])|\\(?:begin|end|tag\*?|label)\{[^{}]*\}(?:\{[lcr|: ]*\})?|\\\\(?:\[[^\]]*\])?|\\[,;:!> ]|[&~]")
 _EDGE = r"(?:[-+=<>≤≥≠,;:.]|\\(?:leq|geq|neq|equiv|approx|sim|simeq|propto|to|in|coloneqq|triangleq|pm)(?![A-Za-z]))"
 _JOINT = re.compile(r"\\q?quad(?![A-Za-z])|\\(?:text|mathrm|mbox)\{\s*(?:where|and|with|for|if|when|or|such that)(?![A-Za-z])[^{}]*\}"
                     rf"|\\\\(?:\[[^\]]*\])?(?![\s&]*{_EDGE})")      # a line that begins with a sign goes on with the last one
@@ -662,4 +721,4 @@ def stands_in(part: str, tex: str) -> bool:
     return bool(re.search(rf"(?:^|{_EDGE} ){re.escape(_laid_out(part))}(?: {_EDGE}|$)", _laid_out(tex)))
 
 
-__all__ = ["Formula", "PLACEHOLDER", "SIGNS", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "stands_in", "unlabelled", "unmask"]
+__all__ = ["Formula", "OPERATORS", "PLACEHOLDER", "SIGNS", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "stands_in", "stated", "unlabelled", "unmask"]

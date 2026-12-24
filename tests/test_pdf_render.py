@@ -26,13 +26,18 @@ behave correctly in isolation.
 """
 from __future__ import annotations
 
+import ctypes
 import re
+from collections import namedtuple
 from pathlib import Path
+from time import perf_counter
 
 import pypdf
 import pytest
 import reportlab.platypus
 
+from argus.graph.assemble import build_sources_block
+from argus.graph.nodes import _integrity
 from argus.tools import _register_report_fonts, _strip_emoji, markdown_to_pdf
 from helpers import make_run_config
 
@@ -300,6 +305,17 @@ def test_formulas_are_drawn_and_their_latex_stays_searchable(tmp_path):
         assert formula in text, formula
 
 
+def test_a_quotation_mark_between_two_formulas_loses_neither(tmp_path):
+    text, problems = _read("The rates \"$\\alpha$\"/\"$\\beta$\" and '$\\gamma$''$\\delta$' differ.", tmp_path / "r.pdf")
+    assert problems == [] and "The rates \"$\\alpha$\"/\"$\\beta$\" and '$\\gamma$''$\\delta$' differ." in text
+
+
+def test_a_long_run_of_brackets_does_not_hold_up_the_pdf(tmp_path):
+    started = perf_counter()
+    text, problems = _read(f"{'(' * 30_000} is no formula, $x_1$ is one.", tmp_path / "r.pdf")
+    assert perf_counter() - started < 6 and problems == [] and "( is no formula, $x_1$ is one." in text
+
+
 def test_a_formula_in_a_line_opens_no_address(tmp_path, monkeypatch):
     """What a paragraph may open differs between ReportLab's versions: 5.0 refuses even ``data:``."""
     reportlab.lib.utils.open_for_read(__file__).close()     # up to 5.0 the first call sets the function anew
@@ -356,6 +372,15 @@ def test_lines_of_tall_formulas_keep_apart_over_page_breaks(tmp_path, monkeypatc
         assert beside or y2 + height2 <= y + 0.01, (tex, tex2, y, y2 + height2)
     for x, y, width, height, tex in boxes:
         assert MARGIN - 0.5 <= y % PAGE_HEIGHT and y % PAGE_HEIGHT + height <= PAGE_HEIGHT - MARGIN + 0.5, (y, height, tex)
+
+
+@pytest.mark.parametrize("above, formula", [("x", r"\sqrt{\frac{p(1-p)}{b}}"), (r"\sqrt{\frac{p(1-p)}{b}}", "x")], ids=["tall", "small"])
+def test_a_line_that_starts_with_a_formula_is_as_high_as_one_that_has_it_later(above, formula, tmp_path, monkeypatch):
+    boxes = _drawings("\n\n".join(f"${above}$ {'word ' * n}${formula}$ ends it." for n in range(14, 24)), tmp_path, monkeypatch)
+    lines = [(x, y - y2) for (_, y, *_), (x, y2, *_) in zip(boxes[::2], boxes[1::2], strict=True)]
+    first = next(n for n, (x, _) in enumerate(lines) if x < MARGIN + 1)
+    later = next(step for x, step in lines[first:] if x > MARGIN + 9)           # with a word before it in the second line
+    assert lines[first][1] == pytest.approx(later, abs=0.01)
 
 
 @pytest.mark.parametrize("line", [r"A bound $\frac{\frac{a}{b}}{\frac{c}{d}}$ holds.", "Words of a long quotation."], ids=["formulas", "words"])
@@ -472,6 +497,27 @@ def test_a_report_without_formulas_needs_no_formula_engine(tmp_path, monkeypatch
         markdown_to_pdf("So $x^2$ holds.\n", str(tmp_path / "maths.pdf"), title="Maths")
 
 
+def test_a_sign_outside_a_formula_is_no_empty_box(tmp_path, monkeypatch):
+    """The text's font has few of them: the others come from another font, or are drawn as a formula."""
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    from argus import pdf_formulas
+    boxes, split = [], TTFont.splitString
+
+    def spy(self, text, *args, **kwargs):
+        boxes.extend((self.fontName, sign) for sign in text if ord(sign) not in self.face.charToGlyph)
+        return split(self, text, *args, **kwargs)
+
+    monkeypatch.setattr(TTFont, "splitString", spy)
+    monkeypatch.setattr(pdf_formulas.Drawn, "latex", lambda *_: None)          # the invisible text over a formula
+    md = ("# A β-VAE\n\nThen E→p 0, with ⊙ the product, **≈ 5 %** of a β-VAE's θ̃ and `β`,\nso a ⇒ b.\n\n> The σ-field\n\n"
+          "| ⊙ | size |\n|---|---|\n| λ | noise ∼ signal |\n\n```\nα → β\n```\n")
+    drawn = _drawings(md, tmp_path, monkeypatch)
+    text = " ".join("".join(page.extract_text() for page in pypdf.PdfReader(tmp_path / "r.pdf").pages).split())
+    assert boxes == [] and "Then E→p 0, with" in text and "≈ 5 % of a β-VAE's θ̃ and" in text
+    assert [tex for *_, tex in drawn] == [r"\odot", "⇒", r"\odot", r"\sim"] and min(width for _, _, width, *_ in drawn) > 3
+
+
 def test_report_builder_records_a_formula_the_pdf_could_not_draw(tmp_path, monkeypatch):
     import types
 
@@ -484,3 +530,265 @@ def test_report_builder_records_a_formula_the_pdf_could_not_draw(tmp_path, monke
     [error] = out["errors"]
     assert error.startswith("[r1] pdf: formula ") and "nosuchcommand" in error
     assert error in Path(out["report_paths"]["md"]).read_text(encoding="utf-8"), "and the report says so"
+
+
+# ---------------------------------------------------------------------------
+# Layout: the line above the title, table headers, links, numbered items, headings at a page's foot
+# ---------------------------------------------------------------------------
+
+PAPER, INK, OXBLOOD = (251, 247, 238), (42, 36, 32), (110, 42, 52)
+Run = namedtuple("Run", "page x y font colour text")            # y: the baseline, up from the page's foot
+
+
+def _printed(md: str, tmp_path) -> list[Run]:
+    """Every run of text as the PDF prints it."""
+    pdfium = pytest.importorskip("pypdfium2")
+    assert markdown_to_pdf(md, str(tmp_path / "r.pdf"), title="t") == []
+    runs = []
+    for number, page in enumerate(pdfium.PdfDocument(tmp_path / "r.pdf")):
+        for run in page.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_TEXT], textpage=page.get_textpage()):
+            colour, at = [ctypes.c_uint() for _ in "rgba"], run.get_matrix()
+            pdfium.raw.FPDFPageObj_GetFillColor(run, *colour)
+            runs.append(Run(number, round(at.e, 1), round(at.f, 1), run.get_font().get_base_name().split("+")[-1],
+                            tuple(c.value for c in colour[:3]), run.extract()))
+    return runs
+
+
+def _links(path) -> list[str]:
+    """The addresses that a click in the PDF opens."""
+    return [note.get_object()["/A"]["/URI"] for page in pypdf.PdfReader(path).pages for note in page.get("/Annots", [])]
+
+
+def test_the_line_above_the_title_keeps_its_words_apart(tmp_path):
+    pdfium = pytest.importorskip("pypdfium2")
+    markdown_to_pdf("# Title\n", str(tmp_path / "r.pdf"), title="t")
+    page = pdfium.PdfDocument(tmp_path / "r.pdf")[0].get_textpage()
+    letters = [(sign, page.get_charbox(n, loose=True)) for n, sign in enumerate(page.get_text_range()) if sign.isalpha()]
+    assert "".join(sign for sign, _ in letters) == "ARGUSRESEARCHDOSSIERTitle"
+    gaps = [after[0] - before[2] for (_, before), (_, after) in zip(letters[:20], letters[1:20])]
+    words = [gaps.pop(12), gaps.pop(4)]                         # after ARGUS RESEARCH, after ARGUS
+    assert min(words) > 2 * max(gaps) > 0, (words, gaps)
+
+
+def test_a_tables_header_is_bold_and_paper_coloured_all_through(tmp_path):
+    runs = _printed("| Method [1] | [Site](https://a.org) | **Score** of $x^2$ |\n|---|---|---|\n"
+                    "| plain [2] | [docs](https://b.org) | more |\n", tmp_path)
+    [below] = [run.y for run in runs if run.text.strip() == "plain"]
+    header, row = ([run for run in runs if (run.y > below + 9) == above] for above in (True, False))
+    assert {(run.font, run.colour) for run in header} == {("CrimsonText-Bold", PAPER)}
+    assert "".join(run.text for run in header).replace(" ", "") == "Method[1]SiteScoreof$x^2$"
+    assert {(run.text.strip(), run.font, run.colour) for run in row} == {
+        ("plain", "CrimsonText-Regular", INK), ("[2]", "CrimsonText-Bold", OXBLOOD),
+        ("docs", "CrimsonText-Regular", OXBLOOD), ("more", "CrimsonText-Regular", INK)}
+
+
+def test_a_table_of_many_columns_is_written(tmp_path):
+    """Scaled down with the others, a column of single signs would be narrower than its own padding: no PDF."""
+    names = ("# Configuration Recommendation Implementation Authentication Documentation Interoperability Observability"
+             " Maintainability Compatibility").split()
+    for more in ("", " |"):                         # and with an empty column
+        printed, _ = _read(f"| {' | '.join(names)} |{more}\n|{'---|' * 10}\n| 1 |{' Yes |' * 9}\n", tmp_path / "r.pdf")
+        assert "".join(printed.split()) == "".join(names) + "1" + "Yes" * 9
+
+
+@pytest.mark.parametrize("cell", ["Short", "On $x^2$"], ids=["text", "formula"])
+def test_a_table_row_taller_than_a_page_goes_on_over_the_next(cell, tmp_path):
+    """No page holds it: no PDF. A link's title is shorter than its raw text was, its column narrower and its row higher."""
+    address, words = "https://a.org/" + "x" * 90, [f"word{n}" for n in range(250)]
+    printed, _ = _read(f"| Name | Page | Use |\n|---|---|---|\n| {cell} | {address} | {' '.join(words)} [guide](https://b.org/1) |\n"
+                       "| Last | row | here |\n", tmp_path / "r.pdf")
+    text = printed.replace(" ", "")                 # in so narrow a column words are broken as well
+    assert text == f"NamePageUse{cell}{address}{''.join(words)}guideLastrowhere".replace(" ", "")
+    assert set(_links(tmp_path / "r.pdf")) == {"https://b.org/1"}
+
+
+def _with_formulas(words, many, separator=" "):
+    """Numbered words, the first ``many`` of forty with a formula that is higher than a line."""
+    return separator.join(f"w{n}" + r" $\frac{\frac{a}{b}}{\frac{c}{d}}$" * (n % 40 < many) for n in range(words))
+
+
+@pytest.mark.parametrize("before, block", [
+    (0, f"| A | B |\n|---|---|\n| x | {_with_formulas(336, 2)} |"),
+    (0, f"> {_with_formulas(650, 1)}"),
+    (16, f"| A | B |\n|---|---|\n| x | {_with_formulas(449, 3)} |"),
+    (18, "> " + _with_formulas(56, 1, "\n> ")),
+], ids=["row", "quote", "rest_of_a_row", "rest_of_a_quote"])
+def test_tall_formulas_in_what_no_page_holds(before, block, tmp_path):
+    """No PDF: the cell's paragraph was split for another width than it was wrapped for ("row", "quote"), or its rest was
+    higher than the next page by less than a point."""
+    printed, problems = _read("Text.\n\n" * before + block + "\n\nEnd.\n", tmp_path / "r.pdf")
+    words = re.findall(r"w\d+", printed)
+    assert problems == [] and printed.endswith("End.") and words == [f"w{n}" for n in range(len(words))]
+    assert len(words) == len(re.findall(r"w\d+", block))
+
+
+def test_the_words_of_a_tables_header_stay_whole_beside_a_wide_formula(tmp_path):
+    """Bold is wider than the text of the rows: the formula's column has to leave room for it."""
+    words = ["Interpretability", "Generalisability", "Reproducibility", "Recommendation"]
+    formula = r"$\sum_{i=1}^{n} \left(x_i - \bar{x}\right)^2 + \sum_{j=1}^{m} \left(y_j - \bar{y}\right)^2 + \lambda \beta^2$"
+    runs = _printed(f"| {' | '.join(words)} | Formula |\n|{'---|' * 5}\n| {'a | ' * 4}{formula} |\n", tmp_path)
+    assert {run.text.strip() for run in runs} >= {*words, "Formula"}
+
+
+@pytest.mark.parametrize("md, text, addresses", [
+    ("Read **[the docs](https://a.org/1)**, [more](https://a.org/2) and [3].", "Read the docs, more and [3].",
+     ["https://a.org/1", "https://a.org/2"]),
+    ("See [**Bold** and `code`](https://a.org/1), **[more *of* $x^2$](https://a.org/2)**.", "See Bold and code, more of $x^2$.",
+     ["https://a.org/1", "https://a.org/2"]),
+    ("[1] [one](https://a.org/1)[two](https://a.org/wiki/Two_(sets)) (three)", "[1] onetwo (three)",
+     ["https://a.org/1", "https://a.org/wiki/Two_(sets)"]),
+    ("In 2024[3](https://a.org/1) and 2025 [[4]](https://a.org/2).", "In 2024[3] and 2025 [4].", ["https://a.org/1", "https://a.org/2"]),
+    ("- [Docs](https://a.org/1 \"Docs page\") say it (see below)", "• Docs say it (see below)", ["https://a.org/1"]),
+    ("1. [One](https://a.org/1) and [two](https://a.org/2) (both)", "1. One and two (both)", ["https://a.org/1", "https://a.org/2"]),
+    ("* [A* search](https://a.org/1) with `g*h` or `a**b`, `c**d`.", "* A* search with g*h or a**b, c**d.", ["https://a.org/1"]),
+    ("> [card](https://a.org/1)\n\n1. [item](https://a.org/2)\n\n| [cell](https://a.org/3) |\n|---|\n| x |", "card 1. item cell x",
+     ["https://a.org/1", "https://a.org/2", "https://a.org/3"]),
+    ("A [trap](javascript:alert(1)), [mine](file:///C:/x.md) (stays).", "A [trap](javascript:alert(1)), [mine](file:///C:/x.md) (stays).", []),
+    ("A sign \ue0047\ue005 of the source's own.", "A sign 7 of the source's own.", []),
+    (r"See [**$x^2$**](https://a.org/1), [T](https://a.org/w_(y)/$z$) and `\[c\]`.", r"See $x^2$ (https://a.org/1), T and \[c\].",
+     ["https://a.org/1", "https://a.org/w_(y)/$z$"]),
+    (r"Code `[a](https://a.org)`, \[b\](https://a.org), ![c](https://a.org).",
+     "Code [a](https://a.org), [b](https://a.org), ![c](https://a.org).", []),
+])
+def test_a_link_shows_its_title_and_opens_its_address(md, text, addresses, tmp_path):
+    printed, problems = _read(md + "\n", tmp_path / "r.pdf")
+    assert problems == [] and printed.replace(" ", "").replace("\x7f", "•") == text.replace(" ", "")     # as pypdf reads the bullet
+    assert _links(tmp_path / "r.pdf") == addresses
+
+
+@pytest.mark.parametrize("title, address, text, opened", [
+    ("A title", "https://a.org/x?y=1&copy=2", "A title", "https://a.org/x?y=1&copy=2"),
+    ("Bias", "https://a.org/wiki/Bias_(statistics)", "Bias", "https://a.org/wiki/Bias_(statistics)"),
+    ("Bias", "https://a.org/wiki/Bias_(statistics))", "Bias", "https://a.org/wiki/Bias_(statistics)"),   # as verify_citations leaves it
+    ("Nested", "https://a.org/w_(x_(y))", "Nested", "https://a.org/w_(x_(y))"),
+    ("Odd", "https://a.org/b(c", "Odd", "https://a.org/b(c"),
+    ("Square", "https://a.org/x[1]?y[]=2", "Square", "https://a.org/x[1]?y[]=2"),
+    ("Signs", "https://a.org/Straße\"q\"<i>", "Signs", "https://a.org/Stra%C3%9Fe%22q%22%3Ci%3E"),
+    ("Escaped", "https://a.org/a%20b%2Fc", "Escaped", "https://a.org/a%20b%2Fc"),
+    ("[1606.05908] Tutorial [2024]", "https://a.org/1", "[1606.05908] Tutorial [2024]", "https://a.org/1"),
+    ("Cut short [Updated 20", "https://a.org/1", "Cut short [Updated 20", "https://a.org/1"),
+    ("⚠ An odd] sign", "https://a.org/1", "An odd] sign", "https://a.org/1"),
+    ("A* and D* <b>x</b> & `y` _z_ [3]", "https://a.org/1", "A* and D* <b>x</b> & `y` _z_ [3]", "https://a.org/1"),
+    ("What works\n\n   – and [why\n not]", "https://a.org/1", "What works – and [why not]", "https://a.org/1"),
+    ("On $L_p$ norms", "https://a.org/x_(y)?p=$x$&q=$y$", "On $L_p$ norms", "https://a.org/x_(y)?p=$x$&q=$y$"),
+    ("Mine](https://b.org/2) [yours", "https://a.org/1", "Mine](https://b.org/2) [yours", "https://a.org/1"),
+    ("My notes", "file:///C:/My Files/notes (1) new.md", "My notes", None),
+    ("Բարեւ", "https://a.org/1", "(https://a.org/1)", "https://a.org/1"),        # letters that no font here has
+    ("\u05e2\u05d1\u05e8\u05d9\u05ea", "https://a.org/1", "(https://a.org/1)", "https://a.org/1"),   # Hebrew would run from left to right
+    ("The β-VAE and ℓ1 norms", "https://a.org/1", "The β-VAE and $\\ell$1 norms", "https://a.org/1"),
+    ("ℓ1", "https://a.org/1", "$\\ell$1 (https://a.org/1)", "https://a.org/1"),              # drawn: nothing to click
+])
+def test_a_source_shows_its_title_and_opens_its_address(title, address, text, opened, tmp_path):
+    md = f"## Sources\n\n1. [First](https://f.org)\n2. [{title}]({address})\n3. [Last](https://l.org)\n\n---\n_Made (by Argus)_\n"
+    printed, problems = _read(md, tmp_path / "r.pdf")
+    printed = re.sub("[\0 Ա-և\u05d0-\u05ea]", "", printed)      # empty boxes read back as nothing or as the letters, depending on ReportLab
+    assert problems == [] and printed == f"Sources1.First2.{text}3.LastMade(byArgus)".replace(" ", "")
+    assert _links(tmp_path / "r.pdf") == ["https://f.org", *filter(None, [opened]), "https://l.org"]
+
+
+@pytest.mark.parametrize("title, address, text", [
+    ("A page", "https://en.wikipedia.org/wiki/Bias_(statistics)", "A page"),
+    ("A page", "https://www.thelancet.com/article/PIIS0140-6736(20)30183-5/fulltext", "A page"),
+    ("A page", "https://a.org/a_(b)_(c)/d?e=(f)#g", "A page"),
+    ("A page", "https://a.org/x_(y)?p=$x$&q=$y$", "A page"),
+    ("A page", "https://a.org/a)", "A page"),
+    ("Tool [![Build](https://b.org/i.svg)](https://c.org/t)", "https://a.org/1", "Tool ![Build](https://c.org/t)"),
+], ids=["end", "middle", "several", "formula", "unpaired", "links_in_a_title"])
+def test_a_source_opens_the_page_that_was_fetched(title, address, text, tmp_path):
+    """Through the passes before the PDF: ``verify_citations`` repeats behind an address what follows its first ")"."""
+    fetched = [{"title": "First", "url": "https://f.org/1"}, {"title": title, "url": address}, {"title": "Last", "url": "https://l.org/3"}]
+    body = "Text [1][2][3].\n"
+    printed, _ = _read(_integrity(body + build_sources_block(body, fetched), fetched), tmp_path / "r.pdf")
+    assert _links(tmp_path / "r.pdf") == [page["url"] for page in fetched]
+    assert printed.replace(" ", "").endswith(f"Sources1.First2.{text}3.Last".replace(" ", ""))
+
+
+@pytest.mark.parametrize("md, text, addresses", [
+    ("## Sources\n\n1. [A](https://a.org/1) (2024)\n2. [B](https://b.org/2), by C (2025)\n3. [D](https://d.org/3)\n",
+     "Sources 1. A (2024) 2. B, by C (2025) 3. D", ["https://a.org/1", "https://b.org/2", "https://d.org/3"]),
+    ("## Sources\n\n1. [*A*](https://a.org/1)\n\n---\n1. [*B*](https://b.org/2)\n\n## Next\n\n1. [*C*](https://c.org/3)\n",
+     "Sources 1. *A* 1. B Next 1. C", ["https://a.org/1", "https://b.org/2", "https://c.org/3"]),
+    ("## Sources\n\n1. [*A*](https://a.org/1)\n\n## Next\n\n1. [*B*](https://b.org/2)\n", "Sources 1. *A* Next 1. B",
+     ["https://a.org/1", "https://b.org/2"]),
+    ("## Sources\n\n1. [A](https://a.org/1)\n- [B](https://b.org/2)\n\n### More\n\nIn [C](https://c.org/3)\n", "Sources 1. A • B More In C",
+     ["https://a.org/1", "https://b.org/2", "https://c.org/3"]),
+    ("```\npip\n\n## Sources\n\n1. [A](https://a.org/1)\n", "pip ## Sources 1. [A](https://a.org/1)", []),
+    ("## Sources\n\n1. [A](https://a.org/1)\n\n```\n1. [B](https://b.org/2)\n```\n", "Sources 1. A 1. [B](https://b.org/2)", ["https://a.org/1"]),
+    ("## Sources\n\n1. [⚠ ★](https://a.org/1)\n2. [$x^2$](https://b.org/2)\n\n---\nSee [$\\beta$-VAE](https://c.org/3).\n",
+     "Sources 1. (https://a.org/1) 2. $x^2$ (https://b.org/2) See $\\beta$-VAE (https://c.org/3).",
+     ["https://a.org/1", "https://b.org/2", "https://c.org/3"]),
+], ids=["text_behind", "rule", "next_section", "other_lines", "open_code", "code", "no_letters"])
+def test_nothing_in_or_around_a_source_list_is_lost(md, text, addresses, tmp_path):
+    printed, _ = _read(md, tmp_path / "r.pdf")
+    assert printed.replace(" ", "").replace("\x7f", "•") == text.replace(" ", "")
+    assert _links(tmp_path / "r.pdf") == addresses
+
+
+def test_numbered_items_look_alike_whatever_their_number(tmp_path):
+    numbers = [f"{n}." for n in (1, 2, 9, 10, 11, 54)]
+    runs = _printed("\n".join(f"{n} Item " + "goes on over the line " * 6 + "$x^2$" * (n == "10.") for n in numbers), tmp_path)
+    marks = [run for run in runs if run.text.strip() in numbers]
+    assert [run.text.strip() for run in marks] == numbers
+    assert {(run.font, run.colour) for run in runs} == {("CrimsonText-Regular", INK)}, "and no bullet"
+    texts = {run.x for run in runs if run.text.startswith(("Item", "goes", "on", "over", "the", "line"))}
+    assert len({run.x for run in marks}) == len(texts) == 1, "every line of the text hangs beside the numbers"
+
+
+def test_a_year_at_the_start_of_a_line_is_no_items_number(tmp_path):
+    runs = _printed("100. Item\n2026. A good year.\n", tmp_path)
+    assert [(run.text.strip(), run.x > MARGIN + 1) for run in runs] == [("100.", True), ("Item", True), ("2026. A good year.", False)]
+
+
+def test_a_formula_in_a_numbered_item_is_drawn_in_the_text_column(tmp_path, monkeypatch):
+    wide = r"\underbrace{" + "x" * 300 + "}_{n}"
+    [(x, _, width, _, tex)] = _drawings(f"12. ${wide}$\n", tmp_path, monkeypatch)
+    assert tex == wide and x > MARGIN and x + width <= PAGE_WIDTH - MARGIN + 0.5
+
+
+_UNDER_A_HEADING = {
+    "words": "Text {n}. " + "Words of the text. " * 30,
+    "bullets": "- Text {n}. " + "Words. " * 40 + "\n- More.",
+    "numbers": "1. Text {n}. " + "Words. " * 40 + "\n2. More.",
+    "table": "| Text {n}. | b |\n|---|---|\n" + "| words | more |\n" * 6,
+    "quote": "> Text {n}. Words.\n" + "> More.\n" * 4,
+    "code": "```\nText {n}.\n" + "x = 1\n" * 4 + "```",
+    "equation": r"$$\frac{{\text{{Text {n}.}}}}{{\frac{{a}}{{b}}}}$$ [1]",
+}
+
+
+@pytest.mark.parametrize("under", _UNDER_A_HEADING.values(), ids=_UNDER_A_HEADING)
+def test_a_heading_stands_on_the_page_where_its_text_begins(under, tmp_path):
+    headings = ["## Heading {n}.", "### Heading {n}.", "#### Heading {n}.", "# Heading {n}.", "## Over\n\n### Heading {n}.", "### Over\n## Heading {n}."]
+    md = "\n\n".join("\n\n".join([headings[n % 6], under, *["Filler."] * (n * 5 % 7)]).replace("{n}", str(n)).replace("{{", "{").replace("}}", "}")
+                     for n in range(90))
+    markdown_to_pdf(f"# Title\n\n{md}\n", str(tmp_path / "r.pdf"), title="t")
+    pages = [" ".join(page.extract_text().split()) for page in pypdf.PdfReader(tmp_path / "r.pdf").pages]
+    where = {(kind, n): [k for k, page in enumerate(pages) if f"{kind} {n}." in page] for kind in ("Heading", "Text") for n in range(90)}
+    assert len(pages) > 10 and [n for n in range(90) if where["Heading", n] != where["Text", n]] == []
+    assert [k for k, page in enumerate(pages) if page.endswith("Over")] == [], "nor the first of two headings"
+
+
+@pytest.mark.parametrize("under, start", [
+    ("Word " * 1500, "Word Word"), ("| a | b |\n|---|---|\n" + "| cell | cell |\n" * 60, "a b cell cell"), ("> Line.\n" * 120, "Line. Line."),
+], ids=["words", "table", "quote"])
+def test_a_long_text_begins_under_its_heading_where_it_can(under, start, tmp_path):
+    """Not on the next page, with a gap above it: the heading needs the start of its text, not all of it."""
+    markdown_to_pdf("Before.\n\n" * 12 + "## Heading\n\n" + under, str(tmp_path / "r.pdf"), title="t")
+    first = " ".join(pypdf.PdfReader(tmp_path / "r.pdf").pages[0].extract_text().split())
+    assert f"Before. Heading {start}" in first
+
+
+@pytest.mark.parametrize("words", [40, 1500])
+def test_a_long_heading_can_be_the_last_line(words, tmp_path):
+    """It has no text to stay with, and goes on over the next page as any paragraph does."""
+    for lines in range(24, 36):
+        markdown_to_pdf("Filler.\n" * lines + "### " + "Word " * words, str(tmp_path / "r.pdf"), title="t")
+        printed = "".join(page.extract_text() for page in pypdf.PdfReader(tmp_path / "r.pdf").pages)
+        assert (printed.count("Filler."), printed.count("Word")) == (lines, words)
+
+
+def test_a_title_longer_than_a_page_begins_on_the_first(tmp_path):
+    """It is the user's whole question. Moved like a heading, it would leave the line above it alone there."""
+    markdown_to_pdf("# " + "Word " * 400 + "\n\nText.\n", str(tmp_path / "r.pdf"), title="t")
+    first, *_, last = [page.extract_text() for page in pypdf.PdfReader(tmp_path / "r.pdf").pages]
+    assert first.count("Word") > 100 and "Text." in last
