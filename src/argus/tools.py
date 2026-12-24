@@ -540,7 +540,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.lib.enums import TA_LEFT
-    from reportlab.pdfbase.pdfmetrics import getFont, stringWidth
+    from reportlab.pdfbase.pdfmetrics import stringWidth
     from reportlab.platypus import (
         BaseDocTemplate, PageTemplate, Frame, Paragraph, Spacer,
         Preformatted, Table, TableStyle, HRFlowable, Flowable, KeepTogether,
@@ -641,7 +641,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         return "\u00a0\u00a0\u00a0".join(" ".join(w) for w in s.split(" ") if w)
 
     atoms: list[str] = []
-    glyphs = getFont(fonts["body"]).face.charToGlyph
+    letters = {*pdfmetrics.getFont(fonts["body"]).face.charToGlyph, *range(0x370, 0x400)}    # Greek: the headings' font has it
 
     def atom(markup: str) -> str:
         """A placeholder for finished markup: no rule of ``md_inline_to_rl`` can cut through it."""
@@ -652,9 +652,9 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         """``title`` (markup) that opens ``address``. Only a web address can be opened."""
         address = unmask(address, found)
         # Where the title says nothing, its address stands beside it: a title without a word (a formula is a drawing, and
-        # cannot be clicked), or with letters that print as empty boxes.
-        words = re.sub(rf"<[^>]*>|{PLACEHOLDER.pattern}\S*", "", title)
-        if not re.search(r"\w", words) or any(sign.isalpha() and ord(sign) not in glyphs for sign in words):
+        # cannot be clicked, and ``sign`` makes one of "ℓ"), or with letters that print as empty boxes.
+        words = re.sub(rf"<[^>]*>|(?:{PLACEHOLDER.pattern}|ℓ)\S*", "", title)
+        if not re.search(r"\w", words) or any(char.isalpha() and ord(char) not in letters for char in words):
             title += f" ({esc(address)})"
         if not address.startswith("http"):
             return atom(title)

@@ -673,12 +673,15 @@ def test_a_link_shows_its_title_and_opens_its_address(md, text, addresses, tmp_p
     ("On $L_p$ norms", "https://a.org/x_(y)?p=$x$&q=$y$", "On $L_p$ norms", "https://a.org/x_(y)?p=$x$&q=$y$"),
     ("Mine](https://b.org/2) [yours", "https://a.org/1", "Mine](https://b.org/2) [yours", "https://a.org/1"),
     ("My notes", "file:///C:/My Files/notes (1) new.md", "My notes", None),
-    ("Բարեւ", "https://a.org/1", "(https://a.org/1)", "https://a.org/1"),        # letters that the font does not have
+    ("Բարեւ", "https://a.org/1", "(https://a.org/1)", "https://a.org/1"),        # letters that no font here has
+    ("\u05e2\u05d1\u05e8\u05d9\u05ea", "https://a.org/1", "(https://a.org/1)", "https://a.org/1"),   # Hebrew would run from left to right
+    ("The β-VAE and ℓ1 norms", "https://a.org/1", "The β-VAE and $\\ell$1 norms", "https://a.org/1"),
+    ("ℓ1", "https://a.org/1", "$\\ell$1 (https://a.org/1)", "https://a.org/1"),              # drawn: nothing to click
 ])
 def test_a_source_shows_its_title_and_opens_its_address(title, address, text, opened, tmp_path):
     md = f"## Sources\n\n1. [First](https://f.org)\n2. [{title}]({address})\n3. [Last](https://l.org)\n\n---\n_Made (by Argus)_\n"
     printed, problems = _read(md, tmp_path / "r.pdf")
-    printed = re.sub("[\0 Ա-և]", "", printed)       # empty boxes read back as nothing or as the letters, depending on ReportLab
+    printed = re.sub("[\0 Ա-և\u05d0-\u05ea]", "", printed)      # empty boxes read back as nothing or as the letters, depending on ReportLab
     assert problems == [] and printed == f"Sources1.First2.{text}3.LastMade(byArgus)".replace(" ", "")
     assert _links(tmp_path / "r.pdf") == ["https://f.org", *filter(None, [opened]), "https://l.org"]
 
