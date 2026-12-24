@@ -372,7 +372,8 @@ def _runs(text: str) -> list[tuple[int, int, bool]]:
             pos = end
             continue
         mark, line = text[end - 1], text.rfind("\n", 0, pos) + 1                        # *θ*, 'the θ'
-        end -= mark in "*'" and bool(re.compile(rf"(?<![\w\\{mark}])\{mark}(?=[^\s{mark}])").search(text, max(line, pos - 300), pos + 1))
+        end -= mark in "*'" and bool(re.compile(rf"(?<![\w\\{mark}])\{mark}(?=[^\s{mark}])").search(
+            text, max(text.rfind("\n\n", 0, pos), pos - 300), pos + 1))
         run, number = text[pos:end], re.search(r"\d ?$", text[max(0, pos - 2):pos])
         sure = bool(_SURE.search(run) or _RELATED.search(run) and _SYMBOL.search(run)
                     or "sqrt(" in run and not _CODED.search(text, max(line, pos - 40), end))
@@ -482,19 +483,21 @@ def _clean(body: str) -> tuple[str, str]:
     return re.sub(r"(?<!\\)\[\s*(\d{1,3})(?=\s*(?:[\],;]|[–—-]\s*\d))", r"[{\1}", tex), cites      # else a citation
 
 
-# a value: "\eta = 0.9", "95\%", "p < {.05}"; an index, a power or a bound of 0 or 1 is none
-_STATED = re.compile(r"(?:^|[=<>≤≥≈]|\\(?:approx|sim|leq?|geq?)(?![A-Za-z]))[\s{}]*-?(?![01](?!\.?\d))(\.?\d+(?:[.,]\d+)*)")
+# a value: "\eta = 0.9", "95\%", "p < {.05}", "[0.12, 0.58]"; an index, a power or a bound of 0 or 1 is none
+_STATED = re.compile(r"(?:^|[=<>≤≥≈]|\\(?:approx|sim|leq?|geq?)(?![A-Za-z]))[\s{}]*(?:\\(?:math[a-z]+|text[a-z]*|boldsymbol|bm)(?![A-Za-z])[\s{}]*)?"
+                     r"[-+]?(?![01](?![.,]?\d))(\.?\d+(?:[.,]\d+)*)")
+_INTERVAL = re.compile(r"\[([^][,]*),([^][,]*)\]")
 
 
 def stated(tex: str) -> list[str]:
-    """The values that a formula states."""
-    return _STATED.findall(tex)
+    """The values that a formula states, the ends of an interval too."""
+    return [value for part in (tex, *(end for ends in _INTERVAL.findall(tex) for end in ends)) for value in _STATED.findall(part)]
 
 
 def in_cell(tex: str) -> str:
     """``tex`` for a table cell, which a "|" would end: an array's column line is a dashed one there."""
     tex = re.sub(rf"(\\begin\{{array\}}(?:\[[tcb]\])?)({_BRACES})", lambda m: m[1] + m[2].replace("|", ":"), tex)
-    return re.sub(r"\|", r"\\vert ", re.sub(r"\\\|", r"\\Vert ", tex)).strip()
+    return re.sub(r"\\\\|\\?\|", lambda m: {"|": r"\vert ", r"\|": r"\Vert "}.get(m[0], m[0]), tex).strip()
 
 
 _CITES = r"(?:\[\d{1,3}\][ \t]*+)+"
@@ -636,7 +639,7 @@ _OPERATORS = {name: sign for sign, names in {
 OPERATORS = "".join(dict.fromkeys(_OPERATORS.values()))
 _TYPED = str.maketrans({"⋅": "·", "∙": "·", "°": "∘", "∥": "‖", "∣": "|", "∗": "⋆", "⋯": "…", "⟶": "→", "⟹": "⇒"})
 _STOPS = r"-−+=<>≤≥≠≈∼,;:|/·×⋅÷\s"
-_SLASH = re.compile(rf"([⁰¹²³⁴-⁹]+(?=/[⁰¹²³⁴-⁹])|(?<![^{_STOPS}({{\[])(?:[^{_STOPS}(){{}}\[\]]|{_BRACES}|{_GROUP}|\[[^\[\]\n]*\])++"
+_SLASH = re.compile(rf"((?<![⁰¹²³⁴-⁹])[⁰¹²³⁴-⁹]++(?=/[⁰¹²³⁴-⁹])|(?<![^{_STOPS}({{\[])(?:[^{_STOPS}(){{}}\[\]]|{_BRACES}|{_GROUP}|\[[^\[\]\n]*\])++"
                     r"(?![ ]?/[⁰¹²³⁴-⁹]))[ ]?(?:/|\\over(?![A-Za-z]))")               # a numerator typed before its sign
 # commands that only lay a formula out
 _LAYOUT = re.compile(r"(?:left|right|middle|[bB]igg?[lrm]?|(?:display|text|script)style|math[a-z]+|boldsymbol|bm|text[a-z]*"

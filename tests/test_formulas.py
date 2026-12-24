@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from argus.formulas import autoformat, clip, displayed, mask, unmask
+from argus.formulas import autoformat, clip, displayed, in_cell, mask, unmask
 from argus.graph.research import QuoteIndex, quote_verified
 
 
@@ -120,6 +120,7 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
     # and a letter with a star, where a formula has that one; a star that ends an emphasis is none
     ("The bias is $b^* \\propto 1$. The source's b* is the main term; the rest is c*, not the *starred b* or **b**.",
      "The bias is $b^* \\propto 1$. The source's $b^*$ is the main term; the rest is c*, not the *starred b* or **b**."),
+    ("With $b^*$, *the value\nof b* is\n\nanother, and b* the same.", "With $b^*$, *the value\nof b* is\n\nanother, and $b^*$ the same."),
     # a sign typed between two formulas makes one of them
     ("the condition $s_g \\cdot s_m$ << $\\sqrt{n}$ holds, as $a$ <= $b$ >= c_1 and $n$ << 9 do",
      r"the condition $s_g \cdot s_m \ll \sqrt{n}$ holds, as $a \leq b \geq c_1$ and $n$ << 9 do"),
@@ -201,6 +202,7 @@ def test_lists_quotes_tables_and_headings_keep_their_line():
     assert fmt("**$$x^2 = y$$**") == "**$x^2 = y$**"
     assert fmt("| a | b |\n|---|---|\n| $p(x|z)$ and $\\|x\\|$ | $$y^2$$ |") == (
         "| a | b |\n|---|---|\n| $p(x\\vert z)$ and $\\Vert x\\Vert$ | $y^2$ |")
+    assert in_cell(r"a \\|b| = \|c\|") == r"a \\\vert b\vert  = \Vert c\Vert", "a new row, then a bar"
 
 
 def test_an_arrays_column_line_is_dashed_in_a_cell():
