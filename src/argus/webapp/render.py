@@ -32,7 +32,8 @@ _SAFE_HREF = re.compile(r"(?:https?:|mailto:|#)", re.IGNORECASE)
 _INVISIBLE = re.compile(r"[\x00-\x20\x7f]+")      # browsers ignore these inside a URL scheme
 _CITE = '<span class="cite" data-n="{0}">[{0}]</span>'
 REMOVED_MARKER = "<p>[content removed by the sanitiser]</p>"
-_BESIDE = re.compile(r'([(\[“‘]*)<span class="tex">[^<]*</span>([,.;:!?)\]’”]*)')      # no line break between them
+# no line break between them; a run of brackets counts from its first one, else a long run takes quadratic time
+_BESIDE = re.compile(r'((?:(?<![(\[“‘])[(\[“‘]+)?)<span class="tex">[^<]*</span>([,.;:!?)\]’”]*)')
 _EQUATION = re.compile(r'<p>(<span class="tex tex-d">[^<]*</span>)\s*((?:<span class="cite"[^<]*</span>\s*)*)</p>')
 
 

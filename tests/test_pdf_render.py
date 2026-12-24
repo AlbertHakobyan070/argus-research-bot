@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from time import perf_counter
 
 import pypdf
 import pytest
@@ -298,6 +299,17 @@ def test_formulas_are_drawn_and_their_latex_stays_searchable(tmp_path):
     assert f"$${ELBO}$$" in text and "[1][2]" in text
     for formula in (r"$O(n)$", r"$L_\beta$", r"$\beta > 1$", r"$\sigma^2$", r"$\lvert x\rvert$", r"$\hat\beta$", r"$\frac{a}{b}$"):
         assert formula in text, formula
+
+
+def test_a_quotation_mark_between_two_formulas_loses_neither(tmp_path):
+    text, problems = _read("The rates \"$\\alpha$\"/\"$\\beta$\" and '$\\gamma$''$\\delta$' differ.", tmp_path / "r.pdf")
+    assert problems == [] and "The rates \"$\\alpha$\"/\"$\\beta$\" and '$\\gamma$''$\\delta$' differ." in text
+
+
+def test_a_long_run_of_brackets_does_not_hold_up_the_pdf(tmp_path):
+    started = perf_counter()
+    text, problems = _read(f"{'(' * 30_000} is no formula, $x_1$ is one.", tmp_path / "r.pdf")
+    assert perf_counter() - started < 6 and problems == [] and "( is no formula, $x_1$ is one." in text
 
 
 def test_a_formula_in_a_line_opens_no_address(tmp_path, monkeypatch):

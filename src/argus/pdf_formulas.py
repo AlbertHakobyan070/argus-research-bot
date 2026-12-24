@@ -27,8 +27,9 @@ _SVG = "{http://www.w3.org/2000/svg}"
 _TALLEST = 600                                  # points: less than a page's text column, whatever the formula
 _UNKNOWN = "#c0392b"                            # the engine's red for LaTeX that it does not know
 _NUMBER = re.compile(r"-?[\d.]+(?:e-?\d+)?")
-# a formula with what must not part from it at the end of a line: "(" before, "th," after
-_IN_LINE = re.compile(rf"([(\[“‘\"']*){PLACEHOLDER.pattern}([\w)\]”’\"'.,;:!?%/-]*)")
+# a formula with what must not part from it at the end of a line: "(" before, "th," after; a run of brackets
+# counts from its first one, else a long run takes quadratic time
+_IN_LINE = re.compile(rf"((?:(?<![(\[“‘\"'])[(\[“‘\"']+)?){PLACEHOLDER.pattern}([\w)\]”’\"'.,;:!?%/-]*)")
 
 
 def _numbers(text: str) -> list[float]:
