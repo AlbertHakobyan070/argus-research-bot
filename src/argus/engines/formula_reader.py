@@ -487,8 +487,12 @@ _WORD = r"(?:[^\W\d_]*[a-z]{3}|(?:[Aa]n?|[Aa]s|[Aa]t|[Bb]e|[Bb]y|[Dd]o|[Ii][fnst
 _CALLED = "(?:log|ln|exp|max|min|sin|cos|tan|det|sup|inf|lim)(?![a-z])"
 # "log p", "E x": none begins after such a term either, if that does not end one ("x = 1 y = 2")
 _TERM = re.compile(rf"(?<!\w)(?:{_CALLED}|(?<![{_RELATED}])(?<![{_RELATED}][ \t])(?!{_WORD}|[A-Z]{{3}})\w+)[ \t]+")
-_FACTOR = re.compile(rf"[ \t]+(?:\|[ \t]*)?(?:{_CALLED}|(?!{_WORD})[^\W_]"
-                     rf"|[(\[](?!{_WORD}|[A-Z]{{3}}|[A-Z]?\.?[\d.]+[a-z]?[)\]])[^\W_])(?!\S*[ \t]*[{_RELATED}])")
+_IN_BRACKETS = r"[(\[](?:[^()\[\]\n]|[(\[][^()\[\]\n]{0,99}+[)\]]){0,99}+[)\]]"
+_FACTOR = re.compile(
+    rf"(?!(?<=[,;])[ \t]+(?:{_IN_BRACKETS}|[^()\[\]\n,;{_RELATED}]){{0,60}}+[{_RELATED}])[ \t]+"    # after a comma: the next formula
+    rf"(?:[|∣](?:{_IN_BRACKETS}|[^()\[\]\n]){{0,99}}+[)\]]"                                         # a condition in the same bracket
+    rf"|(?:\|[ \t]*)?(?:{_CALLED}|(?!{_WORD})[^\W_]|[(\[](?!{_WORD}|[A-Z]{{3}}|[A-Z]?\.?[\d.]+[a-z]?[)\]])[^\W_])"
+    rf"(?!(?:{_IN_BRACKETS}|[^\s)\]{_RELATED}])*+[ \t]*[{_RELATED}]))")
 _TAG = re.compile("</?su[bp]>")
 _BRACE = re.compile(r"\|\s*\{z\s*\}")                              # under a formula, in the glyphs of TeX's font
 _ROW = re.compile(r"^[ \t]*\|[ \t].*[ \t]\|[ \t]*$", re.M)        # of a Markdown table: its bars are borders

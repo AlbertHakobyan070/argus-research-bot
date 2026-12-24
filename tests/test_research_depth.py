@@ -514,6 +514,7 @@ It is *y*ˆ = θˆ + *x*<sub>1</sub>, which reads \\[\\hat{y} = \\hat{\\theta} +
     (r"\mathcal{L}(\theta, \phi) = -\mathbb{E}_q[\log p_\theta(z|x)] + D_{KL}(q_\phi(z|x) || p(z))", "the loss that gradient descent minimises", False),
     (r"\mathcal{L}(\theta, \phi) = -\mathbb{E}_q[\log p_\theta(x|z)] - D_{KL}(q_\phi(z|x) || p(z))", "the loss that gradient descent minimises", False),
     (r"V(s) = \max_a Q(s, a) - b", "", True), (r"V(s) = \max_a Q(s, a)", "The value function is then", False),        # its last term lost
+    (r"V(s)) = \max_a Q(s, a) - b", "The value function is then", False),                                     # a bracket that nothing opens
     (r"V(s) = \min_a Q(s, a) - b", "The value function is then", False), (r"\eta = 5", "the rate is 0.5 there", False),
     (r"\bar{y} = \frac{1}{n} \sum_{i=1}^{n} y_i", "The mean of the outcomes is", True),
     (r"\bar{y} = \frac{1}{n} \prod_{i=1}^{n} y_i", "The mean of the outcomes is", False),
@@ -570,6 +571,10 @@ def test_a_formula_that_a_page_repeats_is_looked_up_once(monkeypatch):
     ("s = f\0a\1", r"s = f\big(a\big)", True), ("s = a b □", "s = a b", True),
     # in LaTeX: a term is not one without its minus, and of two formulas with the same letters the one with the operator
     ("$s = a - b + c$", "b + c", False), ("$s = a + b + c$", "b + c", True), ("$s = ab$, or $s = a/b$", r"s = \frac{a}{b}", "s = a/b"),
+    # a page whose converter lost all LaTeX between its dollars: text in plain characters, what the model typeset from it stays
+    ("$Y=Dθ0+g0(X)+U,E[U∣X,D]=0,$", r"Y = D\theta_0 + g_0(X) + U", True), ("$Y=Dθ0+g0(X)+U$", r"Y = D\theta_0 - g_0(X) + U", False),
+    ("$θ^=1n∑iYi$", r"\hat{\theta} = \frac{1}{\sqrt{n}} \sum_i Y_i", False), ("$y=θ1$, never $y=θ2$", r"y = \theta_1", True),
+    ("$y=θ1$, never $y=θ2$", r"y = \theta_2", False), ("$y=D0$ for $x_1$", "y = D_0", "y=D0"),
     (r"$\text{with}\qquad E[u|X] = 0$", r"\text{with}\qquad E[u|X] = 0", r"\text{with}\ E[u|X] = 0"),
     (r"$z = b \quad\text{with}\quad b \sim p$", r"z = b \quad\text{with}\quad b \sim p", r"z = b \quad \text{with}\ b \sim p")])
 def test_a_formula_has_the_pages_operators(facade, tmp_path, page, given, shown):

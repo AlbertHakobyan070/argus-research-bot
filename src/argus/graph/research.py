@@ -535,9 +535,12 @@ class QuoteIndex:
 
     @cached_property
     def said(self) -> str:
-        """The document without the formulas that it denies, each right after a negator."""
+        """The document without the formulas that it denies, each right after a negator. Where they have Greek letters
+        or signs and no LaTeX at all ("$Y=Dθ0+g0(X)$": a converter lost it), they are text in plain characters."""
         masked, found = mask(self.text)
-        return unmask(_DENIED.sub(r"\1 ", masked), found)
+        typed = "".join(f.raw for f in found)
+        flat = not typed.isascii() and not re.search(r"\\[A-Za-z]|[_^][\w{\\]", typed)
+        return unmask(_DENIED.sub(r"\1 ", masked), found, lambda f: f"\n{f.tex}\n" if flat else f.raw)
 
     @cached_property
     def chains(self) -> list[tuple[str, set[str]]]:
@@ -727,9 +730,10 @@ def _own_formula(formula: str, quote: str, idx: QuoteIndex) -> str:
                     return part
                 return next((t for t in theirs if exact.search(_formula_words(unlabelled(t), _SIGNED_MATH))), theirs[0])
         wanted = _steps(part)
+        closed = sum(map(part.count, "([")) == sum(map(part.count, ")]"))       # or the model lost one: plain characters do not tell
         return (next((c for c, steps in idx.chains if wanted <= steps), "")
                 or next((tex for tex, _, signs in idx.formulas if printed_in(bare, signs)), "")
-                or (part if printed_in(bare, *idx.plain) else ""))
+                or (part if closed and printed_in(bare, *idx.plain) else ""))
 
     given = re.sub(r"(\\text\{[^{}]*\})\s*\\q?quad(?![A-Za-z])\s*", r"\1\\ ", formula[1:-1])      # "with" belongs to what comes after it
     parts = [p.strip() for p in re.split(r"\\q?quad(?![A-Za-z])|(?<=,)\s*\\[;, ]", given) if p.strip()]

@@ -422,11 +422,17 @@ def test_a_fraction_without_its_second_part_is_no_error(tex, there):
     ("y = a", "y=ab", False), (r"y = \theta", "y=θx+b", False), (r"y = \theta", "y = θ x + b", False), (r"y = \theta", "y = θ (x - c)", False),
     ("y = x", "y=x/2", False), ("y = x", "y = x / 2", False), ("y = x", "y = x · z", False), ("y = x", "y = x * z", False), ("y = x", "y = x log z", False), ("y = x", "y = x z + 2", False),
     ("y = x", "y = x (1 - z)", False), ("y = 2", "y = 2 x", False), ("y = 0", "y = 0.5", False), ("y = x", "y=x²", False), ("y = x", "2y = x", False),
+    # a condition or an argument that its bracket has too, a factor with a relation in its bracket
+    ("t = E[Y]", "t = E[Y | D = 1] is", False), ("t = E[Y]", "t = E [Y ∣ D] is", False), ("t = E[f(Y)]", "t = E[f(Y) | D = 1, g(X)] is", False),
+    (r"t = E[Y \mid D = 1]", "t = E[Y | D = 1] is", True), ("y = f(x)", "y = f(x, z) = 1", False), ("y = q", "y = q p(x=1) is", False),
     # what stands beside a formula and is no part of it: a word, a mark, a bracket's end, a number, the rest of a chain
     ("y = x", "we have y = x where", True), ("y = x", "if y = x, it", True), ("y = x", "(y = x) is", True), ("y = x", "y = x (2.1)", True), ("y = x", "y = x (see it)", True),
     ("y = x", "**y = x** is", True), ("y = x^*", "y = x* is", True), ("a = b", "a=b=c", True), ("b = c", "a = b = c", True), ("x = 1", "x = 1 y = 2", True), ("y = 2", "x = 1 y = 2", True),
     (r"|x| = \log|y|", "|x| = log |y| (4)", True), ("y = x", "| the rule | y = x | 5 |", True), ("y = x", "y = x\nz is", True), ("y = x", "y = x\n* one", True),
     ("y = p(z)", "y = p(z)| {z }\nELBO", True),                                    # a brace under it, in TeX's glyphs
+    # after a comma the next formula, whatever spaces its left side has: but not the next entry of a list
+    (r"Y = D\theta_0 + U", "Y = Dθ 0 + U, E[U | X, D] = 0, (1.1)", True), ("y = u", "y = u, θ 0 = 5", True), ("y = u", "y = u; E [g (w; h0)] = 0", True),
+    ("k = 1", "k = 1, 2, 3 and", False), ("y = a", "y = a, b, c = 2", False),
 ])
 def test_a_formula_in_plain_characters_is_there_whole(tex, text, whole):
     assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is whole
