@@ -1434,17 +1434,25 @@ async def _rich_report(h: RunHandle, md_path: Path) -> None:
                                                                  f"({_cut(str(e), 80)}), so the report comes as files only.")
 
 
+def _inside(paths: dict) -> bool:
+    """Does the report lie in the reports folder? The rule of the console's Send: no link leads out of it."""
+    root = get_settings().reports_root.resolve()
+    return all(Path(paths[key]).resolve().is_relative_to(root) for key in ("folder", "md", "pdf") if paths.get(key))
+
+
 async def _send_report(h: RunHandle, paths: dict) -> None:
     """The report in the chat: the rich message, then its files, an older
     report's formulas first written and drawn as a new one's are. A failure
     there is said after the files, which go out all the same."""
     note = ""
     try:
+        if not _inside(paths):
+            raise RuntimeError("the report is outside the reports folder")
         if problems := await asyncio.to_thread(refresh_report, Path(paths["folder"]), title=h.topic, pdf=bool(paths.get("pdf"))):
             note = "⚠️ report.pdf shows as source what it could not draw:\n" + "\n".join(problems)
     except Exception as e:
         logger.exception("run %s: the report's formulas could not be brought up to date", h.run_id)
-        note = f"⚠️ The report's formulas could not be brought up to date, so its files come as they are: {_cut(str(e), 300)}"
+        note = f"⚠️ The report's formulas could not all be brought up to date, and its files come as they are now: {_cut(str(e), 300)}"
     if paths.get("md") and Path(paths["md"]).exists():
         await _rich_report(h, Path(paths["md"]))
     cap = f"Argus report — folder: `{paths.get('folder', '')}`"
@@ -1463,8 +1471,7 @@ async def resend_report(row: dict, *, chat_id: int) -> Outcome:
         paths = ((await h.graph.aget_state(h.cfg)).values or {}).get("report_paths") or {}
         if not paths.get("md") or not Path(paths["md"]).exists():
             return Outcome("refused", f"Run `{h.run_id}` has no report file.", h.run_id)
-        root = get_settings().reports_root.resolve()                # the rule of the console's Send: no link leads out of it
-        if not all(Path(paths[key]).resolve().is_relative_to(root) for key in ("md", "pdf") if paths.get(key)):
+        if not _inside(paths):
             return Outcome("refused", f"The report of run `{h.run_id}` is outside the reports folder.", h.run_id)
         await _send_report(h, paths)
     except Exception as e:

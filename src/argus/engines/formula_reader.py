@@ -101,9 +101,10 @@ _SIGNS = {"-": "", "+": "", ":": "colon vcentcolon", "=": "doteq", "<": "lt", ">
           "∥": "| Vert lVert rVert parallel", "∑": "sum", "∏": "prod", "∫": "int", "∂": "partial", "∇": "nabla", "∞": "infty", "×": "times", "±": "pm", "⊥": "perp bot"}
 # and the ones that count besides them where a text has a formula in plain characters: "‧" is a decimal point, "⁎" a star
 # between two letters, which is a product or Markdown's emphasis, "�" a sign that the text has lost
-_COUNTED = {"/": "over", "·": "cdot", "⁎": "", "⊙": "odot", "⊗": "otimes", "⊕": "oplus", "∘": "circ", "√": "sqrt", "%": "%", "‧": "", "�": "",
-            "≪": "ll", "≫": "gg", "≺": "prec", "≻": "succ", "⪯": "preceq", "⪰": "succeq", "⊃": "supset", "⊇": "supseteq",
-            "∀": "forall", "∃": "exists", "¬": "neg lnot", "∧": "wedge land", "∨": "vee lor"}
+_COUNTED = {"/": "over", "÷": "div", "·": "cdot", "⁎": "", "⊙": "odot", "⊗": "otimes", "⊕": "oplus", "∘": "circ", "√": "sqrt", "%": "%", "‧": "", "�": "",
+            "≪": "ll", "≫": "gg", "≺": "prec", "≻": "succ", "⪯": "preceq", "⪰": "succeq", "⊃": "supset", "⊇": "supseteq", "⊊": "subsetneq", "∋": "ni",
+            "∓": "mp", "∖": "setminus smallsetminus", "∅": "emptyset varnothing", "↔": "leftrightarrow longleftrightarrow", "⇔": "Leftrightarrow",
+            "⇌": "rightleftharpoons", "↑": "uparrow", "↓": "downarrow", "∀": "forall", "∃": "exists", "¬": "neg lnot", "∧": "wedge land", "∨": "vee lor"}
 _SPELLED = str.maketrans({"−": "-", "⩽": "≤", "⩾": "≥", "❀": "⇝", "‖": "∥", "∣": "|", "⟂": "⊥", "≜": "Δ=", "≅": "∼=", "≐": "=", "–": "-", "∆": "Δ", "△": "Δ", "⊺": "T", "↦": "→", "⋅": "·", "∙": "·", "°": "∘", "⁄": "/"})
 
 
@@ -463,13 +464,18 @@ _UNDER = re.compile(r"\\(?:(?:under|over)set|stackrel)\s*+(\{(?:[^{}]++|\{[^{}]*
 _ARROW = re.compile(r"\\x((?:right|left)arrow)\s*+(?:\[([^][]*)\])?")
 _RELATIONS = "=<>≤≥≠≈≃≡∼∝→∈≪≫≺≻⪯⪰⊂⊆⊃⊇"
 _BAR = re.compile("\u0338[ \t]*([=<>≤≥≡∼≈∈∃|⊂⊆⊃⊇])")                # TeX sets it before the sign that it crosses
+_STRETCHED = re.compile("(=⇒|⟹)|(⇐[ \t]?⇒|⟺)|[-−–]→|⟶|⟼")               # and a long arrow of two signs: its length says nothing
+
+
+def _short(text: str) -> str:
+    return _STRETCHED.sub(lambda m: "⇒" if m[1] else "⇔" if m[2] else "→", text)
 
 
 def _in_text(tex: str) -> str:
     """``tex``, or a text, with each sign as a PDF's text has it."""
     tex = _ARROW.sub(rf"{_LARGE}\\\1_{{\2}}^", _UNDER.sub(rf"{_LARGE}\2_\1", tex))
     tex = _SIGN_IN_TEXT.sub(lambda m: _LARGE * ((sign := _IN_TEXT[m[1] or m[0]])[0] in "XYZ") + sign, tex)
-    return _BAR.sub("\\1\u0338", re.sub("⊥(?:[^\\S\\n]*⊥)+", "⊥", _signs(tex)))
+    return _BAR.sub("\\1\u0338", re.sub("⊥(?:[^\\S\\n]*⊥)+", "⊥", _short(_signs(tex))))
 
 
 def printed(text: str, more: Container[str] = ()) -> str:
@@ -482,7 +488,7 @@ def printed(text: str, more: Container[str] = ()) -> str:
 _RELATED = "=≠<>≤≥⩽⩾≈∼≃≡∝→∈≪≫≲≳≍⇔⇒⇐⊂⊆⊃⊇⫫⊥"
 _BESIDE = rf"+\-−–±{_RELATED}"
 _GAP = re.compile(rf"\s+|(?<=[,;:.!?])(?![\d=])|(?<=[{_BESIDE}])|(?<!:)(?=[{_BESIDE}])|\Z")
-_BINDS = re.compile(r"(?<![ \t])[ \t]++(?=[×·⋅/^⊙⊗⊕∘°%]|[*∗][ \t])|(?<=[×·⋅/^⊙⊗⊕∘])[ \t]+|(?<=[ \t][*∗])[ \t]+")
+_BINDS = re.compile(r"(?<![ \t])[ \t]++(?=[×·⋅÷/^⊙⊗⊕∘°%]|[*∗∓∪∩∖][ \t])|(?<=[×·⋅÷/^⊙⊗⊕∘])[ \t]+|(?<=[ \t][*∗∓∪∩∖])[ \t]+")
 _WORD = r"(?:[^\W\d_]*[a-z]{3}|(?:[Aa]n?|[Aa]s|[Aa]t|[Bb]e|[Bb]y|[Dd]o|[Ii][fnst]|[Nn]o|[Oo][fnr]|[Ss]o|[Tt]o|[Uu]s|[Ww]e)\b)"
 _CALLED = "(?:log|ln|exp|max|min|sin|cos|tan|det|sup|inf|lim)(?![a-z])"
 # "log p", "E x": none begins after such a term either, if that does not end one ("x = 1 y = 2")
@@ -505,6 +511,7 @@ _POINT = re.compile(r"(?<=\d)\.(?=\d)")
 def set_out(text: str) -> tuple[str, set[int], set[int]]:
     """``printed`` for a text with formulas in plain characters, its operators too, and the places in it where one may begin and end."""
     text = re.sub(r"(?<=[ \t])\*(?=[ \t])", "·", re.sub(r"(?<=\w)\*(?=\w)", "⁎", re.sub(r"([·⋅])(?: ?\1){2}", "…", text)))
+    text = _short(re.sub(r"(?<=\S )\\(?= \S)", "∖", text))
     text = _BAR.sub("\\1\u0338", _ROW.sub(lambda m: m[0].replace("|", ";"), _BRACE.sub(";", _TAG.sub("", text))))
     text = _NO_ZERO.sub("0.", _BINDS.sub("", text))
     signs, starts, ends, at = "", {0}, set(), 0
@@ -578,8 +585,8 @@ def _after(tex: str, text: str, places: set[int], operators: bool) -> set[int]:
             return places | {end for p in places if (m := _NUMBER.match(text, p)) for end in (m.end(1), m.end())}
         sign = _plain(atom, _COUNTED if operators else ())
         if sign == "/":                                         # between two numbers there is a gap at least
-            return past("/" + _APART, places) | {p for p in places if not text[p - 1:p + 1].isdigit()}
-        return past("·⁎", places) if sign == "·" else {p + len(sign) for p in places if text.startswith(sign, p)}
+            return past("/÷" + _APART, places) | {p for p in places if not text[p - 1:p + 1].isdigit()}
+        return past({"·": "·⁎", "÷": "÷/"}[sign], places) if sign in ("·", "÷") else {p + len(sign) for p in places if text.startswith(sign, p)}
 
     def along(units: list[tuple[str, str, list[str]]], places: set[int]) -> set[int]:
         last = ""

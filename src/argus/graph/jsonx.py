@@ -24,6 +24,7 @@ _SHORT = frozenset({"nu", "ne", "neq"})
 _ABBREVIATED = re.compile(r"\\neq?\.(?!\d)")          # "e.g.", "eq. (7)", but not "\ne .5"
 _WORDS_AFTER = re.compile(r"\\neq?[ -][^\W\d_]{2}")   # "e lo sviluppo", "e-commerce"
 _PRICE = re.compile(r"\$(?=\d[^$]*?(?<![\\A-Za-z{])[A-Za-z]{3})")      # "$5 million": no formula begins there
+_LATEX_FIELD = re.compile(r'"latex"\s*:\s*"\Z')         # the digest's: a formula without dollars
 _BACKSLASH = re.compile(r"\\(?:u[0-9a-fA-F]{4}|([a-zA-Z]+)|.)", re.S)
 
 
@@ -48,7 +49,7 @@ def escape_latex(t: str) -> str:
         if word is None:
             return found if found[1:2] in ('\\', '"', "/", "u") else "\\" + found
         if word in ("b", "f") or _ABBREVIATED.match(t, m.start()) or word in _SHORT and not (
-                t.endswith(('"latex": "', '"latex":"'), 0, start) or _in_formula(t[start:m.start()], bool(_WORDS_AFTER.match(t, m.start())))):
+                _LATEX_FIELD.search(t[max(0, start - 40):start]) or _in_formula(t[start:m.start()], bool(_WORDS_AFTER.match(t, m.start())))):
             return found
         if word[0] in "nrt":
             return "\\" + found if word in _LATEX_NRT else found

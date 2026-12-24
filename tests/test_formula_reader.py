@@ -343,8 +343,25 @@ def test_an_arrays_column_lines_are_no_part_of_the_formula():
     (r"y = 2 \cdot x", "so y = 2 * x is", True), ("y = 2x", "so y = 2 * x is", True), (r"y = \frac{2}{x}", "so y = 2 * x is", False), (r"y = a \cdot b", "so y = a*b is", True),
     (r"Q^*(s) = \frac{a}{b}", "so Q ∗ (s) = a\nb is", True), (r"y = x_1 + \cdots + x_n", "so y = x1 + · · · + xn is", True), (r"E[\psi(\cdot)] = c", "so E[ψ(·)] = c is", True),
     (r"\|f(\cdot)\|", "the norm ∥f(·)∥ is", True), (r"\theta = 90^\circ", "so θ = 90° is", True), ("z = a", "so z = a ⊕ b is", False), (r"p(x_i, z) = c", "so p(xi|z) = c is", False),
+    # a division's sign is a fraction's too, but no bar that a text may have lost
+    (r"y = a \div b", "so y = a ÷ b is", True), (r"y = a \div b", "so y = a / b is", True), (r"y = \frac{a}{b}", "so y = a ÷ b is", True), (r"y = \frac{6}{2}", "so y = 6 ÷ 2 is", True),
+    (r"y = a \div b", "so y = ab is", False), ("y = ab", "so y = a ÷ b is", False), (r"y = a \cdot b", "so y = a ÷ b is", False), (r"y = a \mp b", "so y = a ∓ b is", True),
+    (r"y = a \mp b", "so y = a ± b is", False), (r"C = A \setminus B", "so C = A ∖ B is", True), (r"C = A \setminus B", r"so C = A \ B is", True), ("C = A B", r"so C = A \ B is", False),
+    (r"C = A \setminus B", "so C = A B is", False), (r"A \cap B = \emptyset", "so A ∩ B = ∅ is", True), (r"A \cap B = \emptyset", "so A ∩ B = C is", False), (r"A \subset B", "so A ⊊ B is", False),
+    (r"x \downarrow 0", "as x ↓ 0 is", True), (r"x \downarrow 0", "as x ↑ 0 is", False), (r"A \leftrightarrow B", "so A ↔ B is", True), (r"A \to B", "so A ↔ B is", False),
+    (r"A \rightleftharpoons B", "so A ⇌ B is", True), (r"A \ni x", "so A ∋ x is", True),
 ])
 def test_a_formula_in_plain_characters_has_the_same_operators(tex, text, there):
+    assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is there
+
+
+@pytest.mark.parametrize("tex, text, there", [
+    (r"f(n) \in O(g(n)) \iff \exists c > 0", "so f(n)∈O(g(n))⇔∃c>0 is", True), (r"p \Leftrightarrow q", "so p ⇐⇒ q is", True), (r"p \iff q", "so p ⇐ ⇒ q is", True),
+    (r"p \iff q", "so p ⟺ q is", True), (r"p \iff q", "so p ⇒ q is", False), (r"p \implies q", "so p ⇔ q is", False), (r"p \implies q", "so p ⇒ q is", True),
+    (r"p \Rightarrow q", "so p =⇒ q is", True), (r"p \implies q", "so p ⟹ q is", True), (r"x \longrightarrow y", "so x → y is", True), (r"x \to y", "so x −→ y is", True),
+    (r"x \longmapsto y", "so x ⟼ y is", True), (r"x_n \xrightarrow{p} 0", "so xn p−→ 0 as", True), (r"x \to y", "so x ⇒ y is", False)])
+def test_an_arrows_length_says_nothing(tex, text, there):
+    """TeX sets a long one of two signs."""
     assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is there
 
 
@@ -433,6 +450,7 @@ def test_a_fraction_without_its_second_part_is_no_error(tex, there):
     # after a comma the next formula, whatever spaces its left side has: but not the next entry of a list
     (r"Y = D\theta_0 + U", "Y = Dθ 0 + U, E[U | X, D] = 0, (1.1)", True), ("y = u", "y = u, θ 0 = 5", True), ("y = u", "y = u; E [g (w; h0)] = 0", True),
     ("k = 1", "k = 1, 2, 3 and", False), ("y = a", "y = a, b, c = 2", False),
+    ("y = a", "y = a ÷ b", False), ("y = a", "y = a ∓ b", False), ("C = A", "C = A ∪ B", False), ("C = A", "C = A ∩ B", False), ("C = A", r"C = A \ B", False), ("B = C", "A ∪ B = C", False),
 ])
 def test_a_formula_in_plain_characters_is_there_whole(tex, text, whole):
     assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is whole

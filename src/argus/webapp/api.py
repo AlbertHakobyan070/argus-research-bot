@@ -443,7 +443,7 @@ async def send(request: web.Request) -> web.Response:
                 note = f" ⚠️ report.pdf shows as source what it could not draw: {'; '.join(problems)}"
         except Exception as e:
             logger.exception("webapp: run %r: the report's formulas could not be brought up to date", run_id)
-            note = f" ⚠️ The report's formulas could not be brought up to date, so the files went as they are: {e}"
+            note = f" ⚠️ The report's formulas could not all be brought up to date, and the files went as they are now: {e}"
     sent: list[str] = []
     try:
         for path in paths:

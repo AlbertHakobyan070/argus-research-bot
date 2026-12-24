@@ -254,10 +254,10 @@ def test_another_formula_never_verifies(quote):
 @pytest.mark.parametrize("page, quote", [
     (r"$\frac{a}{b}$", "a/b"), ("a/b", r"$\dfrac{a}{b}$"), (r"${a \over b}$", r"$\frac{a}{b}$"), (r"$\frac{a+c}{b}$", "(a + c) / b"),
     (r"$a+\frac{c}{b}$", "a + c/b"), (r"$\log\frac{p(x)}{q(x)}$", "log p(x)/q(x)"), (r"$\frac{E[Y \mid X]}{2\sigma^2}$", "E[Y | X] / 2σ²"),
-    ("E[Y | X] / n", r"$\frac{E[Y \mid X]}{n}$"), (r"$N^{-1/2}$", "N⁻¹/²"), ("$\\frac{a\n+c}{b}$", r"$\frac{a+c}{b}$"),
+    ("E[Y | X] / n", r"$\frac{E[Y \mid X]}{n}$"), ("a/b/c", r"$\frac{\frac{a}{b}}{c}$"), (r"$\frac{\frac{a}{b}}{c}$", "a / b / c"), (r"$N^{-1/2}$", "N⁻¹/²"), ("$\\frac{a\n+c}{b}$", r"$\frac{a+c}{b}$"),
     (r"$\cfrac{a}{b}$", "a/b"), (r"$a\cdot b$", "a · b"), ("a ∙ b", r"$a\cdot b$"), (r"$a \times b$", "a×b"), (r"$a\odot b$", "a ⊙ b"), (r"$f\circ g$", "f ∘ g"), (r"$\theta^{\star}$", r"$\theta^*$"),
     (r"$p(x\mid z)$", "p(x|z)"), (r"$\|x\|$", "‖x‖"), (r"$D(q\,\|\,p)$", "D(q||p)"), (r"$\langle x, y\rangle$", "⟨x, y⟩"),
-    (r"$x\to y$", "x → y"), (r"$X\sim p$", "X ∼ p"), (r"$\lfloor x\rfloor$", "⌊x⌋"), (r"$(x_1, \dots, x_n)$", "(x₁, . . . , xₙ)"),
+    (r"$x\to y$", "x → y"), (r"$p \iff q$", "p ⇔ q"), (r"$p \Rightarrow q$", r"$p \implies q$"), (r"$X\sim p$", "X ∼ p"), (r"$\lfloor x\rfloor$", "⌊x⌋"), (r"$(x_1, \dots, x_n)$", "(x₁, . . . , xₙ)"),
     ("x₁ + · · · + xₙ", r"$x_1 + \cdots + x_n$"), ("X ~ p", r"$X \sim p$"), (r"$P(A ~ | ~ B) ~ = ~ \theta$", r"$P(A \mid B) = \theta$"),
     ("f\0a\1", r"$f\big(a\big)$"), ("a = b □", "$a = b$")])
 def test_an_operator_verifies_in_any_spelling(page, quote):
@@ -266,7 +266,7 @@ def test_an_operator_verifies_in_any_spelling(page, quote):
 
 @pytest.mark.parametrize("page, quote", [
     (r"$\frac{a}{b}$", r"$a\cdot b$"), (r"$\frac{a}{b}$", "a·b"), (r"$\frac{a}{b}$", "$a b$"), (r"$a\cdot b$", r"$\frac{a}{b}$"), (r"$a\cdot b$", "a/b"),
-    ("a/b", r"$a\cdot b$"), (r"$|a|/|b|$", r"$|a|\cdot|b|$"), (r"$a+\frac{c}{b}$", r"$\frac{a+c}{b}$"), (r"$a+\frac{c}{b}$", "(a + c)/b"),
+    ("a/b", r"$a\cdot b$"), ("a/b/c", r"$\frac{a}{\frac{b}{c}}$"), (r"$|a|/|b|$", r"$|a|\cdot|b|$"), (r"$a+\frac{c}{b}$", r"$\frac{a+c}{b}$"), (r"$a+\frac{c}{b}$", "(a + c)/b"),
     (r"$a\odot b$", r"$a\otimes b$"), (r"$a\odot b$", "a·b"), (r"$f\circ g$", "f g"), (r"$f(a\cdot b)$", "f(a, b)"), (r"$\theta^{\star}$", "θ"),
     (r"$p(x\mid z)$", "p(x, z)"), (r"$\|x\|$", "$|x|$"), (r"$x\to y$", "x ← y"), (r"$X\sim p$", r"$X\approx p$"), (r"$\lfloor x\rfloor$", "⌈x⌉"),
     (r"$(x_1, \dots, x_n)$", "(x₁, xₙ)"), ("1□ε", r"$1 \epsilon$"), ("a \0 b", "$a b$"), ("a\ufffdb", "$a b$")])      # the last: a sign that the page's text has lost

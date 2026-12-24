@@ -257,6 +257,8 @@ _APART = [re.compile(                                           # what stands be
     rf"| (?={_FUNCTION}|{_NAME}[_^(\[{_UP}]|d[b-df-hj-np-tv-z](?![A-Za-z]))"
     rf"|(?<!\d) (?={_LETTER}[_^{_UP}{_DOWN}]|[{_GL}](?![\w-]))|(?=[^\d\s(\[])")
     for more in (rf"(?<= )[-*](?= )|(?<! )\*(?={_FACTOR})|-(?=[\d(])|(?<=[\w)\]])\|(?=[\w(])", "[-*]")]
+_APART.append(re.compile(rf"{_APART[1].pattern}| (?=[^\s)])"))   # in a cost's brackets a blank too: "O(n^2 d)"
+_COST = re.compile(r"(?<![^\W\d_])[OΘΩ]\Z")
 _OPENS_GROUP = re.compile(r"(\(|\[(?!\d{1,3}[\],;–-])|(?:(?<=∈)|(?<=∈ ))\[|‖|∥|\|\|?) ?")                       # no citation
 _LISTED = re.compile(r" ?(?:(?:\\?\|){1,2}|[,;:‖∥]) ?")         # between a group's entries: "(z|x; θ)"
 _INDEX = re.compile(_INDEXED)
@@ -264,12 +266,12 @@ _INDEX = re.compile(_INDEXED)
 
 def _typed_end(text: str, pos: int, depth: int = 0, bars: str = "") -> int:
     """Where the formula typed in plain characters at ``pos`` ends; ``pos`` itself where there is none.
-    ``bars`` are open there: the next one of the kind closes its group."""
+    ``bars`` are open there: the next one of the kind closes its group; an "O" is a cost's bracket."""
     start = end = pos
     pos += text.startswith(("-", "−"), pos)
     while end - start < 400 and (after := _operand_end(text, pos, depth, bars)) > pos:
         end = after
-        if not (apart := _APART[depth > 0].match(text, end)):
+        if not (apart := _APART[2 if "O" in bars else depth > 0].match(text, end)):
             break
         pos = apart.end()
     return end
@@ -293,6 +295,7 @@ def _group_end(text: str, pos: int, depth: int, bars: str = "") -> int:
     if not m or depth > 3 or m[1][0] in bars:
         return pos
     close, at, bars = {"(": ")", "[": "]"}.get(m[1], m[1]), m.end(), bars + m[1][0].strip("([")
+    bars += "O" * bool(_COST.search(text, max(0, pos - 2), pos))
     while (after := _typed_end(text, at, depth + 1, bars)) > at:
         if text.startswith((close, f" {close}"), after):
             return _INDEX.match(text, text.index(close, after) + len(close)).end()
@@ -489,12 +492,13 @@ def _clean(body: str) -> tuple[str, str]:
 
 # a value: "\eta = 0.9", "95\%", "p < {.05}", "[0.12, 0.58]"; an index, a power or a bound of 0 or 1 is none
 _STATED = re.compile(r"(?:^|[=<>≤≥≈]|\\(?:approx|sim|leq?|geq?)(?![A-Za-z]))[\s{}]*(?:\\(?:math[a-z]+|text[a-z]*|boldsymbol|bm)(?![A-Za-z])[\s{}]*)?"
-                     r"[-+]?(?![01](?![.,]?\d))(\.?\d+(?:[.,]\d+)*)")
+                     r"[-−+]?(?![01](?![.,]?\d))(\.?\d+(?:[.,]\d+)*)")
 _INTERVAL = re.compile(r"\[([^][,]*),([^][,]*)\]")
 
 
 def stated(tex: str) -> list[str]:
-    """The values that a formula states, the ends of an interval too."""
+    """The values that a formula states, the ends of an interval too, but none in an index ("i = 2" under a sum)."""
+    tex = re.sub(rf"_\s*{_BRACES}", "", tex)
     return [value for part in (tex, *(end for ends in _INTERVAL.findall(tex) for end in ends)) for value in _STATED.findall(part)]
 
 
@@ -638,13 +642,14 @@ _OPERATORS = {name: sign for sign, names in {
     "⊙": "odot", "⊗": "otimes", "⊕": "oplus", "|": "mid vert lvert rvert", "‖": "Vert lVert rVert parallel",
     "⟨": "langle", "⟩": "rangle", "⌊": "lfloor", "⌋": "rfloor", "⌈": "lceil", "⌉": "rceil", "∼": "sim", "≈": "approx", "…": "dots ldots cdots",
     "→": "to rightarrow longrightarrow xrightarrow", "←": "leftarrow longleftarrow xleftarrow", "↔": "leftrightarrow longleftrightarrow",
-    "⇒": "Rightarrow Longrightarrow", "⇐": "Leftarrow Longleftarrow", "⇔": "Leftrightarrow Longleftrightarrow", "↦": "mapsto longmapsto",
+    "⇒": "Rightarrow Longrightarrow implies", "⇐": "Leftarrow Longleftarrow", "⇔": "Leftrightarrow Longleftrightarrow iff", "↦": "mapsto longmapsto",
     "↑": "uparrow", "↓": "downarrow"}.items() for name in names.split()}
 OPERATORS = "".join(dict.fromkeys(_OPERATORS.values()))
-_TYPED = str.maketrans({"⋅": "·", "∙": "·", "°": "∘", "∥": "‖", "∣": "|", "∗": "⋆", "⋯": "…", "⟶": "→", "⟹": "⇒"})
+_TYPED = str.maketrans({"⋅": "·", "∙": "·", "°": "∘", "∥": "‖", "∣": "|", "∗": "⋆", "⋯": "…", "⟶": "→", "⟹": "⇒", "⟺": "⇔", "⟼": "↦"})
 _STOPS = r"-−+=<>≤≥≠≈∼,;:|/·×⋅÷\s"
-_SLASH = re.compile(rf"((?<![⁰¹²³⁴-⁹])[⁰¹²³⁴-⁹]++(?=/[⁰¹²³⁴-⁹])|(?<![^{_STOPS}({{\[])(?:[^{_STOPS}(){{}}\[\]]|{_BRACES}|{_GROUP}|\[[^\[\]\n]*\])++"
-                    r"(?![ ]?/[⁰¹²³⁴-⁹]))[ ]?(?:/|\\over(?![A-Za-z]))")               # a numerator typed before its sign
+_TERM = rf"(?:[^{_STOPS}(){{}}\[\]]|{_BRACES}|{_GROUP}|\[[^\[\]\n]*\])++(?![ ]?/[⁰¹²³⁴-⁹])"
+_SLASH = re.compile(rf"((?<![⁰¹²³⁴-⁹])[⁰¹²³⁴-⁹]++(?=/[⁰¹²³⁴-⁹])|(?<![^{_STOPS}({{\[])(?:{_TERM}[ ]?/[ ]?)*{_TERM})"
+                    r"[ ]?(?:/|\\over(?![A-Za-z]))")                      # a numerator typed before its sign: "a/b/c" is (a/b)/c
 # commands that only lay a formula out
 _LAYOUT = re.compile(r"(?:left|right|middle|[bB]igg?[lrm]?|(?:display|text|script)style|math[a-z]+|boldsymbol|bm|text[a-z]*"
                      r"|rm|bf|it|cal|[hm]box|operatorname|(?:over|under)set|stackrel|boxed|q?quad|[lr]brac[ek]|(?:no)?limits)")
@@ -677,7 +682,7 @@ def fold(text: str) -> str:
     """``text`` with its formulas in one spelling, whether typed in LaTeX or in Unicode: letters and signs by their
     LaTeX names, operators as the signs they print (``OPERATORS``), layout commands and equation numbers out."""
     text = re.sub(r"\\(?:tag\*?|label|begin|end)\{[^{}]*\}", " ", _spell_out(text))
-    for _ in range(3):                                          # "(a/b)/c": the inner one in the next round
+    for _ in range(3):                                          # "a/b/c": the inner one in the next round
         if text == (text := _SLASH.sub(r" ⁄ \1 ", text)):
             break
     text = re.sub(r"\^\s*(?:\*|\{\s*\*\s*\})", " ⋆ ", text.replace(r"\|", "‖").replace("||", "‖"))

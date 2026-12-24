@@ -49,7 +49,7 @@ def test_a_formula_is_no_amount_and_its_indices_no_figures():
 @pytest.mark.parametrize("tex, figure", [
     (r"\eta = {0.9}", True), (r"n{=}100", True), ("p < .05", True), (r"p \leq {.05}", True), (r"\eta = {-0.9}", True),
     ("n = 1,000", True), (r"\alpha = 0,05", True), ("+3.2", True), (r"\mathbf{85.2}", True), ("[0.12, 0.58]", True), (r"x \in [0,255]", True), (r"x \in [0, 1]", False),
-    (r"x = {1}", False), (r"x > {0}", False), (r"y = {x_2}", False), (r"y = x^{12}", False), (r"y = {x}^{12}", False)])
+    (r"\eta = −0.9", True), (r"\sum_{i=2}^{8} x_i", False), (r"x = {1}", False), (r"x > {0}", False), (r"y = {x_2}", False), (r"y = x^{12}", False), (r"y = {x}^{12}", False)])
 def test_a_value_counts_in_braces_and_without_its_zero(tex, figure):
     assert bool(scan(f"The rate is ${tex}$ here.")) is figure
 

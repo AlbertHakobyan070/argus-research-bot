@@ -122,6 +122,9 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
     ("The bias is $b^* \\propto 1$. The source's b* is the main term; the rest is c*, not the *starred b* or **b**.",
      "The bias is $b^* \\propto 1$. The source's $b^*$ is the main term; the rest is c*, not the *starred b* or **b**."),
     ("With $b^*$, *the value\nof b* is\n\nanother, and b* the same.", "With $b^*$, *the value\nof b* is\n\nanother, and $b^*$ the same."),
+    # in a cost, a blank stands between two factors
+    ("With $x$: O(n^2 d + k d^2), O(n √n), O(n (d + k)^2) or Θ(N K d), not O(n), O(see below) or f(n d).",
+     r"With $x$: $O(n^2 d + k d^2)$, $O(n \sqrt{n})$, $O(n (d + k)^2)$ or $\Theta(N K d)$, not O(n), O(see below) or f(n d)."),
     # a sign typed between two formulas makes one of them
     ("the condition $s_g \\cdot s_m$ << $\\sqrt{n}$ holds, as $a$ <= $b$ >= c_1 and $n$ << 9 do",
      r"the condition $s_g \cdot s_m \ll \sqrt{n}$ holds, as $a \leq b \geq c_1$ and $n$ << 9 do"),

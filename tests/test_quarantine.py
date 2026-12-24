@@ -373,6 +373,8 @@ def test_a_formulas_indices_make_no_twins_but_its_values_part_them():
     assert not quarantine.twins(a, b, [3], [3]), "indices 0 and 1 are no shared numbers"
     assert not quarantine.twins(r"Training sets $\beta = 0.9$ here", r"Training sets $\beta = 0.99$ here", [3], [3])
     assert quarantine.twins(r"Training sets $\beta = 0.9$ here", r"Training sets $\beta = 0.9$ here.", [3], [3])
+    a, b = r"The objective is $\sum_{i=2}^{8} x_i + \sum_{j=3}^{9} y_j$", r"The bound needs $\prod_{i=2}^{8} a_i > \prod_{j=3}^{9} b_j$"
+    assert not quarantine.twins(a, b, [3], [3]), "nor where a sum begins"
 
 
 @pytest.mark.parametrize("a, b", [

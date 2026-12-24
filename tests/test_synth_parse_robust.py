@@ -129,7 +129,7 @@ def test_a_short_command_in_a_formula_survives_the_parse(quote):
     assert jsonx.parse_json_obj('{"quote": "%s"}' % quote) == {"quote": quote}
 
 
-@pytest.mark.parametrize("reply", [r'{"latex": "x \ne yz"}', r'{"latex":"x \ne yz"}'])
+@pytest.mark.parametrize("reply", [r'{"latex": "x \ne yz"}', r'{"latex":"x \ne yz"}', r'{"latex" : "x \ne yz"}', '{"latex":\n    "x \\ne yz"}'])
 def test_the_latex_field_is_a_formula_without_dollars(reply):
     assert jsonx.parse_json_obj(reply) == {"latex": r"x \ne yz"}
 

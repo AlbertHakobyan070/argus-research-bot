@@ -89,13 +89,13 @@ that finds, rewrites, masks and shortens them.
   sign and prime counts, and one that a model laid out otherwise, shortened or
   reordered becomes the page's own. Where the page has plain characters (most PDFs,
   and web pages whose formulas a converter flattened), the model's LaTeX must print
-  the same letters, digits and signs in the same order, operators too, as one stretch
-  of the text that begins and ends where an expression does: `E = m` is not in
+  the same letters, digits and signs in the same order, the common operators too, as one
+  stretch of the text that begins and ends where an expression does: `E = m` is not in
   `E = mc^2`, but `a = b` is in `a = b = c`. Only a letter's index and its power may
-  change places, and a large sign and its limits. Brackets, accents, primes, what is
-  an index and a fraction's bar that a PDF's text has lost cannot be compared there;
-  a formula whose brackets do not pair up is refused. So is one that the page has only
-  right after a "not". A quoted sentence may spell a formula otherwise than the page
+  change places, and a large sign and its limits. Brackets, accents, primes, rare operators
+  (`\uplus`), what is an index and a fraction's bar that a PDF's text has lost are not
+  compared there; a formula with more opening than closing brackets, or fewer, is refused.
+  So is one that the page has only right after a "not". A quoted sentence may spell a formula otherwise than the page
   (LaTeX or plain characters), but its LaTeX not with another operator; an operator
   typed in plain characters is punctuation, and raised and lowered characters count
   alike. Of a long document the digest reads parts: its prompt also lists the
@@ -118,7 +118,7 @@ that finds, rewrites, masks and shortens them.
 - **Older reports.** Asking for a finished report's files (`/report`, or **Send to
   chat** in the console) first brings its `report.md` to the same form and draws
   the formulas in `report.pdf`. Whatever fails there is said, and the files go out
-  as they are.
+  as they are by then.
 
 Not covered: in a PDF, a formula inside a line of text or in rows too long for the
 model, a scanned page, and maths fonts without a name or under one of the
