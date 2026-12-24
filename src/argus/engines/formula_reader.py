@@ -432,7 +432,7 @@ class _Model:
 _FUNCTIONS = ("arccos arcsin arctan arg cos cosh cot coth csc deg det dim exp gcd hom inf ker lg lim liminf limsup ln log max min "
               "Pr sec sin sinh sup tan tanh").split()
 # what a command prints; the long arrows and some relations are drawn as two signs
-_LARGE, _QUOTIENT, _HAT, _OPEN, _CLOSE, _ROW_END, _HELD, _END, _APART = "\ue010\ue011\ue012\ue013\ue014\ue015\ue016\ue017\ue018"      # marks for ``_in_order``
+_LARGE, _QUOTIENT, _HAT, _OPEN, _CLOSE, _ROW_END, _HELD, _END, _APART = "\ue010\ue011\ue012\ue013\ue014\ue015\ue016\ue017\ue018"      # marks for ``_braces``
 _PRINTED = {name: name for name in _FUNCTIONS} | {name: sign for sign, names in (_SIGNS | _COUNTED).items() for name in names.split()} | {
     "iint": "∬", "iiint": "∭", "ell": "l", "Re": "R", "Im": "I", "hbar": "ħ", "intercal": "T", "triangle": "Δ", "triangleq": "Δ=", "coloneq": ":=", "coloneqq": ":=",
     "eqqcolon": "=:", "neq": "≠", "ne": "≠", "notin": "∉", "cong": "∼=", "models": "|=", "longrightarrow": "-→", "longmapsto": "-→",
@@ -518,66 +518,94 @@ def set_out(text: str) -> tuple[str, set[int], set[int]]:
     return signs, starts, ends
 
 
-_ATOM = rf"(?:{_HELD}\d+{_END}|\d+(?:‧\d+)*|[^\s{{}}_^&{_LARGE}{_QUOTIENT}])"
-_UNIT = re.compile(rf"({_LARGE}?)(?:{_QUOTIENT}\s*({_ATOM})\s*({_ATOM})|({_ATOM}))((?:[\s&]*[_^]\s*{_ATOM})*)")
+_ATOM = rf"(?:{_HELD}\d+{_END}|\d+(?:‧\d+)*|[^\s{{}}_^&{_LARGE}{_QUOTIENT}{_HELD}{_END}])"
+_FRACTION = re.compile(rf"{_QUOTIENT}\s*({_ATOM})\s*({_ATOM})")
+_UNIT = re.compile(rf"({_LARGE}?)({_ATOM})((?:[\s&]*[_^]\s*{_ATOM})*)")
 # TeX's fonts have tall brackets and wide hats under the codes of letters, and an equation's number stands at the end of its line
-_BESIDES = {"[": "h", "]": "i", _OPEN: "n", _CLOSE: "o", _HAT: "[b-g]", _ROW_END: r"[A-Z]?\d{1,3}(?:‧\d{1,3})*[a-z]?"}
-_DEEPEST, _WIDEST = 20, 50_000          # braces in braces, and the pattern's length: no formula has more
+_BESIDES = {"[": "h", "]": "i", _OPEN: "n", _CLOSE: "o", _HAT: "bcdefg"}
+_NUMBER = re.compile(r"([A-Z]?\d{1,3}(?:‧\d{1,3}){0,3})[a-z]?")
+_DEEPEST, _MOST_LOOKS = 20, 2_000_000   # braces in braces, and places looked at for one formula: no real one needs more
 
 
 @lru_cache(maxsize=64)
-def _in_order(tex: str, operators: bool) -> str:
-    """A pattern for what the formula ``tex`` prints, sign after sign, "" for one too intricate. Only a letter's index and its
-    power change places, and what stands around a large sign; a fraction's bar may be lost, and a product's sign left out."""
-    held: list[str] = []
+def _braces(tex: str) -> list[list[tuple[str, str, list[str]]]]:
+    """What stands in each pair of braces of the formula ``tex``, the whole of it last: sign after sign, each with a mark
+    before it if it is a large one, and with what stands at its corners. Nothing for one with too many braces in braces."""
+    rows: list[list[tuple[str, str, list[str]]]] = []
 
-    def sign(atom: str) -> str:
-        if atom[0] == _HELD:
-            return held[int(atom[1:-1])]
-        return re.escape(_plain(atom, _COUNTED if operators else ())).replace("/", "/?").replace("·", "[·⁎]")
+    def hold(units: list[tuple[str, str, list[str]]]) -> str:
+        rows.append(units)
+        return f"{_HELD}{len(rows) - 1}{_END}"
 
-    def row(m: re.Match) -> str:
-        out, before = "", ""                                    # what may stand before the next sign
-        for large, over, under, atom, scripts in _UNIT.findall(m[1]):
-            base = sign(atom) if atom else sign(over) + "/?" * operators + sign(under)
-            if atom in _BESIDES:
-                before += f"(?:{_BESIDES[atom]})?"
-            around = [s for script in re.findall(_ATOM, re.sub(r"[_^]", " ", scripts)) if (s := sign(script))]
-            if len(around) > 3:
-                around = ["".join(around)]
-            orders = permutations([base, *around]) if large else ([base, *order] for order in permutations(around))
-            unit = "|".join(dict.fromkeys(map(f"[⁎{_APART}]?".join, orders)))
-            if not unit:
-                continue
-            if before or "|" in unit:
-                unit = f"(?>(?:{before})??(?:{unit}))"
-            product = f"[·⁎{_APART}]?" if operators and out and atom not in ("/", "·") and not out.endswith(("[·⁎]", "/?")) else ""
-            out, before = out + product + unit, ""
-        held.append(out + (f"(?:{before})??" if before else ""))
-        return f"{_HELD}{len(held) - 1}{_END}"
+    def row(inner: str) -> str:
+        inner = _FRACTION.sub(lambda m: hold([("", m[1], []), ("", "/", []), ("", m[2], [])]), inner)
+        return hold([(large, atom, re.findall(_ATOM, re.sub("[_^]", " ", corners))) for large, atom, corners in _UNIT.findall(inner)])
 
-    tex = _in_text(_POINT.sub("‧", _NO_ZERO.sub("0.", tex)))
+    tex = _in_text(_POINT.sub("‧", _NO_ZERO.sub("0.", re.sub(rf"[⁎‧{_LARGE}-{_APART}]", "", tex))))
     for _ in range(_DEEPEST):
-        if tex == (tex := re.sub(r"\{([^{}]*)\}", row, tex)):
-            row(re.fullmatch(r"([\s\S]*)", re.sub(r"[{}]", " ", tex)))
-            return re.sub(r"(?<=\d)/\?(?=\d)", f"[/{_APART}]", held[-1]) if len(held[-1]) < _WIDEST else ""
-        if max(map(len, held), default=0) > _WIDEST:
-            break
-    return ""
+        if tex == (tex := re.sub(r"\{([^{}]*)\}", lambda m: row(m[1]), tex)):
+            row(re.sub(r"[{}]", " ", tex))
+            return rows
+    return []
 
 
-def printed_in(tex: str, text: str, starts: Container[int] | None = None, ends: Container[int] = ()) -> bool:
+def _after(tex: str, text: str, places: set[int], operators: bool) -> set[int]:
+    """Where in ``text`` the formula ``tex`` ends if it begins at one of ``places``. It stands there sign after sign: only a
+    letter's index and its power change places, and what stands around a large sign; a fraction's bar may be lost, and a
+    product's sign left out. (No pattern of ``re``: that could not be stopped, and holds the interpreter.)"""
+    rows, looks = _braces(tex), 0
+    held: dict[tuple[str, frozenset[int]], set[int]] = {}       # where a pair of braces ends, by the places it begins at
+
+    def past(signs: str, places: set[int]) -> set[int]:
+        return {p + 1 for p in places if p < len(text) and text[p] in signs}
+
+    def follow(atom: str, places: set[int]) -> set[int]:
+        nonlocal looks
+        looks += len(places) + 1
+        if not places or looks > _MOST_LOOKS:
+            return set()
+        if atom[0] == _HELD:
+            if (key := (atom, frozenset(places))) not in held:
+                held[key] = along(rows[int(atom[1:-1])], places)
+            return held[key]
+        if atom in _BESIDES:
+            return places | past(_BESIDES[atom], places)
+        if atom == _ROW_END:
+            return places | {end for p in places if (m := _NUMBER.match(text, p)) for end in (m.end(1), m.end())}
+        sign = _plain(atom, _COUNTED if operators else ())
+        if sign == "/":                                         # between two numbers there is a gap at least
+            return past("/" + _APART, places) | {p for p in places if not text[p - 1:p + 1].isdigit()}
+        return past("·⁎", places) if sign == "·" else {p + len(sign) for p in places if text.startswith(sign, p)}
+
+    def along(units: list[tuple[str, str, list[str]]], places: set[int]) -> set[int]:
+        last = ""
+        for large, atom, around in units:
+            if operators and last and not {last, atom} & {"/", "·"}:
+                places = places | past("·⁎" + _APART, places)
+            orders = [around] if len(around) > 3 else permutations(around)
+            there: set[int] = set()
+            for order in permutations([atom, *around]) if large and len(around) <= 3 else ((atom, *order) for order in orders):
+                here = follow(order[0], places)
+                for corner in order[1:]:
+                    here = follow(corner, here | past("⁎" + _APART, here))
+                there |= here
+            places, last = there, atom if atom[0] == _HELD or _plain(atom, _COUNTED) else last
+        return places
+
+    return along(rows[-1], places) if rows else set()
+
+
+def printed_in(tex: str, text: str, starts: set[int] | None = None, ends: Container[int] = ()) -> bool:
     """Is the formula ``tex`` in ``text`` (``printed``, or ``set_out``: whole, with its operators), where it stands in plain
-    characters? Its signs are there in its own order (``_in_order``), no minus before a sum, and no other term beside an equation."""
+    characters? Its signs are there in its own order (``_after``), no minus before a sum, and no other term beside an equation."""
     signs = printed(tex)
-    pattern = _in_order(tex, starts is not None)
-    if not pattern or not any(map(str.isalnum, signs)):
+    if not any(map(str.isalnum, signs)):
         return False
-    if any(c in signs for c in _RELATIONS):
-        pattern = rf"(?<![-+±])(?:{pattern})(?![-+±])"
-    elif any(c in signs for c in "+-±"):
-        pattern = rf"(?<!-)(?:{pattern})"
-    return any(starts is None or m.start() in starts and m.end(1) in ends for m in re.finditer(f"(?=({pattern}))", text))
+    related = any(c in signs for c in _RELATIONS)
+    terms = "+-±" if related else "-" if any(c in signs for c in "+-±") else ""
+    first = {p for p in (range(len(text)) if starts is None else starts) if not p or text[p - 1] not in terms}
+    return any((starts is None or p in ends) and not (related and text[p:p + 1] in {*"+-±"})
+               for p in _after(tex, text, first, starts is not None))
 
 
 def _shaft(signs: list[_Glyph]) -> list[_Glyph]:

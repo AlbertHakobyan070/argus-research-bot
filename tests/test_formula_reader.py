@@ -384,6 +384,38 @@ def test_a_formula_with_braces_in_braces_takes_no_time():
     assert time.perf_counter() - t0 < 10
 
 
+@pytest.mark.parametrize("piece", [r"\sum_{", r"\xrightarrow{", r"\sum_{a}^{b_{", "x_{a}^{"])
+def test_what_stands_in_braces_is_looked_for_once_at_each_place(piece):
+    """A page may have hundreds of formulas, and each is compared."""
+    tex = piece * 9 + "x" + "}" * (piece * 9).count("{") + " = 1"
+    signs = formula_reader.printed(piece + "x" + "}" * piece.count("{") + " = 2")
+    t0 = time.perf_counter()
+    assert not any(formula_reader.printed_in(tex, signs + str(n)) for n in range(100))
+    assert time.perf_counter() - t0 < 1
+
+
+@pytest.mark.parametrize("tex, page", [
+    ("[" * 14 + "x = 1", "h"), (r"\{" * 14 + "x = 1", "n"), (r"\\ " * 7 + "x = 1", "1"), (r"\widehat{" * 11 + "x" + "}" * 11 + " = 1", "b"),
+    ("/" * 14 + "x = 1", "/"), (r"\frac{}{}" * 14 + "x = 1", "/")])
+def test_signs_that_may_be_missing_take_no_time_where_many_follow_each_other(tex, page):
+    """Each doubles the ways to look: for 24 brackets in a row the bot would have stood still for good."""
+    signs = formula_reader.set_out(page * 5000)
+    t0 = time.perf_counter()
+    assert not formula_reader.printed_in(tex, *signs)
+    assert time.perf_counter() - t0 < 1
+
+
+@pytest.mark.parametrize("tex, there", [
+    ("\ue010x = 1", True), ("\ue013x = 1", True), ("\ue016x = 1", True), ("\ue018x = 1", True), ("⁎x = 1", True), ("‧x = 1", True), ("\ue0162\ue017x = 1", False)])
+def test_a_character_that_the_check_uses_itself_is_no_sign_of_a_formula(tex, there):
+    assert formula_reader.printed_in(tex, *formula_reader.set_out("so x = 1 is")) is there
+
+
+@pytest.mark.parametrize("tex, there", [(r"\frac{a} = 1", True), (r"\frac{b} = 1", False), (r"\frac{\frac{a}} = 1", True), (r"a = 1 \frac", True), (r"a = \frac1", True)])
+def test_a_fraction_without_its_second_part_is_no_error(tex, there):
+    assert formula_reader.printed_in(tex, *formula_reader.set_out("so a = 1 is")) is there
+
+
 @pytest.mark.parametrize("tex, text, whole", [
     ("E = m", "so E=mc² holds", False), ("E = m", "so E = m c² holds", False), ("E = mc^2", "so E = m c² holds", True),
     (r"(Y_1, Y_0) \perp D", "given that (Y1, Y0) ⫫ D | X, the", False), (r"(Y_1, Y_0) \perp D \mid X", "given that (Y1, Y0) ⫫ D | X, the", True),
