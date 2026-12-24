@@ -36,7 +36,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from .formulas import PLACEHOLDER, Formula, autoformat, mask
+from .formulas import PLACEHOLDER, SIGNS, Formula, autoformat, mask
 
 logger = logging.getLogger("argus.tools")
 
@@ -488,16 +488,17 @@ def _register_report_fonts() -> dict[str, str]:
 # carry color/symbol glyphs). Stripped only in the PDF text path — the
 # .md file and Telegram messages keep their emoji untouched.
 _EMOJI_RE = re.compile(
-    "["
+    "(?:["
     "\U0001F300-\U0001FAFF"   # pictographs, symbols, supplemental, emoticons
     "\U00002600-\U000027BF"   # misc symbols + dingbats (incl. warning sign)
     "\U0001F1E6-\U0001F1FF"   # regional indicator flags
-    "\U00002190-\U000021FF"   # arrows
     "\U0000FE0F"              # variation selector-16 (emoji presentation)
     "\U0000200D"              # zero-width joiner
-    "]+\\s?",
+    "]|[\U00002190-\U000021FF]\U0000FE0F)+\\s?",       # an arrow only as an emoji: "E → 0" is text
     flags=re.UNICODE,
 )
+# In a paragraph's markup, outside code: a sign with its accents that the text's font may lack.
+_SIGN_RE = re.compile(r'(?P<code><font name="Courier".*?</font>)|[^\x00-\u02ff\ue000-\uf8ff][\u0300-\u036f]*', re.S)
 
 
 def _strip_emoji(text: str) -> str:
@@ -533,6 +534,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         Preformatted, Table, TableStyle, HRFlowable, Flowable,
     )
     from reportlab.lib import colors
+    from reportlab.pdfbase import pdfmetrics
 
     fonts = _register_report_fonts()
 
@@ -640,6 +642,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         from . import pdf_formulas
     alone = re.compile(rf"\s*{PLACEHOLDER.pattern}\s*((?:\[\d{{1,3}}\]\s*)*)")
     undrawn: dict[str, str] = {}            # a problem -> the first formula that has it
+    mark = _drawn(found)                    # before ``sign`` adds to them
 
     def draw_formula(k: int, style, room: float):
         """Formula ``k`` no wider than ``room``; its LaTeX in the code face if the engine refuses it."""
@@ -652,11 +655,27 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
             undrawn.setdefault(problem, found[k].tex)
         return drawn
 
+    def sign(m: re.Match, glyphs: dict) -> str:
+        """One that the text's font lacks, and would print as an empty box: from the headings' font ("β", "≈"), and
+        a mathematical one that this lacks too ("⊙", "⇒") as a formula."""
+        nonlocal pdf_formulas
+        if m["code"] or ord(m[0][0]) in glyphs:
+            return m[0]
+        if ord(m[0][0]) in pdfmetrics.getFont(fonts["display"]).face.charToGlyph:
+            return f'<font name="{fonts["display"]}">{m[0]}</font>'
+        if not re.match("[ℓ←-⇪∀-⋿]", m[0]):
+            return m[0]
+        from . import pdf_formulas
+        found.append(Formula(SIGNS.get(m[0], m[0]).strip(), False, m[0]))
+        return f"\ue000{len(found) - 1}\ue001"
+
     def prose(html: str, style, room: float = content_width, **kwargs):
         """A paragraph, with its formulas drawn in it."""
+        glyphs = pdfmetrics.getFont(style.fontName).face.charToGlyph
+        html = _SIGN_RE.sub(lambda m: sign(m, glyphs), html)
         if not PLACEHOLDER.search(html):
             return Paragraph(html, style, **kwargs)
-        return pdf_formulas.paragraph(html, style, lambda k: draw_formula(k, style, room), **kwargs)
+        return pdf_formulas.paragraph(html, style, lambda k: draw_formula(k, style, room or content_width), **kwargs)
 
     def equation(k: int, cites: str):
         """A displayed formula on a line of its own, its citations at the right edge."""
@@ -934,7 +953,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
 
     problems = [f"formula `{tex[:80].replace('`', chr(39))}`: {problem}" for problem, tex in undrawn.items()]
     if found:
-        doc.keywords = "\n".join([_drawn(found), *problems])
+        doc.keywords = "\n".join([mark, *problems])
     doc.build(flow, **({"canvasmaker": pdf_formulas.FormulaCanvas} if found else {}))
     return problems
 

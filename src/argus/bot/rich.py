@@ -82,7 +82,7 @@ _COMMANDS = {
     "lVert": r"\Vert", "rVert": r"\Vert", "bm": r"\boldsymbol", "mathscr": r"\mathcal", "operatorname": r"\operatorname",
     "dbinom": r"\binom", "tbinom": r"\binom", "bigm": r"\big", "Bigm": r"\Big", "coloneqq": ":=", "sharp": r"\#",
     "vcentcolon": ":", "lesssim": r"\text{≲}", "gtrsim": r"\text{≳}", "leadsto": r"\text{⇝}", "triangleq": r"\text{≜}",
-    "underbrace": r"\underline", "fbox": r"\text", ":": r"\;"} | dict.fromkeys(
+    "rightsquigarrow": r"\text{⇝}", "underbrace": r"\underline", "fbox": r"\text", ":": r"\;"} | dict.fromkeys(
         "/ tiny scriptsize footnotesize small normalsize large middle boxed mathop mathrel mathbin mathord".split(), "")
 _NAME = r"\\[A-Za-z]+\*?(?:\{[A-Za-z\\, ]*\})?"
 _STACKED = re.compile(rf"\\(underset|overset|stackrel)\s*({_BRACES})\s*"        # over or under one sign or operator
@@ -102,7 +102,7 @@ def _tex(tex: str) -> str:
     tex = re.sub(rf"\\begin\{{array\}}\s*{_BRACES}", r"\\begin{matrix}", tex).replace(r"\end{array}", r"\end{matrix}")
     tex = tex.replace("{gathered}", "{gather}").replace("~", r"\ ")
     tex = re.sub(rf"\\xrightarrow\s*({_BRACES})", r"\\longrightarrow^\1", tex)
-    tex = _STACKED.sub(_unstacked, tex)
+    tex = _STACKED.sub(_unstacked, re.sub(r"\{(\{[^{}]*\})\}", r"\1", tex))                 # "\stackrel{{p}}{{\to}}"
     tex = re.sub(r"\\([A-Za-z]+|.)(\*?)", lambda m: _COMMANDS.get(m[1], f"\\{m[1]}")      # "\alpha*": one name to an iPhone
                  + " *" * (bool(m[2]) and m[1] != "operatorname"), tex)
     return re.sub(r"(\\text[a-z]*\{[^{}]*\})|([^\x00-\x7f])",

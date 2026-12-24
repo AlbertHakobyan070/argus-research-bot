@@ -315,7 +315,7 @@ _UNIT = re.compile(r"(?:\d[\d.,]*)?(?:m[²³]|[µμ](?:[smglLMAVWFHJNT]|mol|Pa|H
 _WORDS = re.compile("[α-ωά-ώ]{3}|[\U0001d400-\U0001d7ff]{3}")    # Greek; and letters styled for a post's headline
 _NONE = "\ue003"                                                # where no formula is, nor goes on
 _STARTS = re.compile(rf"(?P<kept>{_CODE}|(?:\[[^\[\]\n]*+)?\]\([^)\n]{{0,2000}}+\)|https?://\S+|</?[A-Za-z][^<>\n]*+>)"
-                     rf"|(?<![^\W\d_]['’])(?<![\w\\./:@#&^)\]}}${_INLINE}{_DISPLAY}{_END}-])"               # Cohen's κ
+                     rf"|(?<![^\W\d_]['’])(?<![\w\u0300-\u036f\\./:@#&^)\]}}${_INLINE}{_DISPLAY}{_END}-])"  # Cohen's κ
                      r"(?=[-−]?(?:[^\W_]|[(‖∥∑∏∫√∇∂]|\|\S))", re.S)
 _GOES_ON = re.compile(rf"[\w\\^@{{${_INLINE}{_DISPLAY}]|\.\w|,\d")  # "n_gpu_layers", "x_1.py", "θ$_0$", "0,05"
 _MARKED = re.compile(r"[^\s*'’]{1,12}[*'’](?= ?[=<>≤≥≠≈∼~∝≡∈∉]|[(\[_^])")                    # "*β* = 0.4", "'β' = 2"

@@ -481,6 +481,27 @@ def test_a_report_without_formulas_needs_no_formula_engine(tmp_path, monkeypatch
         markdown_to_pdf("So $x^2$ holds.\n", str(tmp_path / "maths.pdf"), title="Maths")
 
 
+def test_a_sign_outside_a_formula_is_no_empty_box(tmp_path, monkeypatch):
+    """The text's font has few of them: the others come from another font, or are drawn as a formula."""
+    from reportlab.pdfbase.ttfonts import TTFont
+
+    from argus import pdf_formulas
+    boxes, split = [], TTFont.splitString
+
+    def spy(self, text, *args, **kwargs):
+        boxes.extend((self.fontName, sign) for sign in text if ord(sign) not in self.face.charToGlyph)
+        return split(self, text, *args, **kwargs)
+
+    monkeypatch.setattr(TTFont, "splitString", spy)
+    monkeypatch.setattr(pdf_formulas.Drawn, "latex", lambda *_: None)          # the invisible text over a formula
+    md = ("# A β-VAE\n\nThen E→p 0, with ⊙ the product, **≈ 5 %** of a β-VAE's θ̃ and `β`,\nso a ⇒ b.\n\n> The σ-field\n\n"
+          "| ⊙ | size |\n|---|---|\n| λ | noise ∼ signal |\n\n```\nα → β\n```\n")
+    drawn = _drawings(md, tmp_path, monkeypatch)
+    text = " ".join("".join(page.extract_text() for page in pypdf.PdfReader(tmp_path / "r.pdf").pages).split())
+    assert boxes == [] and "Then E→p 0, with" in text and "≈ 5 % of a β-VAE's θ̃ and" in text
+    assert [tex for *_, tex in drawn] == [r"\odot", "⇒", r"\odot", r"\sim"] and min(width for _, _, width, *_ in drawn) > 3
+
+
 def test_report_builder_records_a_formula_the_pdf_could_not_draw(tmp_path, monkeypatch):
     import types
 

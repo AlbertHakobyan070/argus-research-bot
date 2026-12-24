@@ -63,9 +63,10 @@ def test_a_second_request_changes_nothing(tmp_path, drawn):
     assert tools.refresh_report(tmp_path, title=TOPIC) == [] and _files(tmp_path) == before and drawn == []
 
 
-def test_a_new_reports_pdf_is_not_rendered_again(tmp_path, drawn):
-    (tmp_path / "report.md").write_text(NEW, encoding="utf-8")
-    tools.markdown_to_pdf(NEW, str(tmp_path / "report.pdf"), title=TOPIC)
+@pytest.mark.parametrize("new", [NEW, NEW + "\nHere ⊙ is the product.\n", "# A sign\n\nHere ⊙ is the product.\n"])
+def test_a_new_reports_pdf_is_not_rendered_again(tmp_path, drawn, new):
+    (tmp_path / "report.md").write_text(new, encoding="utf-8")
+    tools.markdown_to_pdf(new, str(tmp_path / "report.pdf"), title=TOPIC)
     before = _files(tmp_path)
     drawn.clear()
     assert tools.refresh_report(tmp_path, title=TOPIC) == [] and _files(tmp_path) == before and drawn == []

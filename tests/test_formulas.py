@@ -77,6 +77,7 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
     ("the model y = Xβ + ε and R² = 0.93", r"the model $y = X\beta + \epsilon$ and $R^2 = 0.93$"),
     ("returns G_t = ∑_{k=0}^∞ γ^k r_{t+k+1} (discounted)", r"returns $G_t = \sum_{k=0}^\infty \gamma^k r_{t+k+1}$ (discounted)"),
     ("θ̂ = argmin_θ ‖y − Xθ‖₂² / √n", r"$$\hat{\theta} = \arg\min_\theta \|y - X\theta\|_2^2 / \sqrt{n}$$"),
+    ("in θ̃0 ± Φ⁻¹(1 − α/2)σ̂/√N", r"in θ̃0 ± $\Phi^{-1}(1 - \alpha/2)\hat{\sigma}/\sqrt{N}$"),               # not from the "0" on
     ("KL(q_φ(z|x)∥p_θ(z|x)), and D_KL(q||p) >= 0", r"$\operatorname{KL}(q_\phi(z|x)\|p_\theta(z|x))$, and $D_{KL}(q\|p) \geq 0$"),
     (r"With D_{KL}(P\|Q)=0, KL(q(z\|x) \|\| p) and the optimal θ̂* or V*(s) ≥ 2 * θ",
      r"With $D_{KL}(P\|Q)=0$, $\operatorname{KL}(q(z|x) \| p)$ and the optimal $\hat{\theta}^*$ or $V^*(s) \geq 2 \cdot \theta$"),
