@@ -181,6 +181,7 @@ class _Paragraph(Paragraph):
         return width, self.height
 
     def split(self, width, height):
+        width = getattr(self, "width", width)                   # as wrapped: a table names its cell's, padding included
         room = height
         while parts := super().split(width, room):              # by its own measure: less room until the first part fits
             over = parts[0].wrap(width, height)[1] - height
