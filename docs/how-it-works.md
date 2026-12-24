@@ -80,11 +80,12 @@ that finds, rewrites, masks and shortens them.
   the page's picture (`engines/formula_reader.py`): a small image-to-LaTeX model
   on the CPU, in a process of its own, for up to a minute per PDF. A reading is
   kept only when it prints the letters and digits that the PDF has at that place,
-  its numbers and points as they stand there, every relation, sum, root, bar or
-  arrow the PDF has a name or one of TeX's codes for, no plus, minus or equals sign
-  more, and another of those signs only where the PDF has one without a name; if
-  not, the row gets two more looks. Dots, products and rarer operators are not
-  compared. It is then part of the source's text, for the quote check as well.
+  each of its numbers, point included, somewhere in that row, every relation, sum,
+  root, bar or arrow the PDF has a name or one of TeX's codes for, no plus, minus or
+  equals sign more, and another of those signs only where the PDF has one without a
+  name; if not, the row gets two more looks. Not compared are dots, products and
+  rarer operators, nor where in the row a number or a sign stands. It is then part
+  of the source's text, for the quote check as well.
 - **Into the notes.** A source's formulas have places of their own in its note,
   beside its claims. Each is looked for on the page itself; a sentence quoted with
   it proves nothing about it. Where the page has it in LaTeX, every letter, number,
