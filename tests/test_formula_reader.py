@@ -21,7 +21,7 @@ pytest.importorskip("pypdfium2")
 _FONTS = {"T": ("Times-Roman", ""), "MI": ("CMMI10", "15 /epsilon1 96 /lscript"), "SY": ("CMSY10", ""), "EX": ("CMEX10", ""), "AM": ("MSAM10", ""),
           "NX": ("CMEX9", "88 /summation 90 /integral"), "CM": ("CMMI8", "/G0"), "LM": ("LMMathItalic10-Bold", "/G0"), "BX": ("CMBX10", "/G0"), "GS": ("CMSY10", "/G0"),
           "PZ": ("PazoMath-Italic", ""),
-          "NS": ("CMSY8", "0 /minus 20 /lessequal 24 /similar 33 /arrowright 50 /element 59 /uni21DD")}
+          "NS": ("CMSY8", "0 /minus 17 /radical 20 /lessequal 24 /similar 33 /arrowright 50 /element 59 /uni21DD")}
 _PROSE = "The estimator solves the moment condition below and it converges at the usual rate"
 
 
@@ -125,7 +125,9 @@ def test_a_reading_with_other_letters_than_the_page_is_dropped(model, reading):
 
 @pytest.mark.parametrize("number, reading, kept", [
     ("12.5", "1 2 . 5", True), ("12.5", "1 2 5", False), ("12.5", "2 1 . 5", False), ("125", "1 2 . 5", False), ("1, 2", "2 1", False),
-    ("12", r"\frac { 1 } { 2 }", True), ("10 000", r"1 0 \, 0 0 0", True)])
+    ("12", r"\frac { 1 } { 2 }", True), ("10 000", r"1 0 \, 0 0 0", True),
+    (".125", ". 1 2 5", True), (".125", "1 2 5", False), ("125", ". 1 2 5", False), ("[.6, .8]", "[ . 6 , . 8 ]", True), ("[.6, .8]", "[ 6 , . 8 ]", False),
+    ("(1).3", "( 1 ) . ^ { 3 }", True), ("0.5", "0 . ^ { 5 }", True), ("1...5", r"1 \ldots 5", True), ("s.t. 5", r"\mathrm { s . t . } 5", True)])      # a footnote's number
 def test_a_number_has_the_pages_digits_in_their_order(model, number, reading, kept):
     model.answers = [f"Y = D U + {reading}"]
     page = [*_text(700, 3), *_row(645), ("T", 10, 238, 645, f"+ {number}"), *_text(615, 3)]
@@ -162,6 +164,7 @@ def test_a_reading_that_the_page_contradicts_gets_two_more_looks(model):
     (r"\024", r"Y \leqslant D U", True), (r"\024", r"Y \geq D U", False), (r"\024", "Y D U", False),        # ≤
     (r";", r"Y \leadsto D U", True), (r";", r"Y \sim D U", False),                                          # ⇝
     (r"\000", "Y - D U", True), (r"\000", "Y + D U", False),                                                # −
+    (r"\021", r"Y \sqrt { D U }", True), (r"\021", "Y D U", False), ("", r"Y \sqrt { D U }", False),          # √
     (r"\000!", r"Y \xrightarrow { } D U", True),                                # an arrow is drawn with a minus sign
 ])
 def test_a_reading_with_another_sign_than_the_page_names_is_dropped(model, sign, reading, kept):

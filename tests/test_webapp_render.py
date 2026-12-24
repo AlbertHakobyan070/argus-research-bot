@@ -175,8 +175,8 @@ def test_the_console_draws_with_the_vendored_katex():
     assert got == [True] * len(formulas)
     common = (server.STATIC_DIR / "views" / "common.js").read_text(encoding="utf-8")
     [folder] = re.findall(r'KATEX = "/static/([^"]+)"', common)
-    for name in re.findall(r"\$\{KATEX\}([\w.]+)", common):
-        assert (server.STATIC_DIR / folder / name).is_file(), name
+    names = re.findall(r"\$\{KATEX\}([\w.]+)", common)
+    assert names and all((server.STATIC_DIR / folder / name).is_file() for name in names), names
 
 
 def test_a_formula_stays_readable_when_the_renderer_breaks():

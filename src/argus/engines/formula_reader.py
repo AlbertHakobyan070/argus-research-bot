@@ -631,20 +631,21 @@ def _shaft(signs: list[_Glyph]) -> list[_Glyph]:
 
 def _same(tex: str, row: _Group) -> bool:
     """Does ``tex`` print the row's letters and digits, a Greek one for each without a name, its
-    numbers as they stand there, at least the signs the PDF names there, no plus, minus or equals
-    sign that it does not have, and another sign only for one that has no name?"""
+    numbers and points as they stand there, at least the signs the PDF names there, no plus, minus or
+    equals sign that it does not have, and another sign only for one that has no name?"""
     shaft = _shaft(row.own)
-    page = Counter("".join(g.prints for g in row.own if g not in shaft))
+    page = Counter("".join(g.prints or "√" * (g.ch == "√") for g in row.own if g not in shaft))
     signs = _signs(re.sub(r"\\long(?:rightarrow|mapsto)(?![A-Za-z])", r"\\to ", tex))
-    read = Counter(_plain(signs))
+    read = Counter(_plain(signs, "√"))
     maybe = Counter(g.ch for g in row.own if not g.prints)      # a "+" of a font of signs; and any sign may have the code 0
     if any(read[c] > page[c] + maybe[c] + maybe["\0"] for c in "+-="):
         return False
-    stream = "".join(g.prints or g.ch or " " for g in row.own).replace(":", ".")        # the maths italic has the point there
-    if any(number not in stream for number in re.findall(r"\d+(?:\.\d+)*", signs)):
+    stream = " " + "".join(g.prints or g.ch or " " for g in row.own).replace(":", ".")  # the maths italic has the point there
+    numbers = [re.sub(r"[\s^{]", "", n) for n in re.findall(r"(?:\.[\s^{]*)?\d+(?:\.\d+)*", signs)]    # ").^{3}", a footnote's, is ").3"
+    if not all(re.search(rf"(?<![^\w.]\.){re.escape(n)}", stream) for n in numbers):
         return False
     nameless = page.pop("?", 0)
-    unnamed = sum(not g.prints and (g.ch in ("/", "~") or bool(g.maths) and g.ch not in (",", ".", ";", ":")) for g in row.own)
+    unnamed = sum(not g.prints and g.ch != "√" and (g.ch in ("/", "~") or bool(g.maths) and g.ch not in (",", ".", ";", ":")) for g in row.own)
     more = read - page
     letters = {c: n for c, n in more.items() if c.isalnum()}
     return (not page - read and sum(letters.values()) == nameless and all(c in _GREEK for c in letters)

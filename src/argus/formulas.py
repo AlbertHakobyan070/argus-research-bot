@@ -492,14 +492,15 @@ def _clean(body: str) -> tuple[str, str]:
 
 # a value: "\eta = 0.9", "95\%", "p < {.05}", "[0.12, 0.58]"; an index, a power or a bound of 0 or 1 is none
 _STATED = re.compile(r"(?:^|[=<>≤≥≈]|\\(?:approx|sim|leq?|geq?)(?![A-Za-z]))[\s{}]*(?:\\(?:math[a-z]+|text[a-z]*|boldsymbol|bm)(?![A-Za-z])[\s{}]*)?"
-                     r"[-−+]?(?![01](?!(?:[.,]|\{,\}|\\,)?\d|e[-+]?\d|\s*(?:\\?%|\\(?:times|cdot)\s*10)))(\.?\d+(?:[.,]\d+)*)")
+                     r"[-−+]?(?![01](?!(?:[.,]|\{,\}|\\,)?\d|e[-+]?\d|\s*(?:\\?%|\\(?:times|cdot)\s*10)))(\.?\d+(?:(?:[.,]|\{,\}|\\,)\d+)*)")
 _INTERVAL = re.compile(r"\[([^][,]*),([^][,]*)\]")
 
 
 def stated(tex: str) -> list[str]:
     """The values that a formula states, the ends of an interval too, but none in an index or a power ("i = 2" under a sum)."""
     tex = re.sub(rf"[_^]\s*{_BRACES}", "", tex)
-    return [value for part in (tex, *(end for ends in _INTERVAL.findall(tex) for end in ends)) for value in _STATED.findall(part)]
+    parts = (tex, *(end for ends in _INTERVAL.findall(tex) for end in ends))
+    return [re.sub(r"\{,\}|\\,", ",", value) for part in parts for value in _STATED.findall(part)]
 
 
 def in_cell(tex: str) -> str:

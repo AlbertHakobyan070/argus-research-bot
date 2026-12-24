@@ -386,6 +386,13 @@ def test_two_values_that_formulas_state_make_twins(a, b):
     assert not quarantine.twins(a, b, [3], [4]), "of one source only"
 
 
+@pytest.mark.parametrize("number", [r"1\,000", "1{,}000", r"2\,500", "2{,}500"])
+def test_a_number_with_its_thousands_apart_is_one_value(number):
+    plain = "".join(filter(str.isdigit, number))
+    a, b = f"The corpus does not hold $n = {number}$ documents or $m = {plain}$ examples", f"Each hidden layer has $x = {number}$ inputs and $y = {plain}$ weights"
+    assert not quarantine.twins(a, b, [3], [3]), "one number in two spellings, not two that agree"
+
+
 def test_a_judges_reason_keeps_its_formula():
     rows = [{"section": "Loss", "text": "The loss is:\n\n$$L = a$$ [1]", "reason": r"the source gives \([0, 1]\), not [42]"}]
     assert render_cut_appendix(rows).endswith(
