@@ -492,7 +492,7 @@ def _clean(body: str) -> tuple[str, str]:
 
 # a value: "\eta = 0.9", "95\%", "p < {.05}", "[0.12, 0.58]"; an index, a power or a bound of 0 or 1 is none
 _STATED = re.compile(r"(?:^|[=<>≤≥≈]|\\(?:approx|sim|leq?|geq?)(?![A-Za-z]))[\s{}]*(?:\\(?:math[a-z]+|text[a-z]*|boldsymbol|bm)(?![A-Za-z])[\s{}]*)?"
-                     r"[-−+]?(?![01](?![.,]?\d))(\.?\d+(?:[.,]\d+)*)")
+                     r"[-−+]?(?![01](?!(?:[.,]|\{,\}|\\,)?\d|e[-+]?\d|\s*(?:\\?%|\\(?:times|cdot)\s*10)))(\.?\d+(?:[.,]\d+)*)")
 _INTERVAL = re.compile(r"\[([^][,]*),([^][,]*)\]")
 
 

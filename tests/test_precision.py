@@ -54,6 +54,13 @@ def test_a_value_counts_in_braces_and_without_its_zero(tex, figure):
     assert bool(scan(f"The rate is ${tex}$ here.")) is figure
 
 
+@pytest.mark.parametrize("tex, figure", [
+    (r"\lambda = 1 \times 10^{-4}", True), (r"1 \times 10^{-4}", True), (r"1\cdot 10^5", True), ("1e-4", True), (r"1\%", True), (r"p < 1\%", True), ("n = 1{,}000", True),
+    (r"n = 1\,000", True), ("k = 1", False), ("x > 0", False), (r"n = 1 \times m", False), ("p = 1 - q", False), ("O(1)", False), (r"\sum_{i=1}^{n} x_i", False)])
+def test_a_one_is_a_figure_only_with_more_behind_it(tex, figure):
+    assert bool(scan(f"The rate is ${tex}$ here.")) is figure
+
+
 FETCHED = [{"url": "https://a.example/p", "title": "A"}, {"url": "https://b.example/p", "title": "B"}]
 BRIEF = {"sub_questions": [{"q": "What is X?", "kind": "web"}], "summary": "s"}
 BODY = "X shipped in 2024 to 3 regions. X is a graph runtime [1]. X pauses at interrupts [2]."
