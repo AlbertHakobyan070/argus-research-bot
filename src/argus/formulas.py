@@ -444,9 +444,11 @@ _NUMBERED = re.compile(rf"\\(begin|end)\{{({'|'.join(_ENV_NAMES)})\*?\}}")
 # shorthands papers define for themselves, and fonts not every renderer has
 _SPELLED_OUT = ({n: rf"\mathbb{{{n[0]}}}" for n in "E EE R RR N NN Z ZZ Q QQ C CC PP".split()}
                 | {n: rf"\operatorname{{{n}}}" for n in "Var Cov Corr KL tr diag sign softmax".split()}
-                | {"mathbbm": r"\mathbb", "mathds": r"\mathbb", "symbf": r"\boldsymbol", "symbfit": r"\boldsymbol",
+                | {"mathbbm": r"\mathbb", "mathbbmss": r"\mathbb", "mathds": r"\mathbb", "symbf": r"\boldsymbol", "symbfit": r"\boldsymbol",
                    "mbox": r"\text", "textsc": r"\text", "indep": r"\perp", "upmodels": r"\perp", "mathbfcal": r"\mathcal",
-                   "nicefrac": r"\frac", "dd": r"\mathrm{d}"})
+                   "euscr": r"\mathcal", "nicefrac": r"\frac", "dd": r"\mathrm{d}", "rightsquarrow": r"\leadsto",
+                   "operatornamewithlimits": r"\operatorname*"})
+_LETTER_NAME = re.compile(r"\\operatorname(\*?)\s*\{\s*(\\math[a-z]+\s*\{[^{}]*\})\s*\}")       # \operatorname{\mathbb{E}}: "mathbbE" in the PDF
 _CITES_IN = re.compile(r"(.*?\S)(?:\\[,;: ]|\\q?quad(?![A-Za-z])|~|\s)++((?:\[\d{1,3}\]\s*)+)")
 _COLOUR = r"\s*+(?:\[\w+\]\s*+)?\{[^{}]*\}"                     # after \color: "{red}", "[HTML]{FF0000}"
 _COLOURS = [(re.compile(command), left + "\0") for command, left in (                       # and what is left without them
@@ -456,7 +458,9 @@ _COLOURS = [(re.compile(command), left + "\0") for command, left in (           
 
 
 def _spell_out(tex: str) -> str:
-    return re.sub(r"\\([A-Za-z]+)", lambda m: _SPELLED_OUT.get(m[1], m[0]), tex)
+    tex = re.sub(r"\\([A-Za-z]+)", lambda m: _SPELLED_OUT.get(m[1], m[0]), tex)
+    tex = re.sub(r"\\overset\s*\{\s*([\^~¯])\s*\}(?=\s*\{)", lambda m: {"^": r"\hat", "~": r"\tilde", "¯": r"\bar"}[m[1]], tex)
+    return _LETTER_NAME.sub(lambda m: rf"\mathop{{{m[2]}}}" if m[1] else m[2], tex)
 
 
 def _clean(body: str) -> tuple[str, str]:
@@ -674,7 +678,8 @@ def fold(text: str) -> str:
     LaTeX names, operators as the signs they print (``OPERATORS``), layout commands and equation numbers out."""
     text = re.sub(r"\\(?:tag\*?|label|begin|end)\{[^{}]*\}", " ", _spell_out(text))
     for _ in range(3):                                          # "(a/b)/c": the inner one in the next round
-        text = _SLASH.sub(r" ⁄ \1 ", text)
+        if text == (text := _SLASH.sub(r" ⁄ \1 ", text)):
+            break
     text = re.sub(r"\^\s*(?:\*|\{\s*\*\s*\})", " ⋆ ", text.replace(r"\|", "‖").replace("||", "‖"))
     text = re.sub(r"([.·⋅])(?: ?\1){2}", "…", text)
     text = re.sub(r"(?m)^[^\\$\n]+$", lambda m: re.sub(r"(?<=\s)~(?=\s)", "∼", m[0]), text).translate(_TYPED)      # LaTeX's "~" is a space

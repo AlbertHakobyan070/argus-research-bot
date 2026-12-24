@@ -87,7 +87,7 @@ class _Glyph(NamedTuple):
     y1: float
     maths: bool | None          # in a font that holds only maths; None: a fraction's bar
     ch: str = ""
-    prints: str = ""            # what it counts for against ``_pieces``
+    prints: str = ""            # what it counts for against ``_plain``
     base: float | None = None
     size: float = 0.0
     prose: bool = False         # a letter of a word

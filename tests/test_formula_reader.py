@@ -531,7 +531,7 @@ def test_the_real_model_reads_a_formula():
     except errors.LocalEntryNotFoundError:
         pytest.skip("the model is not downloaded")
     [tex] = formula_reader.read(_pdf([*_text(700, 3), *_row(645), *_text(615, 3)]), 1)[0]
-    assert Counter("".join(formula_reader._pieces(tex))) == Counter("Y=DU")      # the stand-in font is upright, so is the reading
+    assert Counter(formula_reader.printed(tex)) == Counter("Y=DU")      # the stand-in font is upright, so is the reading
 
 
 # --- in the fetcher -------------------------------------------------------------------------------------------------

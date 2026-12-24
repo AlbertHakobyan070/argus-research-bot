@@ -405,6 +405,11 @@ def test_clip_never_cuts_inside_a_formula(text, limit, want):
     (r"\mathbbm{1}(j \notin q) + \mathds{E}[Y]", r"\mathbb{1}(j \notin q) + \mathbb{E}[Y]"),
     (r"\Phi(\symbfit{o}) = W \mbox{ for } o", r"\Phi(\boldsymbol{o}) = W \text{ for } o"),
     (r"\Rightarrow \Exp \Zeta", r"\Rightarrow \Exp \Zeta"),                     # another command's first letters
+    (r"\operatorname{\mathbb{E}}[Y] = 2\operatorname {\mathbb {P}}(Y)", r"\mathbb{E}[Y] = 2\mathbb {P}(Y)"),       # arXiv's pages
+    (r"\operatornamewithlimits{\mathbb{E}}_{x \sim p} \euscr{D}", r"\mathop{\mathbb{E}}_{x \sim p} \mathcal{D}"),
+    (r"\operatornamewithlimits{arg\,min}_{u} f(u)", r"\operatorname*{arg\,min}_{u} f(u)"),
+    (r"\sqrt{n}(\hat\theta - \theta) \rightsquarrow N(0, 1)", r"\sqrt{n}(\hat\theta - \theta) \leadsto N(0, 1)"),
+    (r"{\overset{^}{\psi}}_{1} - \overset{~}{x} \in \mathbbmss{P}", r"{\hat{\psi}}_{1} - \tilde{x} \in \mathbb{P}"),        # Exa's text
 ])
 def test_a_papers_private_shorthand_is_spelled_out(written, spelled):
     assert autoformat(f"So ${written}$ holds.") == f"So ${spelled}$ holds."
