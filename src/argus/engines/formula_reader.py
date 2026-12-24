@@ -441,7 +441,7 @@ _IN_FONT = re.compile(r"\\(?:math[a-z]+|text[a-z]*|boldsymbol|bm|operatorname\*?
 def _pieces(tex: str) -> list[str]:
     """The letters, digits and signs that ``tex`` prints, a new piece wherever it leaves its line:
     at an index, a fraction, a root, a tall bracket, an accent."""
-    tex = re.sub(r"\\(?:begin|end)\{[^{}]*\}(?:\{[lcr|]*\})?", "&", tex)
+    tex = re.sub(r"\\(?:begin|end)\{[^{}]*\}(?:\{[lcr|:]*\})?", "&", tex)
     for _ in range(3):
         tex = _IN_FONT.sub(r" \1 ", tex)
     tex = re.sub(r"\\([A-Za-z]+|.)", lambda m: _PRINTED.get(m[1], "&" if m[1].isalpha() or m[1] == "\\" else ""), tex)

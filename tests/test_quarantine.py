@@ -375,6 +375,15 @@ def test_a_formulas_indices_make_no_twins_but_its_values_part_them():
     assert quarantine.twins(r"Training sets $\beta = 0.9$ here", r"Training sets $\beta = 0.9$ here.", [3], [3])
 
 
+@pytest.mark.parametrize("a, b", [
+    (r"The method sets $\beta = 0.9$ and $n = 100$", r"Tuning uses $n = 100$ observations with $\beta = 0.9$"),
+    (r"The method sets $\beta = 0.9$ and $n = 100$", "Tuning uses 100 observations with a rate of 0.9"),
+    (r"The method sets $\beta = 0.9, n = {100}$", r"Tuning uses 100 observations with $\beta = 0.9$")])
+def test_two_values_that_formulas_state_make_twins(a, b):
+    assert quarantine.twins(a, b, [3], [3]) and quarantine.twins(b, a, [3], [3])
+    assert not quarantine.twins(a, b, [3], [4]), "of one source only"
+
+
 def test_a_judges_reason_keeps_its_formula():
     rows = [{"section": "Loss", "text": "The loss is:\n\n$$L = a$$ [1]", "reason": r"the source gives \([0, 1]\), not [42]"}]
     assert render_cut_appendix(rows).endswith(

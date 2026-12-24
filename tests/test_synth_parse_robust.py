@@ -111,15 +111,20 @@ def test_escapes_that_are_right_already_stay_as_they_are():
     assert jsonx.parse_json_obj(json.dumps(want)) == want
 
 
-def test_a_quotes_line_break_before_a_short_word_stays():
+@pytest.mark.parametrize("quote", ["the objective $x \\ne 0$ given at\neq. (7),\ne.g. for all\nu in U,\n\ne 2 t \f, \b.",
+                                   "\ne.g. the estimator is unbiased", "\neq. (7) holds", "see \ne.g. this and \neq. (7)"])
+def test_a_quotes_line_break_before_a_short_word_stays(quote):
     """``\\ne`` is also a line break and "e.g."; the evidence check needs the quote as it was."""
-    want = {"quote": "the objective $x \\ne 0$ given at\neq. (7),\ne.g. for all\nu in U,\n\ne 2 t \f, \b."}
+    want = {"quote": quote}
     assert jsonx.parse_json_obj(json.dumps(want)) == want
+    assert jsonx.salvage_objects(f'{{"claims": [{json.dumps(want)}, {{"quote": "cut', required_keys=("quote",)) == [want]
 
 
-@pytest.mark.parametrize("tex", [r"$x\neq0$", r"$$a\ne b$$", r"\(x\neq0\)", r"$a$ or $\mu\nu$", r"(\nu)", r"E[\nu]"])
-def test_a_short_command_in_a_formula_survives_the_parse(tex):
-    assert jsonx.parse_json_obj('{"quote": "It is %s here"}' % tex) == {"quote": f"It is {tex} here"}
+@pytest.mark.parametrize("quote", [
+    r"It is $x\neq0$ here", r"It is $$a\ne b$$ here", r"It is \(x\neq0\) here", r"It is $a$ or $\mu\nu$ here", r"It is (\nu) here",
+    r"It is E[\nu] here", r"\nu = 1", r"\neq 0", r"\ne .5", r"p \ne.5", r"the viscosity \nu. It is"])
+def test_a_short_command_in_a_formula_survives_the_parse(quote):
+    assert jsonx.parse_json_obj('{"quote": "%s"}' % quote) == {"quote": quote}
 
 
 def test_a_backslash_outside_a_string_changes_nothing():

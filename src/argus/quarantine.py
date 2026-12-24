@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from difflib import SequenceMatcher
 
-from .formulas import PLACEHOLDER, autoformat, mask, unmask
+from .formulas import PLACEHOLDER, autoformat, mask, stated, unmask
 
 # = graph.assemble.CITE_RE; not imported: the graph package imports this module.
 _CITE = re.compile(r"\[(\d{1,3})\]")
@@ -319,7 +319,8 @@ def twins(a: str, b: str, a_ids: Iterable[int], b_ids: Iterable[int]) -> bool:
     x, y = claim_norm(a), claim_norm(b)
     if _negated(a) == _negated(b) and x and y and SequenceMatcher(None, x, y, autojunk=False).ratio() >= _TWIN_RATIO:
         return True
-    return len(_values(PLACEHOLDER.sub(" ", mask(a)[0]))) >= 2 and not {int(i) for i in a_ids}.isdisjoint(int(i) for i in b_ids)
+    given = unmask(*mask(a), lambda f: f" {' '.join(stated(f.tex))} ")
+    return len(_values(given)) >= 2 and not {int(i) for i in a_ids}.isdisjoint(int(i) for i in b_ids)
 
 
 def _twin(f: dict, cut_findings: list[dict]) -> str | None:

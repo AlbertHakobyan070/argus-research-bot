@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from argus import config as config_mod
 from argus.graph import nodes as nodes_mod
 from argus.graph.panel import panel_node
@@ -42,6 +44,13 @@ def test_a_formula_is_no_amount_and_its_indices_no_figures():
           r"It holds for $x \geq 0$. Accuracy reaches $95\%$ there. The run cost $12 in total.")
     assert scan(md) == [r"The rate is set to $\beta = 0.9$ here.", r"Accuracy reaches $95\%$ there.",
                         "The run cost $12 in total."]
+
+
+@pytest.mark.parametrize("tex, figure", [
+    (r"\eta = {0.9}", True), (r"n{=}100", True), ("p < .05", True), (r"p \leq {.05}", True), (r"\eta = {-0.9}", True),
+    (r"x = {1}", False), (r"x > {0}", False), (r"y = {x_2}", False), (r"y = x^{12}", False), (r"y = {x}^{12}", False)])
+def test_a_value_counts_in_braces_and_without_its_zero(tex, figure):
+    assert bool(scan(f"The rate is ${tex}$ here.")) is figure
 
 
 FETCHED = [{"url": "https://a.example/p", "title": "A"}, {"url": "https://b.example/p", "title": "B"}]

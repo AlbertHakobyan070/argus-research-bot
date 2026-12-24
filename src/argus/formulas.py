@@ -132,6 +132,8 @@ def _is_formula(tex: str, kind: str) -> bool:
 
 def mask(md: str) -> tuple[str, list[Formula]]:
     """``md`` with a placeholder (``PLACEHOLDER``) for each formula, and the formulas."""
+    if PLACEHOLDER.search(md):                      # private-use characters of its own that look like one: out
+        md = re.sub(f"[{_INLINE}{_DISPLAY}{_END}]", "", md)
     if not re.search(r"[\\$]|(?:```|~~~)[ \t]*(?:math|katex|latex|tex)", md, re.I):
         return md, []
     from .graph.assemble import _code_lines         # here: the graph package imports this module
@@ -479,8 +481,18 @@ def _clean(body: str) -> tuple[str, str]:
     return re.sub(r"(?<!\\)\[\s*(\d{1,3})(?=\s*(?:[\],;]|[–—-]\s*\d))", r"[{\1}", tex), cites      # else a citation
 
 
+# a value: "\eta = 0.9", "95\%", "p < {.05}"; an index, a power or a bound of 0 or 1 is none
+_STATED = re.compile(r"(?:^|[=<>≤≥≈]|\\(?:approx|sim|leq?|geq?)(?![A-Za-z]))[\s{}]*-?(?![01](?!\.?\d))(\.?\d+(?:[.,]\d+)*)")
+
+
+def stated(tex: str) -> list[str]:
+    """The values that a formula states."""
+    return _STATED.findall(tex)
+
+
 def in_cell(tex: str) -> str:
-    """``tex`` for a table cell, which a "|" would end."""
+    """``tex`` for a table cell, which a "|" would end: an array's column line is a dashed one there."""
+    tex = re.sub(rf"(\\begin\{{array\}}(?:\[[tcb]\])?)({_BRACES})", lambda m: m[1] + m[2].replace("|", ":"), tex)
     return re.sub(r"\|", r"\\vert ", re.sub(r"\\\|", r"\\Vert ", tex)).strip()
 
 
@@ -514,7 +526,7 @@ def _joined(masked: str, found: list[Formula]) -> str:
     def one(m: re.Match) -> str:
         signed = re.sub(" ?([<>][<>=]) ?", lambda sign: f" {_typeset(sign[1])} ", m[0])
         tex = unmask(signed, found, lambda f: f.tex)
-        if len(tex) > _LONGEST or PLACEHOLDER.search(tex):          # no formula then, or the text's own private-use characters
+        if len(tex) > _LONGEST:                                     # no formula then
             return m[0]
         found.append(Formula(tex, False, unmask(m[0], found), "".join(found[int(k)].cites for k in re.findall("[0-9]+", m[0]))))
         return f"{_INLINE}{len(found) - 1}{_END}"
@@ -530,8 +542,6 @@ def _written(md: str) -> str:
 
     def write(line: str, row: bool = False) -> str:
         def one(m: re.Match) -> str:
-            if int(m[1]) >= len(found):                             # the text's own private-use characters
-                return m[0]
             tex, display = found[int(m[1])].tex, m[0][0] == _DISPLAY
             if row:
                 tex = in_cell(tex)
@@ -599,10 +609,9 @@ def displayed(md: str) -> list[tuple[str, str]]:
     pieces = re.split(f"{_DISPLAY}([0-9]{{1,6}}){_END}", _apart(masked, found))      # text, index, text, …, text
     out = []
     for k in range(1, len(pieces), 2):
-        if int(pieces[k]) < len(found):                             # else the text's own private-use characters
-            raw = found[int(pieces[k])].raw
-            words = [*pieces[k - 1].split()[-20:], *raw.split(), *pieces[k + 1].split()[:12]]
-            out.append((raw, unmask(" ".join(words), found)))
+        raw = found[int(pieces[k])].raw
+        words = [*pieces[k - 1].split()[-20:], *raw.split(), *pieces[k + 1].split()[:12]]
+        out.append((raw, unmask(" ".join(words), found)))
     return out
 
 
@@ -659,7 +668,7 @@ _ALIKE = {name: sign for sign, names in {
     r"\to": "rightarrow", r"\frac": "dfrac tfrac", r"\dots": "ldots cdots", r"\top": "intercal", "*": "ast star", "'": "prime"
 }.items() for name in names.split()}
 _SIZES = re.compile(r"\\(?:left|right)\.|\\(?:left|right|middle|[bB]igg?[lrm]?|(?:display|text|script)style|(?:no)?limits|nonumber)"
-                    r"(?![A-Za-z])|\\(?:begin|end|tag\*?|label)\{[^{}]*\}(?:\{[lcr| ]*\})?|\\\\(?:\[[^\]]*\])?|\\[,;:!> ]|[&~]")
+                    r"(?![A-Za-z])|\\(?:begin|end|tag\*?|label)\{[^{}]*\}(?:\{[lcr|: ]*\})?|\\\\(?:\[[^\]]*\])?|\\[,;:!> ]|[&~]")
 _EDGE = r"(?:[-+=<>≤≥≠,;:.]|\\(?:leq|geq|neq|equiv|approx|sim|simeq|propto|to|in|coloneqq|triangleq|pm)(?![A-Za-z]))"
 _JOINT = re.compile(r"\\q?quad(?![A-Za-z])|\\(?:text|mathrm|mbox)\{\s*(?:where|and|with|for|if|when|or|such that)(?![A-Za-z])[^{}]*\}"
                     rf"|\\\\(?:\[[^\]]*\])?(?![\s&]*{_EDGE})")      # a line that begins with a sign goes on with the last one
@@ -679,4 +688,4 @@ def stands_in(part: str, tex: str) -> bool:
     return bool(re.search(rf"(?:^|{_EDGE} ){re.escape(_laid_out(part))}(?: {_EDGE}|$)", _laid_out(tex)))
 
 
-__all__ = ["Formula", "PLACEHOLDER", "SIGNS", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "stands_in", "unlabelled", "unmask"]
+__all__ = ["Formula", "PLACEHOLDER", "SIGNS", "autoformat", "clip", "displayed", "fold", "in_cell", "mask", "stands_in", "stated", "unlabelled", "unmask"]

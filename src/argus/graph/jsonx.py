@@ -21,6 +21,7 @@ _LATEX_NRT = frozenset(
     "rVert rangle rbrace rbrack rceil rfloor rho right rightarrow rightharpoonup rm root rvert".split())
 # These three are also a line break before "u", "e.g." and "eq. (7)": LaTeX only where a formula can stand.
 _SHORT = frozenset({"nu", "ne", "neq"})
+_ABBREVIATED = re.compile(r"\\neq?\.(?!\d)")          # "e.g.", "eq. (7)", but not "\ne .5"
 _BACKSLASH = re.compile(r"\\(?:u[0-9a-fA-F]{4}|([a-zA-Z]+)|.)", re.S)
 
 
@@ -44,7 +45,7 @@ def escape_latex(t: str) -> str:
         found, word = m.group(0), m.group(1)
         if word is None:
             return found if found[1:2] in ('\\', '"', "/", "u") else "\\" + found
-        if word in ("b", "f") or word in _SHORT and not _in_formula(t[start:m.start()]):
+        if word in ("b", "f") or _ABBREVIATED.match(t, m.start()) or word in _SHORT and not _in_formula(t[start:m.start()]):
             return found
         if word[0] in "nrt":
             return "\\" + found if word in _LATEX_NRT else found

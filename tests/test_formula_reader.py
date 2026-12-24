@@ -11,6 +11,7 @@ from collections import Counter
 import pytest
 
 from argus.engines import fetchers, formula_reader
+from argus.formulas import stands_in
 
 pytest.importorskip("pypdfium2")
 
@@ -313,6 +314,11 @@ def test_letters_and_signs_are_the_same_in_any_spelling(tex, page):
 ])
 def test_a_formula_typeset_from_plain_characters_is_looked_for_in_them(tex, text, there):
     assert formula_reader.printed_in(tex, *formula_reader.set_out(text)) is there
+
+
+def test_an_arrays_column_lines_are_no_part_of_the_formula():
+    line, dashed = (rf"x = \begin{{array}}{{c{sign}c}} a & b \end{{array}}" for sign in "|:")
+    assert formula_reader.printed(line) == formula_reader.printed(dashed) and stands_in(line, dashed)
 
 
 @pytest.mark.parametrize("tex, text, whole", [

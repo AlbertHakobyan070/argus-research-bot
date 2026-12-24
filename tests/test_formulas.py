@@ -117,7 +117,7 @@ def test_a_formula_without_delimiters_gets_them(raw, want):
     # a sign typed between two formulas makes one of them
     ("the condition $s_g \\cdot s_m$ << $\\sqrt{n}$ holds, as $a$ <= $b$ >= c_1 and $n$ << 9 do",
      r"the condition $s_g \cdot s_m \ll \sqrt{n}$ holds, as $a \leq b \geq c_1$ and $n$ << 9 do"),
-    ("so $a [1]$ >> $b [2]$, and \ue0008\ue001 << \ue0009\ue001 of its own", "so $a \\gg b$ [1][2], and \ue0008\ue001 << \ue0009\ue001 of its own"),
+    ("so $a [1]$ >> $b [2]$ holds", "so $a \\gg b$ [1][2] holds"),
 ])
 def test_a_formula_typed_in_plain_characters_becomes_latex(raw, want):
     assert fmt(raw) == want
@@ -195,6 +195,12 @@ def test_lists_quotes_tables_and_headings_keep_their_line():
     assert fmt("**$$x^2 = y$$**") == "**$x^2 = y$**"
     assert fmt("| a | b |\n|---|---|\n| $p(x|z)$ and $\\|x\\|$ | $$y^2$$ |") == (
         "| a | b |\n|---|---|\n| $p(x\\vert z)$ and $\\Vert x\\Vert$ | $y^2$ |")
+
+
+def test_an_arrays_column_line_is_dashed_in_a_cell():
+    """There "|" would end the cell, and ``\\vert`` is no column: KaTeX refuses the formula."""
+    assert fmt(r"| $\left(\begin{array}{c|c||r} a & |b| & c \end{array}\right)$ | x |" "\n|---|---|\n") == (
+        r"| $\left(\begin{array}{c:c::r} a & \vert b\vert & c \end{array}\right)$ | x |" "\n|---|---|\n")
 
 
 def test_a_multi_line_formula_in_a_quote_or_list_loses_the_line_prefix():
@@ -362,9 +368,14 @@ def test_mask_and_unmask_round_trip():
     assert unmask(masked, found) == md
 
 
-def test_a_text_holding_the_placeholder_characters_is_no_crash():
-    text = "odd \ue0007\ue001 characters, $x^2$ and \ue002" + "9" * 5000 + "\ue001"
-    assert unmask(*mask(text)) == autoformat(text) == clip(text, 9000) == text
+@pytest.mark.parametrize("own, shown", [("\ue0000\ue001", "0"), ("\ue0021\ue001", "1"), ("\ue0007\ue001 << \ue0008\ue001", "7 << 8"),
+                                        ("\ue000\ue0001\ue0010\ue001", "10"), ("\ue002" + "9" * 5000 + "\ue001", None), ("\ue000 \ue001", None)])
+def test_a_texts_own_private_use_characters_are_no_formula(own, shown):
+    """They look like ``mask``'s placeholders: the markers go, and characters that only resemble one stay."""
+    text, want = f"odd {own} and $x^2$ or θ_0", f"odd {shown or own} and $x^2$ or θ_0"
+    assert unmask(*mask(text)) == want
+    assert fmt(text) == want.replace("θ_0", r"$\theta_0$")
+    assert fmt(f"odd {own} alone") == f"odd {own} alone"
 
 
 @pytest.mark.parametrize("text, limit, want", [
