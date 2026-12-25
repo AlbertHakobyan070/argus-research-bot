@@ -182,6 +182,21 @@ async def test_policy_only_binding_follows_a_tier_override_pinned_does_not(fetch
     assert snap.roles["research.rerank"].primary.model == "k1", "a pinned primary does not move"
 
 
+async def test_request_fields_of_a_role_do_not_pin_it(fetches):
+    """A role that asks its tier's engine to think less still follows the tier; the field is that provider's own."""
+    data = copy.deepcopy(BASE)
+    digest = data["profiles"]["main"]["roles"]["research.digest"]["primary"]
+    digest["extra_body"] = {"reasoning_effort": "low"}
+    first = (await registry.resolve_snapshot(_cfg(data), "main")).roles
+    assert first["research.digest"].primary.extra_body == {"reasoning_effort": "low"}
+    assert first["research.digest"].primary.model == first["intake.classify"].primary.model and first["intake.classify"].primary.extra_body == {}
+    for engine, extra in (({"provider": "fixed", "model": "k2"}, {}),
+                          ({"provider": digest["provider"], "model": "s1", "extra_body": {"seed": 7}}, {"seed": 7, "reasoning_effort": "low"})):
+        data["overrides"] = {"main": {"tiers": {"cheap": engine}}}
+        moved = (await registry.resolve_snapshot(_cfg(data), "main")).roles["research.digest"]
+        assert (moved.primary.model, moved.primary.extra_body, moved.on_exhausted) == (engine["model"], extra, "skip_item")
+
+
 # ---------------------------------------------------------------------------
 # static validation (startup): no I/O
 # ---------------------------------------------------------------------------
@@ -381,6 +396,10 @@ async def test_shipped_engines_file_validates_without_io(no_network):
                                   "anthropic", "ollama", "lmstudio"}
     assert set(cfg.profiles) == {"free-proxy", "proxy+direct-judge", "max-quality", "local-ollama",
                                  "local-lmstudio", "hybrid-local"}
+    # Gemini's hidden thinking left 80 visible tokens of 2048 and 160 of 4096: the JSON was cut off each time
+    assert {(name, role): b.primary.extra_body for name, prof in cfg.profiles.items() for role, b in prof.roles.items()
+            if b.primary.extra_body} == {(name, role): {"reasoning_effort": "low"} for role in ("content.plan", "content.fill")
+                                         for name in ("free-proxy", "proxy+direct-judge", "hybrid-local")}
 
 
 async def test_shipped_profiles_declare_the_v3_failure_policy(no_network):

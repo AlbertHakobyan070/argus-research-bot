@@ -20,7 +20,8 @@ Binding rules:
 - A role's binding is the override's, else the profile's, else the tier
   spec with ``on_exhausted="raise"``.
 - A binding whose primary repeats the profile's own spec for the role's tier
-  only declares the role's failure policy: its engine follows the tier,
+  only declares the role's failure policy, and its ``extra_body`` fields for
+  as long as the tier stays with that provider: its engine follows the tier,
   overrides and ``/engines tier`` included. Any other primary is pinned. So
   change a shipped profile's tier engine with an ``overrides`` block or
   ``/engines tier``: editing the profile's own ``tiers`` pins the roles that
@@ -315,8 +316,11 @@ def bindings(cfg: EnginesConfig, profile: str) -> dict[str, tuple[str, RoleBindi
     for role in ROLES:
         tier = _tier(role)
         b = configured_binding(cfg, profile, role)
-        if b.primary == p.tiers[tier]:          # a policy-only declaration follows the tier
-            b = b.model_copy(update={"primary": tiers[tier]})
+        fields, engine = b.primary.extra_body, tiers[tier]
+        if b.primary.model_copy(update={"extra_body": p.tiers[tier].extra_body}) == p.tiers[tier]:   # it follows the tier
+            if engine.provider == b.primary.provider:
+                engine = engine.model_copy(update={"extra_body": {**engine.extra_body, **fields}})
+            b = b.model_copy(update={"primary": engine})
         out[role] = (tier, b)
     return out
 

@@ -156,14 +156,20 @@
         "content.plan": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "degrade"
         },
         "content.fill": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "skip_item"
         },
@@ -281,14 +287,20 @@
         "content.plan": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "degrade"
         },
         "content.fill": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "skip_item"
         },
@@ -793,14 +805,20 @@
         "content.plan": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "degrade"
         },
         "content.fill": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "skip_item"
         },
