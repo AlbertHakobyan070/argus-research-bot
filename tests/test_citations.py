@@ -232,6 +232,22 @@ def test_verify_citations_preserves_anchors_and_punctuation():
     assert "more text." in out
 
 
+@pytest.mark.parametrize("text, left, gone", [
+    ("See https://b.org[1].", "See [1].", ["https://b.org"]),
+    ("See https://b.org/x[1][2], too.", "See [1][2], too.", ["https://b.org/x"]),
+    ("See https://real.com[1].", "See https://real.com [1].", []),
+    ("As [Smith](https://b.org[1]) says [2].", "As Smith says [2].", ["https://b.org[1]"]),
+    ("It listens on http://[::1]:8000/v1 [1].", "It listens on  [1].", ["http://[::1]:8000/v1"]),
+    ("Call https://[your-host]/api [1].", "Call https://[your-host]/api [1].", []),
+], ids=["plain", "with-a-path", "a-source", "inside-a-link", "ipv6", "a-placeholder"])
+def test_an_address_ends_before_its_citation(text, left, gone):
+    """Each of them but the second ended the run without a report: ``urlparse`` takes "[" for an IPv6 host."""
+    result = verify_citations(text, make_registry("https://real.com"))
+    assert result.verified_report == left
+    assert [r["url"] for r in result.removed_citations] == gone
+    assert sanitize_report(left).cleaned_text == left
+
+
 # --- sanitize_report ---------------------------------------------------------
 
 def test_sanitize_strips_shortened_urls():

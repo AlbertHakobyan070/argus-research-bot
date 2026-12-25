@@ -194,7 +194,10 @@ class SourceRegistry:
         if result:
             return result.url
 
-        parsed = urlparse(normalized)
+        try:
+            parsed = urlparse(normalized)
+        except ValueError:                      # "https://b.org[1]": no source's address
+            return None
         host, path = parsed.netloc.lower(), parsed.path
         same_host = [p for p in self._parsed_cache.values() if p.host == host]
         if not same_host:
@@ -284,7 +287,8 @@ def _normalize_url(url: str) -> str:
 # ftp://, javascript:, file://, etc.); the verifier/bare-URL regex is
 # http-only because bare ftp:// text is exceedingly rare in research reports.
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(([a-z][a-z0-9+\-.]*://[^\s)]+)\)")
-_BARE_URL_RE = re.compile(r"(?<![\(\w@/])(https?://[^\s)\]<]+)")
+# A bare URL ends before "[": "https://b.org[1]" is one and its citation. Only an IPv6 host has brackets.
+_BARE_URL_RE = re.compile(r"(?<![\(\w@/])(https?://(?:\[[\da-fA-F:.]+\][^\s)\[\]<]*|[^\s)\[\]<]+))")
 _URL_RE = re.compile(r"https?://[^\s)\]\"'<>]+")
 
 
@@ -327,7 +331,7 @@ def verify_citations(report_text: str, registry: SourceRegistry) -> Verification
         if resolved is None:
             removed.append({"url": url, "context": "(bare URL)", "reason": "not_in_registry"})
             return ""  # drop bare URL entirely
-        return resolved
+        return resolved + " " * m.string.startswith("[", m.end())     # glued, GitHub's Markdown links all of "…/x[1]"
 
     verified = _MD_LINK_RE.sub(_resolve_or_strip_md_link, report_text)
     verified = _BARE_URL_RE.sub(_resolve_or_strip_bare_url, verified)
