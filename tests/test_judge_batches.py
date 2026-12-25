@@ -139,6 +139,24 @@ def test_the_judge_sees_the_claim_that_says_what_the_nearest_two_leave_open(monk
     assert [k for k, t in enumerate(texts) if t in shown] == [0, 1, 2, 3, 4]
 
 
+def test_the_judge_sees_the_claim_that_states_a_number_of_the_finding(monkeypatch):
+    """Three claims share more words with the sentence than the one its figure is from: "the 23% figure is absent from
+    all cited sources", said the judge of a real report, about a source that states it."""
+    texts = ["Synthetic benchmarking overestimates the numbers by 23% compared with realistic inputs",
+             "As batch size grows toward the compute-bound regime, throughput gains shrink",
+             "Speedups reported at batch size 1 are often not representative of real serving throughput",
+             "Verifying several tokens in one pass improves throughput when the batch size is small",
+             "Longer drafts give better throughput at a low batch size", "The suite holds 1,200 requests"]
+    sentence = ("Gains shrink as batch size grows, and benchmarks at batch size 1 overstate real serving throughput by about "
+                "23% on 1200 prompts [1].")
+    finding = {"id": "f0", "claim": sentence, "citation_urls": [], "section": "Alpha", "source_ids": [1], "sentence": sentence,
+               "status": "kept"}
+    seen = fake_llm(monkeypatch, _judge())
+    panel_node(_state([finding], [_note(1, [(t, f"quote of claim {'abcdef'[k]}") for k, t in enumerate(texts)])]))
+    shown = seen[0][1][seen[0][1].index("CITED SOURCES:"):]
+    assert [k for k, t in enumerate(texts) if t in shown] == [0, 1, 2, 5]
+
+
 def test_function_words_do_not_choose_the_claims_the_judge_sees(monkeypatch):
     """A finding that restates a formula shares the most words with the claims that say the least."""
     texts = ["The method was the first that could be used with the data from all of the sites, and it has not been changed since",

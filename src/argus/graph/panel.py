@@ -47,7 +47,8 @@ from .. import llm
 from ..engines.registry import family
 from ..formulas import clip, fold
 from . import precision, run_config
-from .assemble import ANALYSIS_SECTION
+from .assemble import ANALYSIS_SECTION, CITE_RE
+from .calc import stated_numbers
 from .glance import HEADING, shown
 from .insight import _STOP
 from .jsonx import parse_json_obj
@@ -174,22 +175,33 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"\w+", fold(text or "").lower()) if len(w) >= 3 and w not in _STOP}
 
 
-def _shown(claims: list[dict], findings: list[set[str]]) -> list[dict]:
+def _numbers(text: str) -> set[float]:
+    """The numbers ``text`` states, its citations aside."""
+    return set(stated_numbers(CITE_RE.sub(" ", text)))
+
+
+def _shown(claims: list[dict], sentences: list[str]) -> list[dict]:
     """The claims of a cited note that the judge sees, by word overlap: the two nearest to each of
-    the ``findings`` citing it and the one that holds most of the words those two do not, for a
-    finding judged without the claims it rests on is cut; then the nearest to all of them, up to
-    ``_CLAIMS_PER_NOTE``."""
-    said = [_words(f"{c.get('text')} {c.get('quote')}") for c in claims]
+    the ``sentences`` citing it, the one that holds most of the words those two do not and, for a
+    number none of these states, the nearest that does, for a finding judged without the claims it
+    rests on is cut; then the nearest to all of them, up to ``_CLAIMS_PER_NOTE``."""
+    texts = [f"{c.get('text')} {c.get('quote')}" for c in claims]
+    said, stated = [_words(t) for t in texts], [_numbers(t) for t in texts]
 
     def nearest(words: set[str]) -> list[int]:
         return sorted(range(len(claims)), key=lambda k: -len(words & said[k]))
 
     shown: set[int] = set()
-    for words in findings:
-        two = nearest(words)[:2]
-        rest = words.difference(*(said[k] for k in two))
-        shown.update(two, (k for k in nearest(rest)[:1] if rest & said[k]))
-    for k in nearest(set().union(*findings)):
+    for sentence in sentences:
+        words = _words(sentence)
+        own = nearest(words)[:2]
+        rest = words.difference(*(said[k] for k in own))
+        own += [k for k in nearest(rest)[:1] if rest & said[k]]
+        for number in sorted(_numbers(sentence)):
+            if not any(number in stated[k] for k in own):
+                own += [k for k in nearest(words) if number in stated[k]][:1]
+        shown.update(own)
+    for k in nearest(_words(" ".join(sentences))):
         if len(shown) >= _CLAIMS_PER_NOTE:
             break
         shown.add(k)
@@ -209,8 +221,7 @@ def _batch_prompt(batch: list[dict], notes: dict[int, dict]) -> str:
             continue
         lines.append(f"[{i}] {n.get('title') or '(untitled)'} — {n.get('source_url')}")
         for c in _shown([c for c in n.get("claims") or [] if c.get("quote_verified") is not False],
-                        [_words(f.get("sentence") or f.get("claim") or "") for f in batch
-                         if i in (f.get("source_ids") or [])]):
+                        [f.get("sentence") or f.get("claim") or "" for f in batch if i in (f.get("source_ids") or [])]):
             lines.append(f"   • {c.get('text')}")
             if c.get("quote"):
                 lines.append(f'     quote: "{clip(str(c["quote"]), _QUOTE_CHARS)}"')
