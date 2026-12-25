@@ -178,7 +178,18 @@ async def test_delete_takes_the_picture_beside_a_moved_item_but_a_part_leaves_it
     a = await _add(lib, _file(roots.media_root, "x/talk.mp4"), meta={"thumb": r"Z:\old\talk.jpg"})
     mp3 = await _add(lib, _file(roots.media_root, "x/talk.mp3"), meta={"derived_from": a, "thumb": r"Z:\old\talk.jpg"})
     assert await ms.delete(lib, roots, mp3) == ["talk.mp3"] and thumb.exists()  # the picture is the video's
-    assert sorted(await ms.delete(lib, roots, a)) == ["talk.jpg", "talk.mp4"]
+    await _add(lib, _file(roots.media_root, "x/talk.mp3"), meta={"derived_from": a})
+    assert sorted(await ms.delete(lib, roots, a)) == ["talk.jpg", "talk.mp3", "talk.mp4"]
+
+
+@pytest.mark.parametrize("gone, stays", [("talk.mp3", "talk.mp4"),       # two files of one name, imported in the same second
+                                         ("talk.mp4", "talk.webm")])     # one link, fetched again in another format
+async def test_a_picture_goes_with_the_last_file_of_its_name(lib, roots, gone, stays):
+    thumb = _file(roots.media_root, "x/talk.jpg")
+    a = await _add(lib, _file(roots.media_root, f"x/{gone}"))
+    b = await _add(lib, _file(roots.media_root, f"x/{stays}"), meta={"thumb": str(thumb)})
+    assert await ms.delete(lib, roots, a) == [gone] and thumb.exists()
+    assert sorted(await ms.delete(lib, roots, b)) == ["talk.jpg", stays]
 
 
 async def test_a_links_video_and_its_mp3_are_separate_items(lib, roots):
@@ -327,16 +338,6 @@ async def test_a_card_shows_the_picture_beside_its_file(client, lib, roots, name
     if beside:
         r = await client.get(link)
         assert r.status == 200 and await r.read() == b"the picture"
-
-
-async def test_an_mp3_beside_a_video_does_not_take_its_picture(client, lib, roots):
-    """Two files of one name, sent in the same second, are stored under one stem."""
-    thumb = _file(roots.media_root, "x/talk.jpg")
-    await _add(lib, _file(roots.media_root, "x/talk.mp4"), meta={"thumb": str(thumb)})
-    mp3 = await _add(lib, _file(roots.media_root, "x/talk.mp3"))
-    r = await client.get(f"/api/media/{mp3}", headers=auth())
-    assert "thumb" not in (await r.json())["item"]["links"]
-    assert await ms.delete(lib, roots, mp3) == ["talk.mp3"] and thumb.exists()
 
 
 async def test_the_disk_is_not_asked_for_pictures_on_the_event_loop(client, lib, roots, monkeypatch):
