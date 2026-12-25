@@ -372,10 +372,10 @@ def sanitize_report(report_text: str) -> SanitizationResult:
         scheme = (parsed.scheme or "").lower()
         if scheme not in ("http", "https"):
             return False, f"non_http_scheme:{scheme}"
-        host = parsed.netloc.split(":")[0].lower()
+        host = parsed.hostname or ""
         if not host:
             return False, "empty_host"
-        if _IPV4_STRICT_RE.match(host):
+        if _IPV4_STRICT_RE.match(host) or ":" in host:      # only an IPv6 host has a colon
             return False, "ip_address_url"
         # Shortener detection — strip leading "www." for comparison.
         bare = host[4:] if host.startswith("www.") else host

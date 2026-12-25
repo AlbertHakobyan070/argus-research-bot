@@ -266,6 +266,14 @@ def test_sanitize_strips_ip_address_urls():
     assert "example.com" in out
 
 
+@pytest.mark.parametrize("address", ["http://192.168.1.1/admin", "http://[::1]:8000/v1", "https://[2001:db8::1]",
+                                     "http://me@192.168.1.1/admin"])
+def test_no_ip_address_is_cited_plain_or_as_a_link(address):
+    result = sanitize_report(f"Server at {address} and [its page]({address}), [real](https://example.com:443/x).")
+    assert result.cleaned_text == "Server at  and its page, [real](https://example.com:443/x)."
+    assert [r["reason"] for r in result.removed] == ["ip_address_url"] * 2
+
+
 def test_sanitize_strips_truncated_urls():
     md = "See [paper](https://arxiv.org/abs/2402.12345...) and [good](https://example.com)."
     out = sanitize_report(md).cleaned_text
