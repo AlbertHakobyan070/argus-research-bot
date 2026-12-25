@@ -68,6 +68,11 @@ One without evidence is left out, and the report names it; an Extend offers it t
 
 A later pass fills only what is empty, from evidence that is new. The writers see the block, with the rule not to
 repeat or contradict it; a table a writer makes on its own becomes list lines, whose sentences can be judged and cut.
+A drawing it makes on its own, of characters or in a diagram language, is left out and noted: nothing stands behind its
+arrows.
+
+With the free proxy both calls ask for little hidden thinking (`reasoning_effort` in `argus_engines.json`): a model that
+thinks as long as it likes uses the reply's token limit up, and its JSON is cut off.
 
 ### Revise
 Words decide, in code (`brief.asked_block`, `brief.asked_code`; English only). A request about the block sends the plan
@@ -112,7 +117,9 @@ rests on names both parts; the other checks and the judge are those of every ent
 - **Evidence.** The notes keep a few claims of a page, and few of these speak of two parts at once. So code reads the
   saved pages behind the notes once more, and offers every sentence that names two or three of the parts word for word,
   each pair of parts in its turn, as far as the prompt has room. A part goes by its other names, by the plural, and by
-  the end of its name where no other part shares it ("the scheduler" is the `kube-scheduler`).
+  the end of its name where no other part shares it ("the scheduler" is the `kube-scheduler`). An end that parts do
+  share is a part of its own where the pages use it alone more often than their names: "the broker" beside a leader
+  broker and a follower broker is about neither of them.
 - **Gaps.** A part that no arrow touches is an empty place like any other: from standard depth on it is searched for
   once more, and Extend asks for it at any depth.
 - **Drawing.** `diagram.py` writes a `mermaid` flowchart with numbered arrows, which Obsidian and GitHub draw, and reads

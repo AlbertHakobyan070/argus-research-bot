@@ -867,6 +867,37 @@ def test_a_part_is_known_by_the_end_of_its_name(parts, text, named):
     assert _named({"block": "diagram", "options": parts, "also": {}})(text) == named
 
 
+def test_a_part_offered_by_a_longer_name_than_the_evidence_has_is_kept(monkeypatch):
+    """"Kafka producer", where every page says "a producer": free models name the parts so, and the main one was lost."""
+    parts = [{"name": n} for n in ("Kafka producer", "Message broker", "Consumer group member", "Kafka consumer", "Controller")]
+    out, _ = _system(monkeypatch, parts=parts, links=[
+        ("Kafka producer", "Message broker", "The producer sends records to the broker in batches", "Producers send"),
+        ("Kafka consumer", "Message broker", "Consumers poll the broker for records", "Consumers poll"),
+        ("Controller", "Message broker", "The controller tells each broker which partitions it leads", "controller tells")])
+    assert out["content"]["options"] == ["Kafka producer", "Message broker", "Kafka consumer", "Controller"]
+    assert _arrows(out) == [("Kafka producer", "Message broker", "to"), ("Kafka consumer", "Message broker", "to"), ("Controller", "Message broker", "to")]
+    out, _ = _system(monkeypatch, parts=[*PARTS[:4], {"name": "Access controller"}, {"name": "Quorum controller"}])
+    assert out["content"]["options"] == ["Producer", "Broker", "Follower replica", "Consumer", "controller"], "it does not say which of the two"
+
+
+@pytest.mark.parametrize("offered,kept", [
+    (["Producer", "Leader broker", "Follower broker", "Consumer"], ["Producer", "broker", "Leader broker", "Consumer"]),
+    (["Producer", "Lead-Broker", "Follower-Broker", "Consumer"], ["Producer", "Broker", "Consumer"]),
+    (["Producer", "Broker", "Leader broker", "Follower broker"], ["Producer", "Broker", "Leader broker"]),             # it is there
+    (["Producer", ["Leader broker", "broker"], "Follower broker", "Consumer"], ["Producer", "Leader broker", "Consumer"]),   # the planner says which
+    (["Producer", "Leader broker", "Consumer"], ["Producer", "Leader broker", "Consumer"]),                             # one: its own end
+    (["Draft model", "Target model", "Producer", "Consumer"], ["Draft model", "Target model", "Producer", "Consumer"]),
+    (["Broker 1", "Consumer 1", "Producer", "Controller"], ["Producer", "Controller"]),
+])
+def test_a_part_the_sources_call_by_a_plain_word_is_one(monkeypatch, offered, kept):
+    """"Leader broker" and "Follower broker", where nearly every line just says "broker", left all those lines to no part."""
+    evidence = [*SYSTEM, _note(4, "The leader broker of a partition takes the writes"),
+                _note(5, "The draft model proposes tokens to the target model", "The target model checks the draft model", "A model has 1 head")]
+    parts = [{"name": o[0], "also": o[1:]} if isinstance(o, list) else {"name": o} for o in offered]
+    out, _ = _system(monkeypatch, evidence, parts=parts)
+    assert out["content"]["options"] == kept
+
+
 def test_an_arrow_can_rest_on_a_sentence_of_the_page(monkeypatch, tmp_path):
     """The notes keep a few claims of a page. What it says of two parts in one sentence is offered word for word."""
     page = tmp_path / "3.md"

@@ -136,7 +136,7 @@ Return ONLY JSON:
 
 - One entry for each criterion the lines speak about: the most specific thing
   they say about it.
-- "value": a phrase for a table cell, capitalised, at most {_VALUE_CHARS["table"]} characters. It
+- "value": a phrase for a table cell, its first letter a capital, at most {_VALUE_CHARS["table"]} characters. It
   must answer the criterion as that is worded: a figure for another group, place
   or quantity does not.
 - Only where another source states a different value for the same thing, add that
@@ -151,7 +151,7 @@ Return ONLY JSON:
 
 - One entry for each criterion the lines speak about; a second one only if other
   lines call for another reading.
-- "value": the measured or stated result, capitalised, at most {_VALUE_CHARS["scorecard"]} characters.
+- "value": the measured or stated result, its first letter a capital, at most {_VALUE_CHARS["scorecard"]} characters.
   It must answer the criterion as that is worded: a figure for another group,
   place or quantity does not.
 - "reading": how good that result is for the user's question. Leave it out if the
@@ -365,17 +365,37 @@ def _heads(name, split: bool) -> list:
     return [m[1], m[2]] if m else [name]
 
 
+def _plain(groups: list[list[str]], said: list[str]) -> list[list[str]]:
+    """``groups`` and, before the first of them, the plain word that several parts' names end with, if the evidence uses
+    it more than their names: beside "Leader broker" and "Follower broker" a line on "the broker" is about neither."""
+    word = {names[0]: end[-1] for names in groups if (end := _ends(_singular(names[0]))) and end[-1].isalpha()}
+    shared = {w for w, n in Counter(word.values()).items() if n > 1} - {_singular(n) for names in groups for n in names}
+    out = []
+    for names in groups:
+        if (w := word.get(names[0])) in shared:
+            shared.remove(w)
+            longer = [_singular(n) for n in word if word[n] == w]
+            found = [namer([w, *longer])(text) for text in said]
+            if sum(w in names for names in found) > sum(bool(names - {w}) for names in found):
+                out.append([re.split(r"[\s-]+", names[0])[-1]])
+        out.append(names)
+    return out
+
+
 def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[dict], asked: str) -> tuple[list[str], dict]:
     """What is compared or judged, and the other names of each. The request's options stand; where
     it names none (for a table: fewer than two) those of the planner that two evidence lines name,
     by any of their names. A Revise request (``asked``) adds those it names, or lets some go.
-    For a diagram: the parts, of which one line is enough, and "Broker" is none of "Broker leader"."""
+    For a diagram: the parts, of which one line is enough, by the end of a name too, as the evidence is read
+    (``_owners``: "a producer" is the Kafka producer), and "Broker" is none of "Broker leader"."""
     diagram = block == "diagram"
     like, same = (_singular, lambda a, b: _singular(a) == _singular(b)) if diagram else (str, _same)
     said = [like(f"{ln['claim']} {ln['quote']}") for ln in lines]
     options = list(_planned(brief, block))
     groups = [names for o in offered
               if (names := short_names([*_heads(o.get("name"), diagram), *(o["also"] if isinstance(o.get("also"), list) else [])]))]
+    if diagram:
+        groups = _plain(groups, said)
     if _LETS_GO.search(asked):
         options = [o for o in options if any(same(names[0], o) for names in groups)] or options
     named = [names[0] for names in groups if namer(map(like, names))(like(asked)) and not any(same(names[0], o) for o in options)]
@@ -384,8 +404,10 @@ def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[
         options = [*options, *named][:most]
     elif _ADDS.search(asked) or not options or (block == "table" and len(options) < 2):
         heads = {normalise(like(n)) for n in (*options, *(names[0] for names in groups))}
+        ends = Counter(end for names in groups for end in _ends(like(names[0]))) if diagram else Counter()
         for name, *more in groups:
-            mentions = namer([like(name), *(like(n) for n in more if normalise(like(n)) not in heads)])
+            mentions = namer([like(name), *(like(n) for n in more if normalise(like(n)) not in heads),
+                              *(end for end in _ends(like(name)) if ends[end] == 1 and end not in heads)])
             if len(options) < most and not any(same(name, o) for o in options) and sum(
                     bool(mentions(text)) for text in said) >= (1 if diagram else 2):
                 options.append(name)
