@@ -63,6 +63,13 @@ def test_what_has_no_entry_at_all_is_left_out_and_named():
     assert notes == ["left out of the table for lack of evidence: NATS; Price"]
 
 
+def test_an_option_that_is_a_criterion_too_is_judged_by_its_own_entries():
+    md, notes = draw(_content("scorecard", ["Redis", "KeyDB"], ["Redis", SPEED],
+                              _entry("KeyDB", "Redis", "speaks its protocol", 1), _entry("KeyDB", SPEED, "1M requests/s", 1)))
+    assert "| | Reading | Evidence |" in md, "of KeyDB alone"
+    assert notes == ["left out of the scorecard for lack of evidence: Redis"]
+
+
 def test_two_values_of_one_cell_are_both_shown():
     md, _ = draw(_content("table", ["A", "B"], [ORDER, SPEED],
                           _entry("A", ORDER, "strict", 1), _entry("A", ORDER, "none", 2), _entry("B", ORDER, "none", 3),

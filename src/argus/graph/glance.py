@@ -116,7 +116,7 @@ def draw(content: dict | None, *, keep: Callable[[dict], bool] = lambda entry: T
         return "", [f"{block} → prose: {'only 1' if entries else 'no'} entry passed the checks"]
     over = len(entries) - diagram.MAX_LINKS if block == "diagram" else 0
     entries = entries[:-over] if over > 0 else entries
-    options = [o for o in content["options"] if any(o in (e["option"], e["criterion"]) for e in entries)]
+    options = [o for o in content["options"] if any(o == e["option"] or e["side"] == "to" and o == e["criterion"] for e in entries)]
     criteria = [c for c in content["criteria"] if any(e["criterion"] == c for e in entries)]
     at: dict[tuple[str, str], list[dict]] = {}
     for e in entries:

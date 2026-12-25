@@ -118,7 +118,7 @@ _ASKED = (
     ("evaluation", re.compile(r"\A\W*(?:please |can you |could you )?(?:\w+ly )?(?:evaluate|assess|rate)\b"
                               r"(?! (?:the |this )?(?:integral|limit|expression|sum|product|derivative)\b)"
                               r"|\bscore ?card\b", re.I)),
-    ("system", re.compile(r"\b(?:with|as|plus|including|and) (?:an? |one )(?:(?:simple|small|clear|architecture|system|block|flow) )*"
+    ("system", re.compile(r"(?<!not )\b(?:with|as|plus|including|and) (?:an? |one )(?:(?:simple|small|clear|architecture|system|block|flow) )*"
                           r"(?:diagrams?|flow ?charts?)\b"
                           r"|\b(?:architecture|system|block|component|network|topology|data ?flow) (?:diagram|map) (?:of|for)\b"
                           r"|\A\W*(?:please |can you |could you )?(?:draw|sketch) (?:me |us )?(?:how|the|its|an?)\b"
@@ -127,7 +127,7 @@ _ASKED = (
 # The words of a Revise request for the block under "At a glance" (content.py).
 _TABLE = r"(?<!hash )(?<!truth )(?<!lookup )(?<!routing )(?<!database )(?:tables?|matrix)\b(?! of contents| \d)"
 _CARD = r"score ?cards?\b"
-_DIAGRAM = r"(?<!phase )(?<!venn )(?:diagrams?|flow ?charts?|topology|system map)\b"
+_DIAGRAM = r"(?<!phase )(?<!venn )(?:diagrams?|flow ?charts?|system map|topology (?:map|breakdown)|visual topology)\b"
 _SIDES = r"(?:pros\b.{0,8}\bcons|advantages\b.{0,20}\b(?:disadvantages|drawbacks))\b"
 _NO_BLOCK = (r"(?<!there )(?<!there is )(?<!there's )(?<!there’s )\b(?:no|without|remove|drop|delete|skip|omit|leave out|get rid of"
              r"|(?:don['’]?t|do not) (?:use|want|need|show|include|put|make|add|give(?: me)?)) (?:(?:an?|any|all|the|that|this|whole|entire"
@@ -138,8 +138,9 @@ _WANTS = (r"\b(?:make|put|turn|convert|show|present|format|add|use|include|give|
           r"|there(?: is|['’]s) no|is there no)\b[^.!?\n]{0,50}?\b")
 _A_TABLE = (rf"\A\W*(?:an? )?(?:(?:comparison|summary) )?{_TABLE}|{_WANTS}{_TABLE}|\b(?:as|in(?:to)?) (?:an? |one )?(?:\w+ )?{_TABLE}"
             r"|\bside[- ]by[- ]side\b|\badd (?:an? |another |one )?(?:\w+ )?(?:column|row)\b")
-_A_DIAGRAM = (rf"\A\W*(?:an? )?(?:\w+ )?{_DIAGRAM}|{_WANTS}{_DIAGRAM}|\b(?:as|with|in(?:to)?) (?:an? |one )?(?:\w+ )?{_DIAGRAM}"
-              r"|\b(?:draw|sketch) (?:me |us )?(?:how|the|its|it|an?)\b")
+_A_DIAGRAM = (r"\A\W*(?:an? )?(?:(?:simple|small|mermaid|architecture|system|block|component|sequence|network|topology|(?:data ?)?flow) )?"
+              rf"{_DIAGRAM}|{_WANTS}{_DIAGRAM}|\b(?:as|with|in(?:to)?) (?:an? |one )?(?:\w+ )?{_DIAGRAM}"
+              r"|\b(?:draw|sketch) (?:me |us )?(?:how|the|its|it|an?)\b|\bshow (?:me |us )?(?:the|its|an?) (?:\w+ )?topology\b")
 _INTO_SIDES = rf"\b(?:into|as|to|use|make (?:it|this|that|them)) (?:an? |the )?(?:list of )?{_SIDES}"
 _PARTS = r"\b(?:columns?|rows?|cells?|criteri(?:on|a))\b|\bat a glance\b"
 
@@ -228,7 +229,7 @@ def asked_block(note: str, block: str | None) -> str | None:
     (its words name no block: the writers' business, as ever)."""
     unwanted = " ".join(m.group(0) for m in re.finditer(_NO_BLOCK, note, re.I | re.S))
     wanted = re.sub(_NO_BLOCK, " ", note, flags=re.I | re.S)
-    own = (r"\b(?:pros|cons?|(?:dis)?advantages?|drawbacks?)\b" if block == "sides" else rf"\b{_DIAGRAM}|\barrows?\b" if block == "diagram"
+    own = (r"\b(?:pros|cons?|(?:dis)?advantages?|drawbacks?)\b" if block == "sides" else rf"\b{_DIAGRAM}|\b(?:arrows?|topology)\b" if block == "diagram"
            else rf"\b{_TABLE}|\bcomparison\b" + (rf"|{_CARD}" if block == "scorecard" else ""))
 
     def says(pattern: str, text: str = wanted) -> bool:

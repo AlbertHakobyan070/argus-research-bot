@@ -219,7 +219,7 @@ def _lines(state, rc: run_config.RunConfig) -> list[dict]:
 
 def _singular(text: str) -> str:
     """``text`` as names are compared, each word without its plural: "Brokers" and "broker", "caches" and "cache"."""
-    return re.sub(r"y\b", "i", re.sub(r"(?<=ss)es\b|(?<=[^\Ws])(?:es?|s)\b", "", normalise(text)))
+    return re.sub(r"y\b", "i", re.sub(r"(?<=ss)es\b|(?<=\bbu)ses\b|(?<=[^\Ws])(?:es?|s)\b", "", normalise(text)))
 
 
 def _ends(name: str) -> list[str]:
@@ -228,17 +228,31 @@ def _ends(name: str) -> list[str]:
     return [" ".join(words[k:]) for k in range(1, len(words))]
 
 
-def _named(content: dict) -> Callable[[str], set[str]]:
-    """A function from a text to the options it names, by any of their names; the parts of a system in the plural
-    too, and by the end of a name that no other part shares ("the scheduler" is the kube-scheduler)."""
+def _owners(content: dict) -> tuple[Callable[[str], str], dict[str, str]]:
+    """How a text is read for the options' names, and each name of theirs, read so, with its option: the parts of a system
+    in the plural too, and by the end of a name that no other part shares ("the scheduler" is the kube-scheduler)."""
     diagram = content["block"] == "diagram"
     like = _singular if diagram else str
     owner = {like(name): o for o in content["options"] for name in (o, *content["also"].get(o, []))}
     ends = Counter(end for o in content["options"] for end in _ends(like(o))) if diagram else {}
     for o in content["options"] if diagram else ():
         owner |= {end: o for end in _ends(like(o)) if ends[end] == 1 and end not in owner}
+    return like, owner
+
+
+def _named(content: dict) -> Callable[[str], set[str]]:
+    """A function from a text to the options it names, by any of their names."""
+    like, owner = _owners(content)
     found = namer(owner)
     return lambda text: {owner[n] for n in found(like(text))}
+
+
+def _first(content: dict, text: str) -> str | None:
+    """The part that ``text`` names first, by its whole name: "The API server calls the API" begins with the API server."""
+    like, owner = _owners(content)
+    words, at = like(text).split(), {name.replace(" ", ""): o for name, o in owner.items()}
+    return next((at[name] for i in range(len(words)) for j in range(len(words), i, -1)
+                 if (name := "".join(words[i:j])) in at), None)
 
 
 def _pages(state, ids: Iterable[int], what: str, rnd: int) -> tuple[dict[int, str], list[str]]:
@@ -551,7 +565,7 @@ def _entry(raw: dict, content: dict, option: str, slots: list[str], lines: list[
            else f"too long: {length} characters, at most {limit}" if length > _SLACK * limit
            else f"{', '.join(unstated)} is in none of the lines it names" if unstated
            else f"must begin with {option}, the part that acts, and then name {criterion}" if side == "to" and not (
-               criterion in named(value) and any(named(value[:m.end()]) == {option} for m in re.finditer(r"\S+", value)))
+               criterion in named(value) and _first(content, value) == option)
            else "none of the lines it names speaks of both parts" if side == "to" and not any(
                {option, criterion} <= named(f"{ln['claim']} {ln['quote']}") for ln in rests)
            # "AdamW generalizes better than Adam" speaks for AdamW

@@ -44,6 +44,7 @@ def test_five_formats_have_a_block_of_their_own():
     ("Draw me how OAuth 2.0 works as a diagram", "system"),
     ("Explain Kafka with a diagram", "system"),
     ("Kafka vs RabbitMQ, with a diagram", "comparison"),
+    ("Explain Kafka, not as a diagram", None),
     ("how attention works", None),
     ("Venn diagrams in probability", None),
     ("how to draw a diagram in Figma", None),
@@ -73,6 +74,12 @@ def test_plain_words_in_the_request_name_the_format(request_, expected):
     ("add a diagram", None, "system"),
     ("Draw the architecture, please", None, "system"),
     ("show it as a flowchart", None, "system"),
+    ("Architecture diagram, please", None, "system"),
+    ("add a visual topology breakdown", None, "system"),
+    ("show me the network topology", None, "system"),
+    ("Explain topology in more detail", None, None),                    # what the report is about, no wish for a drawing
+    ("Topology: say more about it", None, None),
+    ("explain flow charts in more detail", None, None),
     ("explain what the phase diagram says", None, None),
     ("compare it with Kafka", None, None),                              # in the text, as always
     ("explain what a hash table does", None, None),
@@ -96,6 +103,8 @@ def test_plain_words_in_the_request_name_the_format(request_, expected):
     ("add ZooKeeper to the diagram", "diagram", ""),
     ("the arrow from the broker to the consumer is wrong", "diagram", ""),
     ("make the diagram bigger, with the controller in it", "diagram", ""),
+    ("add ZooKeeper to the topology", "diagram", ""),
+    ("leave out the topology section", "diagram", ""),
     # another one in its place
     ("turn the table into pros and cons", "table", "tradeoffs"),
     ("pros and cons instead of a table", "table", "tradeoffs"),
@@ -133,6 +142,8 @@ def test_plain_words_in_the_request_name_the_format(request_, expected):
     ("use bullet points instead of long paragraphs", "table", None),
     ("remove the section about history", "table", None),
     ("say more about the architecture", "table", None),
+    ("give more detail on the network topology", "table", None),
+    ("say how the nodes in a mesh topology find each other", "table", None),
     ("explain the architecture in more depth", None, None),
     ("make it shorter", "table", None),
     ("add the pros and cons of each as well", "table", None),

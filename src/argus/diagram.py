@@ -48,12 +48,12 @@ def parse(code: str) -> tuple[list[str], list[Link]] | None:
     links: list[Link] = []
     for line in rest:
         if (m := re.fullmatch(r'\s*p(\d{1,2})\["([^"]+)"\]\s*', line)) and int(m[1]) == len(parts) + 1 and not links:
-            parts.append(re.sub(r"#(\d{2,7});", lambda c: chr(int(c[1])) if int(c[1]) < 0x110000 else c[0], m[2]))
+            parts.append(re.sub(r"#(\d{2,7});", lambda c: chr(n) if (n := int(c[1])) < 0xD800 or 0xDFFF < n < 0x110000 else c[0], m[2]))
         elif (m := re.fullmatch(r"\s*p(\d{1,2}) -->\|(\d{1,2})\| p(\d{1,2})\s*", line)) and int(m[2]) == len(links) + 1:
             links.append((int(m[1]) - 1, int(m[3]) - 1))
         else:
             return None
-    ours = (first.strip() == "flowchart TD" and 0 < len(links) <= MAX_LINKS and len(parts) <= MAX_PARTS
+    ours = (first.strip() == "flowchart TD" and 0 < len(links) <= MAX_LINKS and len(parts) <= MAX_PARTS and all(map(str.strip, parts))
             and all(0 <= a < len(parts) and 0 <= b < len(parts) and a != b for a, b in links))
     return (parts, links) if ours else None
 

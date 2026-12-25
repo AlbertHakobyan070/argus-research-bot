@@ -66,6 +66,8 @@ def test_a_name_survives_the_markdown_and_cannot_break_it(name):
     'flowchart TD\n    p1["A"]\n    p2["B"]\n    p1 -->|1| p0',
     'flowchart TD\n    p1["A"]\n    p2["B"]\n    p1 -->|1| p1',
     'flowchart TD\n    p1["A"]\n    p2["B"]\n    p1 -->|1| p2\n    style p1 fill:#f00',
+    'flowchart TD\n    p1[" "]\n    p2["B"]\n    p1 -->|1| p2',                 # no name: a box without a line
+    'flowchart TD\n    p1["A"]\n    p2["#32;"]\n    p1 -->|1| p2',
     f'flowchart TD\n    p{"1" * 5000}["A"]',
     f'flowchart TD\n    p1["A"]\n    p2["B"]\n    p1 -->|{"1" * 5000}| p2',
     _code([f"Part {k}" for k in range(diagram.MAX_PARTS + 1)], [(0, 1)]),
@@ -73,6 +75,11 @@ def test_a_name_survives_the_markdown_and_cannot_break_it(name):
 ])
 def test_a_flowchart_somebody_else_wrote_is_none_of_ours(code):
     assert diagram.parse(code) is None
+
+
+def test_a_code_that_is_no_character_stays_as_it_is():
+    """Half a character (55296) cannot be sent to a browser."""
+    assert diagram.parse('flowchart TD\n    p1["#55296;"]\n    p2["#1114112;"]\n    p1 -->|1| p2')[0] == ["#55296;", "#1114112;"]
 
 
 # ---------------------------------------------------------------------------

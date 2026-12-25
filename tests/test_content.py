@@ -828,6 +828,7 @@ def test_what_a_parts_name_has_in_brackets_is_another_name_of_it(monkeypatch):
     (["Partition leader", "Producer"], "Producers write to the leader", {"Partition leader", "Producer"}),
     (["Access controller", "Quorum controller", "Broker"], "The controller tells the broker", {"Broker"}),      # which of them?
     (["Leader", "Partition leader", "Broker"], "The leader runs on a broker", {"Leader", "Broker"}),
+    (["Message bus", "Database", "Cache"], "Message buses feed the databases and the caches", {"Message bus", "Database", "Cache"}),
 ])
 def test_a_part_is_known_by_the_end_of_its_name(parts, text, named):
     assert _named({"block": "diagram", "options": parts, "also": {}})(text) == named
@@ -854,6 +855,17 @@ def test_a_part_inside_another_ones_name_is_told_apart(monkeypatch):
                      links=[("API server", "etcd", "The API server stores every object in etcd", "stores every"),
                             ("Scheduler", "API server", "Schedulers ask the API server for new pods", "asks the API")])
     assert _arrows(out) == [("API server", "etcd", "to"), ("Scheduler", "API server", "to")]
+
+
+def test_who_acts_first_is_told_by_the_whole_name(monkeypatch):
+    """"The API server calls …" begins with the API server, and with no part called API."""
+    evidence = [_note(1, "The API server calls the API", "The API server stores every object in etcd"), _note(2, "The scheduler asks the API server")]
+    parts = [{"name": n} for n in ("API", "API server", "etcd", "Scheduler")]
+    links = [("API server", "etcd", "The API server stores every object in etcd", "stores every"),
+             ("Scheduler", "API server", "The scheduler asks the API server", "scheduler asks")]
+    for a, b in (("API", "API server"), ("API server", "API")):
+        out, _ = _system(monkeypatch, evidence, parts=parts, links=[*links, (a, b, "The API server calls the API", "calls the API")])
+        assert ((a, b, "to") in _arrows(out)) is (a == "API server"), (a, b)
 
 
 def test_a_link_is_drawn_once_and_never_from_a_part_to_itself(monkeypatch):
