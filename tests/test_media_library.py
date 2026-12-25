@@ -172,6 +172,14 @@ async def test_delete_removes_item_parts_and_sidecars_but_never_outside_the_root
     assert await ms.delete(lib, roots, o) == [] and outside.exists()           # the row goes, the file stays
 
 
+async def test_delete_takes_the_picture_beside_a_moved_item_but_a_part_leaves_it(lib, roots):
+    thumb = _file(roots.media_root, "x/talk.jpg")
+    a = await _add(lib, _file(roots.media_root, "x/talk.mp4"), meta={"thumb": r"Z:\old\talk.jpg"})
+    mp3 = await _add(lib, _file(roots.media_root, "x/talk.mp3"), meta={"derived_from": a, "thumb": r"Z:\old\talk.jpg"})
+    assert await ms.delete(lib, roots, mp3) == ["talk.mp3"] and thumb.exists()  # the picture is the video's
+    assert sorted(await ms.delete(lib, roots, a)) == ["talk.jpg", "talk.mp4"]
+
+
 async def test_a_links_video_and_its_mp3_are_separate_items(lib, roots):
     """Found live: the mp3 fetched from a link shared the video's source URL, so it showed as the video's
     part and deleting the video deleted it too."""
@@ -301,10 +309,30 @@ async def test_list_and_item_with_signed_links_that_serve_ranges(client, lib, ro
     assert (await client.get("/api/media", headers={})).status == 401         # the API itself still needs initData
 
 
-async def test_files_refuses_a_path_outside_the_roots(client, lib, tmp_path):
+@pytest.mark.parametrize("meta, beside", [
+    ({"thumb": r"Z:\old\talk.jpg"}, True),        # the library moved to another machine: only ``path`` was rewritten
+    ({"thumb": "Z:\\old\\" + "long" * 70 + ".jpg"}, True),     # to Linux one file name, longer than it allows
+    ({"via": "transcribe"}, True),                # a video fetched for its transcript: no picture was stored
+    ({"thumb": r"Z:\old\talk.jpg"}, False)])      # nothing to show: a text card, not a broken picture
+async def test_a_card_shows_the_picture_beside_its_file(client, lib, roots, meta, beside):
+    await _add(lib, _file(roots.media_root, "x/talk.mp4"), meta=meta)
+    if beside:
+        _file(roots.media_root, "x/talk.jpg", b"the picture")
+    r = await client.get("/api/media", headers=auth())
+    link = (await r.json())["items"][0]["links"].get("thumb")
+    assert bool(link) is beside
+    if beside:
+        r = await client.get(link)
+        assert r.status == 200 and await r.read() == b"the picture"
+
+
+async def test_files_refuses_a_path_outside_the_roots(client, lib, roots, tmp_path):
     a = await _add(lib, _file(tmp_path / "elsewhere", "secret.mp4"))
     tok = ms.sign_link(TOKEN, a, "f")
     assert (await client.get(f"/files/{tok}/secret.mp4")).status == 404
+    b = await _add(lib, _file(roots.media_root, "x/talk.mp4"),
+                   meta={"thumb": str(_file(tmp_path / "elsewhere", "secret.jpg"))})
+    assert (await client.get(f"/files/{ms.sign_link(TOKEN, b, 't')}/thumb.jpg")).status == 404
 
 
 async def test_chunked_upload_of_a_transcript(client, lib, roots, monkeypatch):

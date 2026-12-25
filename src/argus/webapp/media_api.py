@@ -79,7 +79,7 @@ def _links(d, a: dict, hours: int) -> dict:
     name = ms.download_name(a)
     out = {"file": ms.link_url("", ms.sign_link(d.bot_token, a["asset_id"], "f", hours), name),
            "download": ms.link_url("", ms.sign_link(d.bot_token, a["asset_id"], "d", hours), name)}
-    if a["meta"].get("thumb"):
+    if ms.thumb_path(a):
         out["thumb"] = ms.link_url("", ms.sign_link(d.bot_token, a["asset_id"], "t", hours), "thumb.jpg")
     return out
 
@@ -126,7 +126,8 @@ async def list_items(request: web.Request) -> web.Response:
     except ValueError as e:
         raise _bad(str(e)) from None
     hours = await _hours(lib)
-    return _ok({"items": [_item(d, a, hours) for a in rows], "total": total, "facets": await lib.asset_facets()})
+    items = await asyncio.to_thread(lambda: [_item(d, a, hours) for a in rows])   # each looks on disk for its picture
+    return _ok({"items": items, "total": total, "facets": await lib.asset_facets()})
 
 
 async def get_item(request: web.Request) -> web.Response:
@@ -516,7 +517,7 @@ async def serve_file(request: web.Request) -> web.StreamResponse:
     if d.library is None or d.settings is None:
         raise web.HTTPServiceUnavailable(text="the media library is not available")
     a = await d.library.get_asset(asset_id)
-    raw = (a or {}).get("meta", {}).get("thumb") if kind == "t" else (a or {}).get("path")
+    raw = a and (await asyncio.to_thread(ms.thumb_path, a) if kind == "t" else a["path"])
     if not raw:
         raise web.HTTPNotFound(text="this item no longer exists")
     path = Path(raw)

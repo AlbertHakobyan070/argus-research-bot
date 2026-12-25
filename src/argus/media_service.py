@@ -29,6 +29,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import shutil
 import time
@@ -167,6 +168,16 @@ def media_type(asset: dict) -> str:
     if asset["kind"] == "transcript":
         return "transcript"
     return "audio" if Path(asset["path"]).suffix.lower() in AUDIO_EXTS else "video"
+
+
+def thumb_path(asset: dict) -> Path | None:
+    """The item's picture on disk: ``meta.thumb``, else the .jpg beside its
+    file — a library moved to another machine has only ``path`` rewritten, and
+    a video fetched for its transcript stores no picture. None: a text card."""
+    for p in (asset["meta"].get("thumb"), Path(asset["path"]).with_suffix(".jpg")):
+        if p and os.path.isfile(p):       # Path.is_file raises for a foreign path too long to be a name here
+            return Path(p)
+    return None
 
 
 async def require(lib, asset_id: int, kind: str | None = None) -> dict:
@@ -621,7 +632,7 @@ async def delete(lib, s, asset_id: int) -> list[str]:
     for r in rows:
         derived = r["meta"].get("derived_from") is not None
         for f in dict.fromkeys(x for x in (r["path"], r["meta"].get("info_json"),
-                                           None if derived else r["meta"].get("thumb")) if x):
+                                           None if derived else thumb_path(r)) if x):
             fp = Path(f)
             if fp.is_file() and _safe_to_delete(fp, s):
                 await asyncio.to_thread(fp.unlink)
