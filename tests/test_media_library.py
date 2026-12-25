@@ -4,6 +4,7 @@ chunked upload and the signed /files route."""
 from __future__ import annotations
 
 import json
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -309,21 +310,42 @@ async def test_list_and_item_with_signed_links_that_serve_ranges(client, lib, ro
     assert (await client.get("/api/media", headers={})).status == 401         # the API itself still needs initData
 
 
-@pytest.mark.parametrize("meta, beside", [
-    ({"thumb": r"Z:\old\talk.jpg"}, True),        # the library moved to another machine: only ``path`` was rewritten
-    ({"thumb": "Z:\\old\\" + "long" * 70 + ".jpg"}, True),     # to Linux one file name, longer than it allows
-    ({"via": "transcribe"}, True),                # a video fetched for its transcript: no picture was stored
-    ({"thumb": r"Z:\old\talk.jpg"}, False)])      # nothing to show: a text card, not a broken picture
-async def test_a_card_shows_the_picture_beside_its_file(client, lib, roots, meta, beside):
-    await _add(lib, _file(roots.media_root, "x/talk.mp4"), meta=meta)
+@pytest.mark.parametrize("name, meta, beside", [
+    ("talk.mp4", {"thumb": r"Z:\old\talk.jpg"}, True),     # the library moved to another machine: only ``path`` was rewritten
+    ("talk.mp4", {"thumb": "Z:\\old\\" + "long" * 70 + ".jpg"}, True),     # to Linux one file name, longer than it allows
+    ("talk_audio.mp3", {"thumb": r"Z:\old\talk_audio.jpg"}, True),         # a link's mp3 has a picture of its own
+    ("talk.mp4", {"via": "transcribe"}, True),             # a video fetched for its transcript: no picture was stored
+    ("talk.mp4", {"thumb": r"Z:\old\talk.jpg"}, False)])   # nothing to show: a text card, not a broken picture
+async def test_a_card_shows_the_picture_beside_its_file(client, lib, roots, name, meta, beside):
+    f = _file(roots.media_root, f"x/{name}")
+    await _add(lib, f, meta=meta)
     if beside:
-        _file(roots.media_root, "x/talk.jpg", b"the picture")
+        f.with_suffix(".jpg").write_bytes(b"the picture")
     r = await client.get("/api/media", headers=auth())
     link = (await r.json())["items"][0]["links"].get("thumb")
     assert bool(link) is beside
     if beside:
         r = await client.get(link)
         assert r.status == 200 and await r.read() == b"the picture"
+
+
+async def test_an_mp3_beside_a_video_does_not_take_its_picture(client, lib, roots):
+    """Two files of one name, sent in the same second, are stored under one stem."""
+    thumb = _file(roots.media_root, "x/talk.jpg")
+    await _add(lib, _file(roots.media_root, "x/talk.mp4"), meta={"thumb": str(thumb)})
+    mp3 = await _add(lib, _file(roots.media_root, "x/talk.mp3"))
+    r = await client.get(f"/api/media/{mp3}", headers=auth())
+    assert "thumb" not in (await r.json())["item"]["links"]
+    assert await ms.delete(lib, roots, mp3) == ["talk.mp3"] and thumb.exists()
+
+
+async def test_the_disk_is_not_asked_for_pictures_on_the_event_loop(client, lib, roots, monkeypatch):
+    a = await _add(lib, _file(roots.media_root, "x/talk.mp4"))
+    on_loop = []
+    monkeypatch.setattr(ms, "thumb_path", lambda _: on_loop.append(threading.current_thread() is threading.main_thread()))
+    for url in ("/api/media", f"/api/media/{a}"):
+        assert (await client.get(url, headers=auth())).status == 200
+    assert on_loop == [False, False]
 
 
 async def test_files_refuses_a_path_outside_the_roots(client, lib, roots, tmp_path):

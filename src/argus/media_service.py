@@ -173,8 +173,12 @@ def media_type(asset: dict) -> str:
 def thumb_path(asset: dict) -> Path | None:
     """The item's picture on disk: ``meta.thumb``, else the .jpg beside its
     file — a library moved to another machine has only ``path`` rewritten, and
-    a video fetched for its transcript stores no picture. None: a text card."""
-    for p in (asset["meta"].get("thumb"), Path(asset["path"]).with_suffix(".jpg")):
+    a video fetched for its transcript stores no picture. Audio that stores
+    none has none: the .jpg beside it is a video's. None: a text card."""
+    stored = asset["meta"].get("thumb")
+    if not stored and media_type(asset) != "video":
+        return None
+    for p in (stored, Path(asset["path"]).with_suffix(".jpg")):
         if p and os.path.isfile(p):       # Path.is_file raises for a foreign path too long to be a name here
             return Path(p)
     return None
