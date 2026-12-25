@@ -157,6 +157,20 @@ def test_the_judge_sees_the_claim_that_states_a_number_of_the_finding(monkeypatc
     assert [k for k, t in enumerate(texts) if t in shown] == [0, 1, 2, 5]
 
 
+def test_a_sentence_is_judged_on_every_source_it_cites(monkeypatch):
+    """Split into two findings, one a source, the sentence was judged twice on half of its evidence and cut: "cites only
+    [2], but the 6.89 s figure comes from [1]", said the judge of a real report."""
+    sentence = "A Windows run measured 6.89 s for uv [1], and the vendor's figures put it 10x ahead on warm installs [2]."
+    findings = [{"id": f"f{k}", "claim": c, "citation_urls": [], "section": "Alpha", "source_ids": [k + 1],
+                 "sentence": sentence, "status": "kept"}
+                for k, c in enumerate(("uv took 6.89 s on Windows", "uv is 10x ahead on warm installs"))]
+    seen = fake_llm(monkeypatch, _judge())
+    panel_node(_state(findings[1:], [_note(1, [("The Windows run took uv 6.89 s", "uv 6.89 s")]),
+                                     _note(2, [("uv is 10x faster on warm installs", "10x faster, warm")])]))
+    prompt = seen[0][1]
+    assert "cites [1][2])" in prompt and "The Windows run took uv 6.89 s" in prompt and "uv is 10x faster on" in prompt
+
+
 def test_function_words_do_not_choose_the_claims_the_judge_sees(monkeypatch):
     """A finding that restates a formula shares the most words with the claims that say the least."""
     texts = ["The method was the first that could be used with the data from all of the sites, and it has not been changed since",

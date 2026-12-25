@@ -208,20 +208,28 @@ def _shown(claims: list[dict], sentences: list[str]) -> list[dict]:
     return [claims[k] for k in sorted(shown)]
 
 
+def _cited(f: dict, notes: dict[int, dict]) -> list[int]:
+    """The sources a finding is judged on: every one its sentence cites. A sentence split into several findings,
+    each with its own source, is still judged whole."""
+    own = f.get("source_ids") or []
+    return _ints([*CITE_RE.findall(f.get("sentence") or ""), *own], lambda i: i in notes or i in own)
+
+
 def _batch_prompt(batch: list[dict], notes: dict[int, dict]) -> str:
+    cited = [_cited(f, notes) for f in batch]
     lines = ["FINDINGS:"]
-    for f in batch:
-        ids = "".join(f"[{i}]" for i in f.get("source_ids") or [])
+    for f, on in zip(batch, cited):
+        ids = "".join(f"[{i}]" for i in on)
         text = " ".join((f.get("sentence") or f.get("claim") or "").split())
         lines.append(f"[{f.get('id')}] (section: {f.get('section') or 'Report'} · cites {ids or 'nothing'}) {text}")
     lines += ["", "CITED SOURCES:"]
-    for i in sorted({i for f in batch for i in f.get("source_ids") or []}):
+    for i in sorted({i for on in cited for i in on}):
         n = notes.get(i)
         if n is None:
             continue
         lines.append(f"[{i}] {n.get('title') or '(untitled)'} — {n.get('source_url')}")
         for c in _shown([c for c in n.get("claims") or [] if c.get("quote_verified") is not False],
-                        [f.get("sentence") or f.get("claim") or "" for f in batch if i in (f.get("source_ids") or [])]):
+                        [f.get("sentence") or f.get("claim") or "" for f, on in zip(batch, cited) if i in on]):
             lines.append(f"   • {c.get('text')}")
             if c.get("quote"):
                 lines.append(f'     quote: "{clip(str(c["quote"]), _QUOTE_CHARS)}"')
