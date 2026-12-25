@@ -16,10 +16,13 @@ One node run is one *pass*, chosen from the state:
           fetches, at most 2 Exa searches; appends to ``gap_history``,
           ``gap_waves += 1``, clears ``coverage_gaps``; refused at
           ``gap_waves_max``;
+- cells   (the content step found places of its table empty) — ONE gap wave
+          for these alone, at most two fetches each; ``gap_waves += 1``;
 - extend  (a user Extend; ``extend_prep`` only bumped its counters) — one
           fresh allowance (``fetch_per_wave`` fetches, ``max_searches //
           waves`` Exa searches), widened queries
-          (``research.extend_querygen``), then waves as in the first pass;
+          (``research.extend_querygen``), for what the table lacks too, then
+          waves as in the first pass;
 - append  (``append_only``: /continue after /append) — exactly the
           appended sources, no search.
 
@@ -64,7 +67,7 @@ from .credibility import (CREDIBILITY_FLOOR, authority_prior, credibility_score,
 from .jsonx import parse_json_obj
 from .scout import _web_provider
 from .search_providers import exa_enabled
-from .state import EvidenceNote, FetchedItem, ResearchBrief
+from .state import EvidenceNote, FetchedItem, ResearchBrief, SubQuestion
 
 logger = logging.getLogger("argus.research")
 
@@ -73,7 +76,7 @@ _RERANK_MAX = 40          # candidates one rerank call scores; keyword triage pr
 _EXCERPT_CHARS = 600
 _DRAIN_POLL_S = 0.5        # how often a fetch pool re-reads the drain while fetches run
 _STRONG = 3               # a "strong" note: relevance >= 3
-_MODE_LABEL = {"first": "first pass", "gap": "gap wave", "extend": "extend", "append": "appended sources"}
+_MODE_LABEL = {"first": "first pass", "gap": "gap wave", "cells": "second search", "extend": "extend", "append": "appended sources"}
 _DEGRADE_LINE = re.compile(r"degrade: (\S+) → (\S+) \((.*)\)$", re.DOTALL)
 SOURCE_TYPES = ("official_doc", "paper", "repo", "news", "blog", "forum", "other")
 
@@ -985,7 +988,8 @@ def followup_queries(brief: ResearchBrief, gaps: list[int], prior_queries: list[
 
     try:
         res = llm.complete(role, [SystemMessage(content=system), HumanMessage(content=human[:5000])],
-                           engines=rc.engines, temperature=0.4, max_tokens=500, validate=validate)
+                           engines=rc.engines, temperature=0.4, max_tokens=max(500, 40 * per_subq * len(gaps)),
+                           validate=validate)
     except llm.EngineDegraded as e:
         return [], [a.model_dump() for a in e.attempts], [f"[r{rnd}] degrade: {role} → {e.degradation} ({e})"]
     out: list[dict] = []
@@ -1011,10 +1015,12 @@ def followup_queries(brief: ResearchBrief, gaps: list[int], prior_queries: list[
 # ---------------------------------------------------------------------------
 
 class _Pass:
-    """One research_node run: the working lists, the ledger, the wave loop."""
+    """One research_node run: the working lists, the ledger, the wave loop. ``lacking``: what the
+    table lacks (graph/content.py), further sub-questions until ``finish``."""
 
-    def __init__(self, state, rc: run_config.RunConfig, brief: ResearchBrief, runtime: Runtime | None):
-        self.state, self.rc, self.brief, self.runtime = state, rc, brief, runtime
+    def __init__(self, state, rc: run_config.RunConfig, brief: ResearchBrief, runtime: Runtime | None, lacking: list[str]):
+        self.state, self.rc, self.plan, self.runtime = state, rc, brief, runtime
+        self.brief = brief.model_copy(update={"sub_questions": [*brief.sub_questions, *(SubQuestion(q=q) for q in lacking)]})
         self.user_request = state.get("user_request") or ""
         self.rnd = _round(state)
         self.ledger = SpendLedger.for_run(rc, state.get("search_spend"))
@@ -1173,7 +1179,7 @@ class _Pass:
             if self.draining():
                 return self.stop_drained()
 
-    # -- the four passes -------------------------------------------------------
+    # -- the passes ------------------------------------------------------------
     def first_pass(self) -> None:
         r = self.rc.research
         self.run_waves(kind="fetch_first", search_mode="first", max_waves=r.waves, cap=r.fetch_per_wave)
@@ -1219,6 +1225,16 @@ class _Pass:
                                                for i in gaps}})
         self.extra["gap_waves"] = gap_waves + 1
 
+    def cells_pass(self) -> None:
+        if self.draining():                       # before the querygen: a drain costs no LLM call
+            return self.stop_drained()
+        lacking = list(range(len(self.plan.sub_questions), len(self.brief.sub_questions)))
+        queries, calls, errs = followup_queries(self.brief, lacking, self.queries, rc=self.rc, rnd=self.rnd)
+        self.note(calls, errs)
+        self.run_waves(kind="fetch_gap", search_mode="gap", max_waves=1,
+                       cap=min(self.rc.research.gap_fetch_per_wave, 2 * len(lacking)), only=set(lacking), opening=queries)
+        self.extra = {"gap_waves": int(self.state.get("gap_waves") or 0) + 1}
+
     def append_pass(self) -> None:
         picked = self.pick(kind="fetch_first", cap=0, wave=1, pinned_only=True)
         if picked:
@@ -1226,7 +1242,25 @@ class _Pass:
             if self.draining():
                 self.stop_drained()
 
+    def file_lacking(self) -> None:
+        """What was found for a place of the table goes to the plan's sub-question that shares most words
+        with it, the names compared aside; to none if none does."""
+        def words(text: str) -> set[str]:
+            return set(re.findall(r"\w{3,}", text.lower()))
+
+        own = len(self.plan.sub_questions)
+        names = words(" ".join(self.plan.options))
+        near: dict[int, list[int]] = {}
+        for i, extra in enumerate(self.brief.sub_questions[own:], start=own):
+            shared = [len(words(extra.q) - names & words(sq.q)) for sq in self.plan.sub_questions]
+            near[i] = [shared.index(max(shared))] if any(shared) else []
+        for items in (self.sources, self.fetched, self.evidence, self.queries):
+            items[:] = [{**x, "sub_qs": list(dict.fromkeys(k for i in tags for k in near.get(i, [i])))}
+                        if near.keys() & set(tags := x.get("sub_qs") or []) else x for x in items]
+        self.brief = self.plan
+
     def finish(self, mode: str) -> dict:
+        self.file_lacking()
         coverage = compute_coverage(self.brief, self.evidence)
         if self.fetched and not self.evidence:   # ALL_SKIPPED_RAISES (spec §2.3): never ship a hollow report
             last = next((e for e in reversed(self.errors) if "research.digest" in e or e.startswith("digest:")), "")
@@ -1255,12 +1289,14 @@ class _Pass:
 
 
 def pass_mode(state) -> str:
-    """The pass research_node runs on ``state``: append · gap · first · extend.
+    """The pass research_node runs on ``state``: append · cells · gap · first · extend.
     Only ``first`` follows the plan gate, so a run resting at ``("research",)``
     waits at its plan gate exactly when its pass would be ``first`` (the run
     driver reads it so)."""
     if state.get("append_only"):
         return "append"
+    if (state.get("content") or {}).get("next") == "research":
+        return "cells"
     if state.get("coverage_gaps"):
         return "gap"
     if not int(state.get("research_rounds") or 0) and not int(state.get("extend_rounds") or 0):
@@ -1272,11 +1308,14 @@ def research_node(state, runtime: Runtime | None = None) -> dict:
     """One research pass (see the module doc); LangGraph injects ``runtime``."""
     rc = run_config.require(state)
     brief = ResearchBrief.model_validate(state.get("brief") or {})
-    p = _Pass(state, rc, brief, runtime)
     mode = pass_mode(state)
+    lacking = (state.get("content") or {}).get("gaps") or []
+    p = _Pass(state, rc, brief, runtime, lacking if mode in ("cells", "extend") else [])
     p.emit("stage", {"status": "start", "summary": _MODE_LABEL[mode]})
     if mode == "append":
         p.append_pass()
+    elif mode == "cells":
+        p.cells_pass()
     elif mode == "gap":
         p.gap_pass(list(state.get("coverage_gaps") or []))
     elif mode == "first":

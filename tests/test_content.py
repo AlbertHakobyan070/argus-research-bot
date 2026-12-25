@@ -580,3 +580,95 @@ def test_a_large_evidence_set_keeps_every_prompt_within_its_budget(monkeypatch):
     assert max(map(len, seen["plan"] + seen["fill"])) < 17_000
     assert "point 59.0" in seen["plan"][0], "each source gets a turn before one gets a second"
     assert "Apache License" in next(h for h in seen["fill"] if "Option: Kafka" in h), "a line on a criterion comes first"
+
+
+# ---------------------------------------------------------------------------
+# The second search
+# ---------------------------------------------------------------------------
+
+THIN = [EVIDENCE[0], EVIDENCE[1], _note(3, "Kafka is released under the Apache License 2.0")]
+
+
+def test_what_the_table_lacks_is_searched_for_and_filled_in(monkeypatch):
+    state = _state(THIN, length="medium")
+    out, _ = _run(monkeypatch, state)
+    content = out["content"]
+    assert content["next"] == "research" and content["gaps"] == content["searched"] == ["RabbitMQ: License"]
+    more = [*THIN, _note(4, "RabbitMQ is released under the MPL 2.0")]
+    out, seen = _run(monkeypatch, state | {"content": content, "evidence": more, "gap_waves": 1})
+    assert _values(out)["RabbitMQ", LICENSE] == "MPL 2.0" and len(out["content"]["entries"]) == 6
+    assert (out["content"]["next"], out["content"]["gaps"], seen["plan"]) == ("outline", [], [])
+    assert len(seen["fill"]) == 1, "the one option with an empty place, from the new page alone"
+
+
+def test_a_second_search_that_brings_nothing_is_the_last(monkeypatch):
+    state = _state(THIN, length="medium")
+    first, _ = _run(monkeypatch, state)
+    out, seen = _run(monkeypatch, state | {"content": first["content"], "gap_waves": 1})
+    assert out["content"]["next"] == "outline" and out["content"]["gaps"] == ["RabbitMQ: License"], "Extend looks for it"
+    assert seen == {"plan": [], "fill": [], "judge": []}
+
+
+@pytest.mark.parametrize("evidence,length,extra", [
+    (EVIDENCE, "medium", {}),                             # nothing is missing
+    (THIN, "short", {}),                                  # the quick depth has no gap wave
+    (THIN, "medium", {"gap_waves": 2}),                   # they are used up
+    (THIN, "medium", {"extend_rounds": 1}),               # an Extend has asked for the gaps itself
+])
+def test_no_second_search(monkeypatch, evidence, length, extra):
+    out, _ = _run(monkeypatch, _state(evidence, length=length, **extra))
+    assert out["content"]["next"] == "outline" and "searched" not in out["content"]
+    assert out["content"]["gaps"] == ([] if evidence is EVIDENCE else ["RabbitMQ: License"])
+
+
+def test_a_revise_never_searches(monkeypatch):
+    _, out, _ = _revise(monkeypatch, "add a column for the license", first={"brief": {"criteria": [ORDER, SPEED]}, "length": "medium"},
+                        plan={"criteria": [ORDER, SPEED, LICENSE]}, evidence=THIN)
+    assert out["content"]["next"] == "compose" and out["content"]["gaps"] == ["RabbitMQ: License"]
+
+
+def test_the_best_filled_criteria_are_searched_for_first(monkeypatch):
+    options = ["Kafka", "RabbitMQ", "NATS", "Pulsar"]
+    out, _ = _run(monkeypatch, _state(THIN, length="medium", brief={"options": options, "criteria": [LICENSE, ORDER, SPEED]}),
+                  fill=lambda human: json.dumps({"entries": [
+                      {"criterion": k, "value": v, "lines": [_line(human, w)]}
+                      for k, v, w in ((2, "within one", "keeps the order"), (3, "measured", "MB/s"), (1, "Apache 2.0", "Apache"))
+                      if w in human]}))
+    assert out["content"]["gaps"] == ["NATS: Message ordering", "Pulsar: Message ordering", "NATS: Throughput",
+                                      "Pulsar: Throughput", "RabbitMQ: License", "NATS: License"], "six at most"
+
+
+def test_a_side_nobody_speaks_for_is_a_gap(monkeypatch):
+    out, _ = _run(monkeypatch, _state(length="medium", brief={"archetype": "tradeoffs", "criteria": []}),
+                  plan={"format": "tradeoffs"},
+                  fill=lambda human: json.dumps({"entries": [{"side": "for" if "Option: Kafka" in human else "against",
+                                                              "value": "Keeps the order of messages", "lines": [1]}]}))
+    assert out["content"]["gaps"] == ["Advantages of RabbitMQ", "Drawbacks, risks and limits of Kafka"]
+
+
+def test_the_graph_searches_once_more_and_goes_on(monkeypatch):
+    from langgraph.types import Command
+
+    from argus.graph import graph as graph_mod
+    visited = []
+
+    def research(state):
+        again = (state.get("content") or {}).get("next") == "research"
+        return {"evidence": [*THIN, _note(4, "RabbitMQ is released under the MPL 2.0")] if again else THIN,
+                "research_rounds": 1, "gap_waves": int(again)}
+
+    nodes = {"intake": lambda s: {"mode": "deep"}, "brief": lambda s: {"brief": BRIEF}, "scout": lambda s: {"sources": []},
+             "research": research, "content": content_node, "outline": lambda s: {}, "compose": lambda s: {},
+             "analyst": lambda s: {}, "panel": lambda s: {"panel_verdict": {"next": "report_builder"}},
+             "report_builder": lambda s: {}}
+    for name, node in nodes.items():
+        monkeypatch.setattr(graph_mod, f"{name}_node", lambda s, name=name, node=node: visited.append(name) or node(s))
+    fake_llm(monkeypatch, lambda system, human: json.dumps({"format": "comparison"}) if system == PLAN_SYSTEM
+             else _cells(human) if system in FILL_SYSTEMS.values() else judge_reply(human))
+    g, cfg = graph_mod.build_graph(), {"configurable": {"thread_id": "t:cells"}}
+    g.invoke({"thread_id": "t:cells", "user_id": 1, "user_request": "Kafka vs RabbitMQ", "length": "medium",
+              "run_config": make_run_config("medium")}, config=cfg)
+    g.invoke(Command(resume=True), config=cfg)
+    assert visited[3:] == ["research", "content", "research", "content", "outline", "compose", "analyst", "panel", "report_builder"]
+    done = g.get_state(cfg)
+    assert done.next == ("deliver",) and _values({"content": done.values["content"]})["RabbitMQ", LICENSE] == "MPL 2.0"

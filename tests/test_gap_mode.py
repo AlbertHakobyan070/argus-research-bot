@@ -269,6 +269,67 @@ def test_append_only_pass_ingests_pinned_sources_without_searching(fake, tmp_pat
 
 
 # ---------------------------------------------------------------------------
+# What the table lacks (graph/content.py): the second search, and Extend
+# ---------------------------------------------------------------------------
+
+COMPARED = {**BRIEF, "options": ["Kafka", "Pulsar"], "sub_questions": [
+    {"q": "What does pausing cost in Kafka?", "kind": "web"}, {"q": "How does Pulsar resume?", "kind": "web"}]}
+GAPS = ["Pulsar: pausing cost", "Pulsar: license"]
+
+
+def _content(following):
+    return {"block": "table", "entries": [], "gaps": GAPS, "searched": GAPS, "next": following}
+
+
+def _tags(items):
+    return [x["sub_qs"] for x in items]
+
+
+def test_a_second_search_looks_for_what_the_table_lacks(fake, tmp_path):
+    asked, read = [], []
+    fake.answers["research.followup_querygen"] = lambda human: asked.append(human) or json.dumps({"queries": [
+        {"sub_q": 2, "q": "pulsar cost of a pause", "provider": "web"}, {"sub_q": 3, "q": "pulsar license", "provider": "web"}]})
+    fake.answers["research.digest"] = lambda human: read.append(human) or _digest_json()
+    fake.wave_hits = [_src("https://new.example/1", 2), _src("https://new.example/2", 3)]
+    state = _state(tmp_path, brief=COMPARED, content=_content("research"), gap_waves=0)
+    state["sources"] += [_src("https://left.example/1", 1)]
+    assert research_mod.pass_mode(state) == "cells", "and so no plan gate for the run driver"
+
+    out = research_mod.research_node(state)
+
+    assert "- (2) Pulsar: pausing cost\n- (3) Pulsar: license" in asked[0] and "(0)" not in asked[0]
+    assert (fake.waves[0]["mode"], len(fake.waves)) == ("gap", 1)
+    assert fake.fetches == ["https://new.example/1", "https://new.example/2"], "for the gaps alone"
+    assert any("- (2) Pulsar: pausing cost" in r for r in read), "a page is read for the place it was found for"
+    # afterwards the plan's own sub-questions are all there are: the nearest in words, a name both share aside, or none
+    for key in ("evidence", "fetched"):
+        assert _tags(out[key][2:]) == [[0], []], key
+    assert _tags(out["sources"]) == [[0], [0], [1], [0], []] and _tags(out["queries"]) == [[0], []]
+    assert out["coverage"] == {"0": 3, "1": 0} and "brief" not in out
+    assert out["gap_waves"] == 1 and "gap_history" not in out, "no sub-question was tried: none is given up"
+    assert out["search_spend"]["fetch_gap"] == 2
+    assert "Research (second search)" in out["messages"][0]["content"]
+
+
+def test_a_second_search_fetches_at_most_two_pages_a_gap(fake, tmp_path):
+    fake.answers["research.followup_querygen"] = lambda human: json.dumps({"queries": [{"sub_q": 2, "q": "q", "provider": "web"}]})
+    fake.wave_hits = [_src(f"https://n{i}.example/1", 2) for i in range(9)]
+    out = research_mod.research_node(_state(tmp_path, brief=COMPARED, content=_content("research")))
+    assert len(out["fetched"]) - 2 == 4
+
+
+def test_an_extend_asks_for_what_the_table_lacks_too(fake, tmp_path):
+    asked = []
+    fake.answers["research.extend_querygen"] = lambda human: asked.append(human) or json.dumps({"queries": [
+        {"sub_q": 1, "q": "pulsar resume", "provider": "web"}, {"sub_q": 3, "q": "pulsar license", "provider": "web"}]})
+    fake.answers["research.followup_querygen"] = lambda human: json.dumps({"queries": []})
+    fake.wave_hits = [_src("https://new.example/1", 1), _src("https://new.example/2", 3)]
+    out = research_mod.research_node(_state(tmp_path, brief=COMPARED, content=_content("outline"), extend_rounds=1))
+    assert "- (1) How does Pulsar resume?\n- (2) Pulsar: pausing cost\n- (3) Pulsar: license" in asked[0]
+    assert sorted(_tags(out["fetched"][2:])) == [[], [1]] and set(out["coverage"]) == {"0", "1"}
+
+
+# ---------------------------------------------------------------------------
 # WP-B review, fix round 1
 # ---------------------------------------------------------------------------
 

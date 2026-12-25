@@ -22,6 +22,8 @@ research (waves: rerank → parallel fetch → per-source LLM digest
 content (what stands beside the prose — a table, for and against, a
          scorecard or nothing — decided from the evidence, its entries
          filled and checked)
+  ├── research ──► content (once, for what the table lacks, while the gap
+  │                reserve lasts)
   │
   ▼
 outline (fresh, or extended with the notes that arrived)
@@ -110,7 +112,8 @@ def build_graph(*, checkpointer=None) -> CompiledStateGraph:
     # resumes with Command(resume=True) after Approve.
     g.add_edge("scout", "research")
     g.add_edge("research", "content")
-    g.add_conditional_edges("content", route_after_content, {"outline": "outline", "compose": "compose"})
+    g.add_conditional_edges("content", route_after_content,
+                            {"research": "research", "outline": "outline", "compose": "compose"})
     g.add_edge("outline", "compose")
     g.add_edge("compose", "analyst")
     g.add_edge("analyst", "panel")

@@ -14,8 +14,10 @@ entries, one call per option, and each entry must pass two checks:
 What either rejects is asked for once more with the reason; what fails again
 stays empty and is kept under ``rejected``. ``glance.py`` draws what is left when
 the report is built: a bad reply can cost an entry, the table or the whole block,
-never the report. A later pass (a gap wave, Extend) fills only what is empty,
-from the notes that are new.
+never the report. What the evidence says nothing about is listed in ``gaps``; in
+the first round, while a gap wave is left, research runs once more for these alone.
+A later pass (that one, a gap wave, Extend) fills only what is empty, from the
+notes that are new.
 """
 from __future__ import annotations
 
@@ -59,7 +61,8 @@ _PER_CELL = 2
 _PER_SIDE = {1: 5, 2: 4}            # points for and against, by the number of options; 3 of each for more: it is a glance
 _ENOUGH = 3                         # points on one side: a later pass adds to fewer
 _ALIKE = 0.85
-_SIDES = ("for", "against")
+_GAPS = 6                           # empty places one search is for
+_SIDES = {"for": "Advantages of {}", "against": "Drawbacks, risks and limits of {}"}
 _READINGS = ("strong", "mixed", "weak")
 _ENDING = re.compile(r"(?:ings?|es?|s|ed)$")
 
@@ -363,6 +366,17 @@ def _open(content: dict, option: str) -> list[str]:
             else [c for c in content["criteria"] if not have[c]])
 
 
+def _gaps(content: dict) -> list[str]:
+    """The places without an entry as questions for a search, those of the best-filled criteria first:
+    what the sources tell of the others they will tell of these."""
+    options, have = content["options"], {(e["option"], _slot(e)) for e in content["entries"]}
+    if content["block"] == "sides":
+        return [ask.format(o) for side, ask in _SIDES.items() for o in options if (o, side) not in have][:_GAPS]
+    filled = Counter(slot for _, slot in have)
+    return [f"{o}: {c}" for c in sorted(content["criteria"], key=lambda c: -filled[c])
+            for o in options if (o, c) not in have][:_GAPS]
+
+
 def _parse_entries(text: str) -> list[dict]:
     raw = parse_json_obj(text, require_any=("entries",)).get("entries")
     if not isinstance(raw, list):
@@ -591,7 +605,12 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
         if asked and all(content[k] == before.get(k) for k in ("block", "options", "criteria", "entries")):
             errors.append(f"[r{rnd}] format: your request changed nothing in the {content['block']} (Extend looks for more sources)")
     content.pop("asked", None)
-    content["next"] = "compose" if asked else "outline"      # a Revise keeps its outline, all of it to be rewritten
+    content["gaps"] = _gaps(content) if content["block"] else []         # an Extend asks for them too
+    again = (content["gaps"] and rnd == 1 and "searched" not in content
+             and int(state.get("gap_waves") or 0) < rc.research.gap_waves_max)
+    if again:
+        content["searched"] = content["gaps"]
+    content["next"] = "compose" if asked else "research" if again else "outline"      # a Revise keeps its outline, all of it to be rewritten
     content["seen"] = max((int(n["source_id"]) for n in state.get("evidence") or []), default=0)
     out = {"content": content, "model_calls": calls, "errors": errors, "messages": [{"role": "assistant", "content": (
         f"🧩 {label}: {len(content['entries'])} checked entries for {', '.join(content['options'])}." if content["block"]

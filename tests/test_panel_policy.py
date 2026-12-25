@@ -245,7 +245,7 @@ def _flag_on(model_flags: dict[str, list[str]]):
 def test_a_judge_of_the_writers_family_is_rerun_on_another_family(monkeypatch):
     seen = _served_by_engine(monkeypatch, _flag_on({"fake-model": ["f0"], "other-model": ["f3"]}))
     out = panel_node(_panel_state(run_config=_rc_with_judge_fallback("other-model"), model_calls=[WRITER]))
-    assert seen == ["fake-model", "other-model"]
+    assert seen == ["fake-model", "other-model", "other-model"], "the judge whose verdict counts looks twice at f3"
     pv = out["panel_verdict"]
     assert pv["judge_not_diverse"] is False and pv["flagged_finding_ids"] == ["f3"], "the rerun's verdict counts"
     assert (pv["judged"], pv["total"]) == (4, 4)
@@ -288,7 +288,7 @@ def test_the_v4_topology():
     drawable = graph_mod.build_graph(checkpointer=MemorySaver()).get_graph()
     edges = {(e.source, e.target) for e in drawable.edges}
     assert "analyst" in drawable.nodes
-    assert {("research", "content"), ("content", "outline"), ("outline", "compose")} <= edges
+    assert {("research", "content"), ("content", "research"), ("content", "outline"), ("outline", "compose")} <= edges
     assert {("compose", "analyst"), ("analyst", "panel")} <= edges
     assert {("panel", "research"), ("panel", "compose"), ("panel", "report_builder")} <= edges
     assert ("compose", "panel") not in edges
@@ -354,7 +354,7 @@ def test_compose_budget_invariants_over_gap_waves_a_rewrite_a_user_revise_and_an
                                              "confidence": "high"} for s in sentences]})
         if system == GROUNDING_SYSTEM:
             judge_calls.append(1)
-            flag = [fid for fid, sec in _FINDING.findall(human) if sec == "Part B" and len(judge_calls) == 2]
+            flag = [fid for fid, sec in _FINDING.findall(human) if sec == "Part B" and len(judge_calls) in (2, 3)]    # both looks
             return judge_reply(human, flag, "no support")
         assert system == COVERAGE_SYSTEM
         return json.dumps({"verdict": "pass", "weak_sections": [], "missing_sub_qs": [], "notes": []})
@@ -403,7 +403,7 @@ def test_compose_budget_invariants_over_gap_waves_a_rewrite_a_user_revise_and_an
     assert snap.next == ("deliver",)
     assert (v["extend_rounds"], v["compose_runs"], v["revision_rounds"]) == (1, 1, 0)
     assert_budget(v)
-    assert len(judge_calls) == 5
+    assert len(judge_calls) == 6
 
 
 def _note_any(i, k):
