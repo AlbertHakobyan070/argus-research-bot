@@ -278,6 +278,9 @@ def tables_as_lists(md: str) -> str:
 _EDGE = re.compile(r"\+[-=]{3,}|[-=]{3,}\+|[┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬]|[\])]\s*[-=]{2,}>\s*[\[(]")
 # … and a line of nothing but the strokes and arrowheads between the boxes.
 _STROKES = re.compile(r"(?=.*[|v^│↑↓▲▼])[\s|/\\v^<>+=.\-─│←-↓▲▼◀▶]+", re.I)
+# The listing of a folder, as "tree" prints it, has strokes of its own, but no box and no arrow.
+_BRANCH = re.compile(r"^[\s│|]*(?:[├└╰][─-]{1,3}|[|`]-{2,3}) ?(?=[^\s─-])")
+_ARROW = re.compile(r"[-─=][>►▶]|[→←↔⇒]")
 _SENTENCE = re.compile(r"[.!?:](?:\s*\[\d{1,3}\])*\s*$")                                   # how a line of prose ends
 _DRAWS = re.compile(r"\s*(?:mermaid|dot|graphviz|plantuml|puml|ascii)", re.I)        # a fence that says so itself
 
@@ -301,6 +304,8 @@ def strip_drawings(md: str) -> str:
         block = lines[k:end]
         k = end
         marks = [i for i, line in enumerate(block) if _EDGE.search(line) or _STROKES.fullmatch(line)]
+        if any(map(_BRANCH.match, block)) and not any(_EDGE.search(_BRANCH.sub("", line)) or _ARROW.search(line) for line in block):
+            marks = []
         table = sum(bool(_DELIMITER_ROW.fullmatch(line)) for line in block) == 1
         if fence:
             left = [] if _DRAWS.match(fence[2]) or len(marks) > 1 else block

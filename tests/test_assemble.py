@@ -255,3 +255,20 @@ def test_the_prose_around_a_drawing_stays():
     "```python\nprint('+-----+')\nx = a | b\n```", "```\na | b\n\nc --> d\n```", "A → B → C [1].", ""])
 def test_what_is_no_drawing_is_left_alone(md):
     assert strip_drawings(md) == md
+
+
+@pytest.mark.parametrize("tree", [
+    "app/\n├── main.py\n├── routers/\n│   ├── users.py\n│   └── items.py\n└── tests/",
+    "app/\n│\n├── main.py        # starts the app\n│\n└── .env",
+    "app/\n|\n|-- main.py\n|   `-- users.py\n|\n`-- tests/"])
+def test_the_listing_of_a_folder_is_no_drawing(tree):
+    """What "How do I structure a FastAPI project?" is answered with."""
+    for md in (f"The layout [1]:\n\n```\n{tree}\n```\n\nEach router has its file [2].", f"The layout [1]:\n\n{tree}\n\nMore [2]."):
+        assert strip_drawings(md) == md
+
+
+@pytest.mark.parametrize("drawing", [
+    "Producer ──► Leader\n              ├── Follower 1\n              └── Follower 2",       # it has an arrow
+    "├── Broker ──┐\n└── Consumer ┘"])
+def test_branches_do_not_make_a_drawing_a_listing(drawing):
+    assert strip_drawings(f"Before [1].\n\n```\n{drawing}\n```\n\nAfter [2].") == "Before [1].\n\nAfter [2]."
