@@ -53,7 +53,7 @@ Spec: `docs/argus-v4-design.md` §3 WP-A, with §2.2 (engines config, validation
   - **Answers are type-checked**, because the SDK builds its models without validating. `choices` must be a non-empty list of choices, and the first must carry a message. `content`, `model` and `finish_reason` must each be a str or None; None becomes "", so an empty answer cut off at `finish_reason="length"` still reaches the truncation retry. `usage` and its token counts must be the SDK's usage models and integers, or absent. Any other shape raises `DriverError` naming it (for example "unexpected content type list"). List content is not joined.
   - So `llm.complete` raises only `EngineError`, `EngineSkipped` or `EngineDegraded` (by policy), whatever a provider answers, plus `ValueError` for an unknown or unbound role. The facade also refuses a non-str `text` from any driver, so `strip_reasoning` and `validate` only ever see a str. Tasks 7–9 rely on this when call sites catch only these classes.
 - `src/argus/llm.py`, rewritten as the facade:
-  - `complete(role, messages, *, engines, temperature, max_tokens, json_mode, expect_json, validate, item) -> LLMResult`, plus `NOT_VALIDATED`, `CallRecord`, `LLMResult` and `strip_reasoning`.
+  - `complete(role, messages, *, engines, temperature, max_tokens, json_mode, expect_json, validate, size, item) -> LLMResult`, plus `NOT_VALIDATED`, `CallRecord`, `LLMResult` and `strip_reasoning`.
   - The exceptions `EngineError`, `EngineSkipped` and `EngineDegraded` (which carries `degradation`). `EngineConfigError` is re-exported from the registry.
   - Each engine is tried in turn: the primary, then the fallbacks.
     - Transient errors (connection, 5xx, 429, and a `DriverError` whose code is 429 or 5xx) get up to three tries, with a 1 s then 2 s backoff, or the `Retry-After` value up to `retry_after_cap_s`.
@@ -62,6 +62,7 @@ Spec: `docs/argus-v4-design.md` §3 WP-A, with §2.2 (engines config, validation
     - Every failed attempt is a `CallRecord` with `ok=False` and the provider's message. The provider's key is replaced by `***` in the record and in the log line.
     - Tagged reasoning blocks are then stripped.
     - A JSON role cut off at its limit (`finish_reason == "length"`) gets one retry at twice the budget, capped at 4096. With no budget, the retry uses 4096.
+    - A report text (`compose.section`, `compose.flat`, `compose.analyst`) cut off at its limit gets one second call at twice the budget, capped the same way. The first reply is kept when the second call fails, when its reply is rejected, or when that reply holds too little: no more than the first if it is cut off too, no more than half of it if it is complete. A text that ships cut off is a `compose:` line in the notes.
     - A reply the `validate` hook rejects gets one retry with "Reply with only the JSON object."
   - When every engine has failed, the binding's `on_exhausted` applies: `raise` raises `EngineError`, `skip_item` raises `EngineSkipped`, and `degrade` raises `EngineDegraded`. The message is "role <id>: every engine failed after <n> attempts (last: …)", so the role id and the attempt count can be parsed back out of `errors`.
   - A per-provider `rpm_limit` sliding window applies across threads.

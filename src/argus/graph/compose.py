@@ -210,6 +210,11 @@ def _budget_lines(rnd: int, title: str, left_out: str) -> list[str]:
     return [f'[r{rnd}] compose: section "{title}" — {left_out} over the writer budget'] if left_out else []
 
 
+def _cut_lines(rnd: int, title: str, res: llm.LLMResult) -> list[str]:
+    cut = res.record.finish_reason == "length"                 # still, after the second call llm.complete makes for it
+    return [f'[r{rnd}] compose: section "{title}" — written from a reply cut off at the token limit'] if cut else []
+
+
 def _footnote_lines(rnd: int, title: str, ids: list[int]) -> list[str]:
     return [f'[r{rnd}] cite: removed footnote definition [^{i}] in section "{title}"' for i in ids]
 
@@ -256,8 +261,10 @@ def extract_findings(title: str, md: str, fetched: list[dict], *, engines, rnd: 
         res = llm.complete("compose.findings_extract", [
             SystemMessage(content=EXTRACT_SYSTEM),
             HumanMessage(content=f"Section: {title}\n\n{md}\n\nReturn the findings JSON.")],
-            # 4000: the proxy's reasoning models spend part of the budget thinking; at 2000 the JSON was cut off
-            engines=engines, temperature=0.1, max_tokens=4000, validate=_parse_findings, item=title)
+            # 4000: the proxy's reasoning models spend part of the budget thinking; at 2000 the JSON was cut off.
+            # It copies the cited sentences: a text over 6000 chars needs more, in the same proportion.
+            engines=engines, temperature=0.1, max_tokens=max(4000, len(md) * 2 // 3), validate=_parse_findings,
+            item=title)
     except llm.EngineSkipped as e:
         logger.warning("compose.findings_extract skipped for %r (%s)", title, e)
         return [], [a.model_dump() for a in e.attempts], [f"[r{rnd}] skip: compose.findings_extract {title} ({e})"]
@@ -366,9 +373,17 @@ class _Ctx:
         self.grounding_warn = grounding_warning_prompt(check_grounding(state), state.get("user_request") or "")
 
 
+def _body(reply: str, title: str = "") -> tuple[str, list[int]]:
+    """A writer's reply after its clean-up — without a fence around it, a repeated ``title`` and footnote definitions —
+    and the definitions' ids. A cut-off reply and the second one are weighed after it, too."""
+    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(
+        strip_duplicate_heading(strip_fences(reply), title))))
+    return md.strip(), defs
+
+
 def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
-                   ) -> tuple[str | None, list[dict], list[str]]:
-    """One ``compose.section`` write: ``(md | None, records, error lines)``."""
+                   ) -> tuple[str | None, list[dict], list[str], list[str]]:
+    """One ``compose.section`` write: ``(md | None, records, error lines, notes on the text)``."""
     mode = get_mode(ctx.rc.length)
     title = section.title
     covered = "\n".join(f"- {ctx.brief.sub_questions[i].q}" for i in section.sub_qs
@@ -385,22 +400,27 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
         f"EVIDENCE NOTES:\n{notes}\n\n"
         "Write the section body markdown now."
     )
+
+    def chars(reply: str) -> int:                               # none for a reply too short to be the section
+        n = len(_body(reply, title)[0])
+        return n if n >= _MIN_CHARS else 0
+
     try:
         res = llm.complete("compose.section", [SystemMessage(content=SECTION_SYSTEM + ctx.grounding_warn),
                                                HumanMessage(content=human)],
                            engines=ctx.rc.engines, temperature=mode.temperature,
-                           max_tokens=_MODE_SECTION_TOKENS.get(ctx.rc.length, 1200), item=title)
+                           max_tokens=_MODE_SECTION_TOKENS.get(ctx.rc.length, 1200),
+                           size=chars, item=title)
     except llm.EngineSkipped as e:
         logger.warning("compose.section skipped for %r (%s)", title, e)
-        return None, [a.model_dump() for a in e.attempts], [*lines, f"[r{ctx.rnd}] skip: compose.section {title} ({e})"]
-    records = [r.model_dump() for r in res.records]
-    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(
-        strip_duplicate_heading(strip_fences(res.text), title))))
-    md = md.strip()
+        return None, [a.model_dump() for a in e.attempts], [*lines, f"[r{ctx.rnd}] skip: compose.section {title} ({e})"], []
+    md, defs = _body(res.text, title)
     if len(md) < _MIN_CHARS:
-        records[-1].update(ok=False, error="empty reply")
-        return None, records, [*lines, f"[r{ctx.rnd}] skip: compose.section {title} (empty reply)"]
-    return md, records, [*lines, *_footnote_lines(ctx.rnd, title, defs)]      # a written reply's repairs only
+        res.record.ok, res.record.error = False, "empty reply"
+        lines.append(f"[r{ctx.rnd}] skip: compose.section {title} (empty reply)")
+        return None, [r.model_dump() for r in res.records], lines, []
+    return (md, [r.model_dump() for r in res.records], lines,
+            [*_cut_lines(ctx.rnd, title, res), *_footnote_lines(ctx.rnd, title, defs)])
 
 
 # ---------------------------------------------------------------------------
@@ -515,8 +535,7 @@ def _flat_body(text: str) -> tuple[str, list[int]]:
         obj = re.sub(r"\n[ \t]*```[ \t]*\Z", "", obj[fence.end():]).strip()
     if obj.startswith("{") and _json_object(obj):
         raise ValueError("a JSON object is no report body")
-    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(reply)))
-    md = md.strip()
+    md, defs = _body(text)
     if len(md) < _MIN_CHARS:
         raise ValueError(f"a {len(md)}-char reply is no report body (at least {_MIN_CHARS})")
     return md, defs
@@ -541,13 +560,14 @@ def _flat(state, ctx: _Ctx, pv: dict, runtime: Runtime | None) -> dict:
                  "Write the markdown now.")
         res = llm.complete("compose.flat", [SystemMessage(content=system), HumanMessage(content=human)],
                            engines=rc.engines, temperature=mode.temperature, max_tokens=mode.max_tokens,
-                           validate=_flat_body)
+                           validate=_flat_body, size=lambda reply: len(_body(reply)[0]))
         calls = [r.model_dump() for r in res.records]
         md, defs = res.parsed
         section = {"title": "Report", "md": md, "note_ids": [int(n["source_id"]) for n in ctx.notes]}
         found, ecalls, eerrors, all_skipped = _extract_all(ctx, {"Report": md}, 1)
         calls.extend(ecalls)
-        errors = [*_budget_lines(ctx.rnd, "Report", left_out), *_footnote_lines(ctx.rnd, "Report", defs), *eerrors]
+        errors = [*_budget_lines(ctx.rnd, "Report", left_out), *_cut_lines(ctx.rnd, "Report", res),
+                  *_footnote_lines(ctx.rnd, "Report", defs), *eerrors]
         findings = found["Report"]
         if all_skipped:
             raise llm.EngineError(f"compose: the findings extraction was skipped ({eerrors[0]})",
@@ -638,15 +658,18 @@ def compose_node(state, runtime: Runtime | None = None) -> dict:
     errors: list[str] = []
     note_ids = {s.title: list(s.note_ids) for s in outline}
     mds: dict[str, str] = {}
+    about: dict[str, list[str]] = {}                             # the notes on each text of this run as it stands
     written: set[str] = set()
     failed: set[str] = set()                                     # a write of this run that was skipped
 
     def run(batch: list[tuple[OutlineSection, list[int]]]) -> dict[str, str | None]:
         out: dict[str, str | None] = {}
         with ThreadPoolExecutor(max_workers=pool_size, thread_name_prefix="argus-compose") as ex:
-            for (section, _), (md, recs, lines) in zip(batch, ex.map(lambda b: _write_section(ctx, *b), batch)):
+            for (section, _), (md, recs, lines, notes) in zip(batch, ex.map(lambda b: _write_section(ctx, *b), batch)):
                 calls.extend(recs)
                 errors.extend(lines)
+                if md is not None:
+                    about[section.title] = notes
                 out[section.title] = md
         return out
 
@@ -699,6 +722,7 @@ def compose_node(state, runtime: Runtime | None = None) -> dict:
                           "(each repeats an earlier section)")
             del mds[title]
         order = [t for t in order if t in mds]
+    errors += [line for t in order for line in about.get(t, [])]
 
     sections = [{"title": t, "md": mds[t], "note_ids": note_ids[t]} for t in order]
     findings = [{**f, "id": f"f{i}"} for i, f in enumerate(f for t in order for f in found[t])]

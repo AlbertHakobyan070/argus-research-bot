@@ -9,6 +9,9 @@ provider's ``quota_wait_s`` lasts; a timeout is retried at most ``timeout_retry_
 times; any other error fails that engine (the SDK itself never retries).
 Then tagged reasoning blocks are stripped; a JSON role cut off at the token
 limit gets one retry with double the budget (4096 when it had none); a
+report text (``_REPORT_TEXT_ROLES``) cut off there gets one second call the
+same way, and is kept when that one brings nothing better (its
+``record.finish_reason`` still says ``length``: the node notes it); a
 reply the ``validate`` hook rejects gets one retry with "Reply with only the
 JSON object." (a JSON role) or "Reply with only the complete markdown text."
 (a markdown role). Then the next fallback, then the binding's ``on_exhausted``:
@@ -136,6 +139,8 @@ _PLANNING_LINE = re.compile(
 _REASONING_OPEN = re.compile(r"\s*<(?:think|thinking|reasoning|analysis)>", re.IGNORECASE)
 # Markdown roles whose caller drops (and records) the text before its fixed headings itself (insight.py).
 _OWN_PREAMBLE_ROLES = frozenset({"compose.analyst"})
+# Roles whose reply is report text: one cut off at the token limit is asked for once more.
+_REPORT_TEXT_ROLES = frozenset({"compose.section", "compose.flat", "compose.analyst"})
 
 
 def reject_reasoning(text: str) -> None:
@@ -193,11 +198,14 @@ _limiter = _RateLimiter()
 def complete(role: str, messages: list[BaseMessage], *, engines: EnginesSnapshot,
              temperature: float | None = None, max_tokens: int | None = None,
              json_mode: bool | None = None, expect_json: bool | None = None,
-             validate: Callable[[str], Any] | None = None, item: str = "") -> LLMResult:
+             validate: Callable[[str], Any] | None = None, size: Callable[[str], int] = len,
+             item: str = "") -> LLMResult:
     """Whatever a provider answers, this raises only ``EngineError`` (or its
     subclasses ``EngineSkipped`` / ``EngineDegraded``, by policy), never a
     provider's own exception; ``ValueError`` only for an unknown or unbound
-    role. (A ``validate`` hook's exception is a failed attempt, not raised.)"""
+    role. (A ``validate`` hook's exception is a failed attempt, not raised.)
+    ``size``: how much report text a reply holds, to weigh a cut-off one
+    against its second call's."""
     if role not in ROLES:
         raise ValueError(f"unknown role {role!r}")
     binding = engines.roles.get(role)
@@ -211,7 +219,7 @@ def complete(role: str, messages: list[BaseMessage], *, engines: EnginesSnapshot
     for rank, engine in enumerate(chain):
         result = _on_engine(role, binding, engine, rank, messages, engines.profile, records, out_of_quota,
                             temperature=temperature, max_tokens=max_tokens, json_mode=json_mode,
-                            expect_json=expect_json, validate=validate, item=item)
+                            expect_json=expect_json, validate=validate, size=size, item=item)
         if result is not None:
             return result
     n = len(records)
@@ -232,7 +240,8 @@ def complete(role: str, messages: list[BaseMessage], *, engines: EnginesSnapshot
 def _on_engine(role: str, binding: ResolvedBinding, engine: EngineSpec, rank: int,
                messages: list[BaseMessage], profile: str, records: list[CallRecord], out_of_quota: list[int], *,
                temperature: float | None, max_tokens: int | None, json_mode: bool | None,
-               expect_json: bool, validate: Callable[[str], Any] | None, item: str) -> LLMResult | None:
+               expect_json: bool, validate: Callable[[str], Any] | None, size: Callable[[str], int],
+               item: str) -> LLMResult | None:
     """Every attempt on one engine: its LLMResult, or None when it failed
     (``rank`` appended to ``out_of_quota`` when it ended on a 429)."""
     started = [_now()]
@@ -267,6 +276,7 @@ def _on_engine(role: str, binding: ResolvedBinding, engine: EngineSpec, rank: in
     quota_waited = 0.0
     reason = ""
     truncated = nudged = False
+    held: LLMResult | None = None                  # a report text cut off at the limit, during its one second call
     while True:
         attempt += 1
         _limiter.wait(provider)
@@ -283,6 +293,8 @@ def _on_engine(role: str, binding: ResolvedBinding, engine: EngineSpec, rank: in
                    latency_ms=_ms(t0), json_mode=json_mode, retry_reason=reason)
             logger.warning("llm %s %s/%s attempt %d failed: %s", role, engine.provider,
                            engine.model, attempt, error)
+            if held is not None:
+                return held
             if isinstance(e, openai.APITimeoutError):
                 if timeouts < provider.timeout_retry_max:
                     timeouts += 1
@@ -322,18 +334,34 @@ def _on_engine(role: str, binding: ResolvedBinding, engine: EngineSpec, rank: in
             truncated, reason = True, "truncated"
             budget = _TRUNCATION_CAP if budget is None else min(budget * 2, _TRUNCATION_CAP)
             continue
+        cut = (role in _REPORT_TEXT_ROLES and resp.finish_reason == "length" and binding.retry_on_truncation
+               and (budget is None or budget < _TRUNCATION_CAP))
+        if cut:                                    # for the call that follows, if one does
+            budget = _TRUNCATION_CAP if budget is None else min(budget * 2, _TRUNCATION_CAP)
         try:
             if not expect_json and role not in _OWN_PREAMBLE_ROLES:   # a reasoning trace is never the answer
                 reject_reasoning(text)
             parsed = NOT_VALIDATED if validate is None else validate(text)
         except Exception as e:   # the hook rejecting a reply is an outcome: recorded, retried, then on_exhausted
             rec.ok, rec.error = False, f"unparseable: {type(e).__name__}: {e}"[:300]
+            if held is not None:
+                return held
             if nudged:
                 return None
             nudged, reason = True, "unparseable"
             msgs = [*messages, HumanMessage(content=_NUDGE if expect_json else _MD_NUDGE)]
             continue
-        return LLMResult(text=text, parsed=parsed, record=rec, records=list(records))
+        result = LLMResult(text=text, parsed=parsed, record=rec, records=records)    # not a copy: held's must grow
+        if cut and held is None and not nudged:
+            held, reason = result, "truncated"
+            continue
+        if held is not None:
+            # Complete: this one if it holds over half of the first one's text. Cut off again: if it holds more.
+            if size(text) * (2 if resp.finish_reason == "stop" else 1) <= size(held.text):
+                rec.ok, rec.error = False, "less text than the cut-off first reply"
+                return held
+            held.record.ok, held.record.error = False, "truncated (finish_reason=length)"
+        return result
 
 
 def _code(e: Exception) -> int | None:
