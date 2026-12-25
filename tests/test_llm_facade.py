@@ -134,7 +134,7 @@ def test_a_markdown_roles_validate_retry_asks_for_the_markdown_text(monkeypatch,
     out = llm.complete("compose.flat", MSGS, engines=_snap("compose.flat", fallbacks=()), validate=body)
     assert out.parsed == "A grounded body that is long enough to ship [1]."
     nudge = d.calls[1].messages[-1]
-    assert isinstance(nudge, HumanMessage) and nudge.content == "Reply with only the complete markdown text."
+    assert isinstance(nudge, HumanMessage) and nudge.content == "Reply with only the complete markdown text. /no_think"
     assert "JSON" not in nudge.content, "a markdown role is never asked for a JSON object"
 
 
@@ -382,7 +382,7 @@ def test_a_complete_but_shorter_second_reply_wins_unless_over_half_the_text_is_g
 def test_a_rejected_reply_has_its_second_call_in_the_nudge(monkeypatch, first, budgets):
     out, calls = _write(monkeypatch, first, _cut(CUT))
     assert [c.max_tokens for c in calls] == budgets, "twice the room when it was cut off; never a third call"
-    assert calls[1].messages[-1].content == "Reply with only the complete markdown text."
+    assert calls[1].messages[-1].content == "Reply with only the complete markdown text. /no_think"
     assert out.text == CUT and [r.ok for r in out.records] == [False, True]
 
 

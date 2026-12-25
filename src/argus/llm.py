@@ -13,8 +13,8 @@ report text (``_REPORT_TEXT_ROLES``) cut off there gets one second call the
 same way, and is kept when that one brings nothing better (its
 ``record.finish_reason`` still says ``length``: the node notes it); a
 reply the ``validate`` hook rejects gets one retry with "Reply with only the
-JSON object." (a JSON role) or "Reply with only the complete markdown text."
-(a markdown role). Then the next fallback, then the binding's ``on_exhausted``:
+JSON object." (a JSON role) or "Reply with only the complete markdown text.
+/no_think" (a markdown role). Then the next fallback, then the binding's ``on_exhausted``:
 ``raise`` → ``EngineError``, ``skip_item`` → ``EngineSkipped``, ``degrade`` →
 ``EngineDegraded``, each with the message "role <id>: every engine failed
 after <n> attempts (last: …)" — unless every engine ended on a 429: then
@@ -163,7 +163,10 @@ _QUOTA_LATCH_S = 60.0               # a provider found out of quota fails at onc
 _quota_out: dict[str, float] = {}   # provider name -> time.monotonic() its latch ends
 _TRUNCATION_CAP = 4096
 _NUDGE = "Reply with only the JSON object."
-_MD_NUDGE = "Reply with only the complete markdown text."      # a markdown role's validate retry
+# A markdown role's validate retry. "/no_think" turns the thinking of NVIDIA's Nemotron models off (Qwen's know it, too):
+# without it a free one spent all its tokens on notes to itself, eight times out of eight. To the others it is a stray word.
+# Not for a JSON role: as the judge the same model let every second false claim pass without its thinking.
+_MD_NUDGE = "Reply with only the complete markdown text. /no_think"
 _driver = OpenAICompatDriver()
 _sleep = time.sleep
 

@@ -31,8 +31,9 @@ from argus import config as config_mod
 from argus import llm
 from argus.engines.llm_openai import DriverError
 from argus.graph import nodes as nodes_mod
-from argus.graph.compose import (EXTRACT_SYSTEM, FLAT_SYSTEM, OUTLINE_SYSTEM, SECTION_SYSTEM, compose_node,
-                                 extract_findings, render_notes)
+from argus.graph.compose import (EXTRACT_SYSTEM, FLAT_SYSTEM, OUTLINE_SYSTEM, SECTION_SYSTEM, TLDR_SYSTEM,
+                                 compose_node, extract_findings, render_notes)
+from argus.graph.insight import ANALYST_SYSTEM
 from argus.graph.nodes import revise_prep_node
 from argus.graph.report_builder_helpers import render_degradation_notes
 from argus.graph.run_config import RunConfig
@@ -740,8 +741,32 @@ def test_a_too_short_flat_reply_is_retried_for_markdown_never_json(monkeypatch):
     out = compose_node(_state(length="short", run_config=make_run_config("short"),
                               outline={"sections": [], "changed_sections": []}))
     retry = [m for m in seen if m[0].startswith(FLAT_SYSTEM)][1]
-    assert retry[-1] == "Reply with only the complete markdown text."
+    assert retry[-1] == "Reply with only the complete markdown text. /no_think"
     assert out["sections"][0]["md"] == body, "the body is the markdown, never a JSON object"
+
+
+@pytest.mark.parametrize("prompt", [SECTION_SYSTEM, FLAT_SYSTEM, TLDR_SYSTEM, ANALYST_SYSTEM])
+def test_no_writers_prompt_holds_a_formula_to_copy(prompt):
+    """A weak model put the example into its report on Kafka, four sources behind it."""
+    assert not re.findall(r"\$[^$\n]*[\\_^=][^$\n]*\$", prompt)
+
+
+@pytest.mark.parametrize("loop", ["\n".join, "\n\n".join, " ".join, lambda said: "\n".join(f"{n}. {s}" for n, s in enumerate(said, 1))],
+                         ids=["lines", "paragraphs", "one-paragraph", "list"])
+def test_a_text_that_goes_round_in_circles_says_each_thing_once(monkeypatch, loop):
+    """A small model without its thinking falls into a loop: 182 lines of a report, 24 of them different."""
+    said = [_sentence(1), _sentence(2), _sentence(3)]
+    _llm(monkeypatch, write={"A": (loop(said * 40), "length")})
+    md = next(s for s in compose_node(_state())["sections"] if s["title"] == "A")["md"]
+    assert [md.count(s) for s in said] == [1, 1, 1] and len(md) < len(loop(said)) + 10
+
+
+def test_what_a_text_may_say_twice_stays(monkeypatch):
+    whole = (f"{_sentence(1)} It holds. {_sentence(2)} It holds.\n\n```python\nprint('the same line')\nprint('the same line')\n"
+             "```\n\n### SQLite\n\n- Speed: 10 ms [1]\n- Cost: not stated in the evidence that was found\n\n"
+             "### PostgreSQL\n\n- Speed: 20 ms [2]\n- Cost: not stated in the evidence that was found")
+    _llm(monkeypatch, write={"A": whole})
+    assert next(s for s in compose_node(_state())["sections"] if s["title"] == "A")["md"] == whole
 
 
 @pytest.mark.parametrize("reply", [
@@ -833,15 +858,36 @@ def test_a_flat_body_holding_a_json_block_later_on_is_the_body(monkeypatch, bloc
 # ---------------------------------------------------------------------------
 
 CUT_OFF = ("Graphs pause at interrupts [1]. Checkpoints persist the", "length")
+SAID = "Graphs pause at interrupts [1]."                        # without the sentence that the limit broke off
 
 
 def test_a_section_cut_off_twice_ships_with_a_note_the_reader_sees(monkeypatch):
     _llm(monkeypatch, write={"A": CUT_OFF})
     out = compose_node(_state())
-    assert next(s for s in out["sections"] if s["title"] == "A")["md"] == CUT_OFF[0]
+    assert next(s for s in out["sections"] if s["title"] == "A")["md"] == SAID
     line = '[r1] compose: section "A" — written from a reply cut off at the token limit'
     assert out["errors"] == [line], "none for the complete sections"
     assert f"- {line}" in render_degradation_notes(out["errors"], 1)
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("{a}\n\n- {b}\n- The partition is $\\text{{abs}}(\\text{{hash", "{a}\n\n- {b}"),
+    ("{a}\n\n### What it costs\n\nIt costs about", "{a}"),
+    ("{a}\n\n### What it co", "{a}"), ("{a} The partition is computed as:", "{a}"),
+    ("{a}\n\n- Checkpoints persist state [2]", None), ("{a}\n\n- {b}", None), ("{a} {b}", None),
+    ("{a}\n\nThe loss is:\n\n$$L = x^2$$", None), ("{a} The loss is $L = x^2$", None),
+    ("Checkpoints persist the state of every graph that pauses at", None)],
+    ids=["a-formula", "a-heading-with-it", "a-heading", "a-colon", "a-citation-ends-an-item", "a-whole-item", "a-whole-sentence", "a-whole-formula", "a-formula-in-the-line", "nothing-else"])
+def test_a_cut_off_text_ends_with_a_whole_sentence(monkeypatch, text, kept):
+    text, kept = (t and t.format(a=_sentence(1), b=_sentence(2)) for t in (text, kept))
+    _llm(monkeypatch, write={"A": (text, "length")})
+    assert next(s for s in compose_node(_state())["sections"] if s["title"] == "A")["md"] == (kept or text)
+
+
+def test_a_complete_reply_ends_as_its_writer_ended_it(monkeypatch):
+    _llm(monkeypatch, write={"A": f"{_sentence(1)} And a last word without a stop"})
+    out = compose_node(_state())
+    assert next(s for s in out["sections"] if s["title"] == "A")["md"].endswith("without a stop") and out["errors"] == []
 
 
 def test_a_section_its_second_call_completed_has_no_note(monkeypatch):
@@ -873,7 +919,7 @@ def test_a_text_keeps_its_notes_when_the_merge_is_skipped(monkeypatch):
     left = [CUT_OFF, CUT_OFF]
     _llm(monkeypatch, write={"A": left}, fail=lambda title, human: title == "B" or not left)
     out = compose_node(_state())
-    assert out["sections"][0]["md"] == CUT_OFF[0]
+    assert out["sections"][0]["md"] == SAID
     assert '[r1] compose: section "A" — written from a reply cut off at the token limit' in out["errors"]
 
 
@@ -910,14 +956,15 @@ def test_a_flat_body_cut_off_twice_ships_with_a_note(monkeypatch):
                                             "source_ids": [1]}]}))
     out = compose_node(_state(length="short", run_config=make_run_config("short"),
                               outline={"sections": [], "changed_sections": []}))
-    assert out["sections"][0]["md"] == CUT_OFF[0]
+    assert out["sections"][0]["md"] == SAID
     assert out["errors"] == ['[r1] compose: section "Report" — written from a reply cut off at the token limit']
 
 
 @pytest.mark.parametrize("case", ["section", "flat", "repeated-title"])
 def test_a_second_reply_is_weighed_after_its_clean_up(monkeypatch, case):
     """What it removes does not ship: it must not carry a short text past the longer cut-off one."""
-    first = f"{' '.join(_sentence(i) for i in range(1, 7))} Checkpoints persist the"
+    said = " ".join(_sentence(i) for i in range(1, 7))
+    first = f"{said} Checkpoints persist the"
     second = f"{_sentence(1)} {_sentence(2)}" + "".join(f"\n\n[^{i}]: {'A long title ' * 9}" for i in range(1, 6))
     if case == "repeated-title":
         second = f"## A\n\n{first[:len(first) // 2]}"                       # half as long: not enough
@@ -930,4 +977,4 @@ def test_a_second_reply_is_weighed_after_its_clean_up(monkeypatch, case):
     else:
         _llm(monkeypatch, write={"A": left})
         out = compose_node(_state())
-    assert not left and out["sections"][0]["md"] == first
+    assert not left and out["sections"][0]["md"] == said

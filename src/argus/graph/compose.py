@@ -102,8 +102,9 @@ Rules:
    $…$ inside a sentence or $$…$$ on a line of its own for a main one,
    cited like any claim, its symbols explained. Where a note gives the
    formula, never write only that there is one ("has a closed form").
-   A symbol in a sentence is LaTeX too: $q_\\phi(z|x)$, not q_φ(z|x). No
-   \\tag, no \\label, and never a formula the notes do not give.
+   A symbol in a sentence is LaTeX too, never Unicode letters and
+   subscripts. No \\tag, no \\label, and never a formula the notes do not
+   give.
 7. Output RAW MARKDOWN for the section BODY ONLY. Do NOT start with a
    heading, title, or bolded restatement of the section name — it is
    rendered separately; begin directly with the first sentence of
@@ -127,8 +128,8 @@ Rules:
 4. Show a formula the answer rests on instead of describing it or saying
    that there is one: from the notes, in LaTeX, $…$ inside a sentence or
    $$…$$ on a line of its own, cited like any claim, its symbols explained,
-   in LaTeX too ($q_\\phi(z|x)$, not q_φ(z|x)). Never one the notes do not
-   give.
+   in LaTeX too, never in Unicode letters and subscripts. Never one the
+   notes do not give.
 5. Output RAW MARKDOWN only — no JSON, no code fences.
 """
 
@@ -400,10 +401,28 @@ class _Ctx:
 
 def _body(reply: str, title: str = "") -> tuple[str, list[int]]:
     """A writer's reply after its clean-up — without a fence around it, a repeated ``title`` and footnote definitions,
-    a table as a list, no drawing — and the definitions' ids. A cut-off reply and the second one are weighed after it, too."""
+    a table as a list, no drawing, no loop (a small model can fall into one) — and the definitions' ids. A cut-off reply
+    and the second one are weighed after it, too."""
     md, defs = strip_footnote_definitions(tables_as_lists(normalize_cite_markers(autoformat(
         strip_duplicate_heading(strip_drawings(strip_fences(reply)), title)))))
-    return md.strip(), defs
+    said = quarantine.sentences(md := md.strip())
+    if 2 * len(set(said)) <= len(said):                         # at least half of it is there a second time
+        md = quarantine.cut(md, [i for i, s in enumerate(said) if s in said[:i]])
+    return md, defs
+
+
+# How a whole sentence ends; a citation or a formula ends one that has no full stop.
+_ENDS = re.compile(r"(?:[.!?…。！？։]|\[\d{1,3}\]|(?<=\S)\$)[\"'”’»)*_`]*\Z")
+
+
+def _whole(md: str, res: llm.LLMResult) -> str:
+    """The text of a cut-off reply without the sentence or the heading that the token limit broke off; of any other, ``md``."""
+    if res.record.finish_reason != "length":
+        return md
+    said = quarantine.sentences(md)
+    if said and md.endswith(said[-1]) and not _ENDS.search(said[-1]):
+        md = quarantine.cut(md, [len(said) - 1]) or md
+    return re.sub(r"(?:\n+#{1,6} [^\n]*)+\Z", "", md)
 
 
 def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
@@ -443,7 +462,7 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
         res.record.ok, res.record.error = False, "empty reply"
         lines.append(f"[r{ctx.rnd}] skip: compose.section {title} (empty reply)")
         return None, [r.model_dump() for r in res.records], lines, []
-    return (md, [r.model_dump() for r in res.records], lines,
+    return (_whole(md, res), [r.model_dump() for r in res.records], lines,
             [*_cut_lines(ctx.rnd, title, res), *_footnote_lines(ctx.rnd, title, defs)])
 
 
@@ -591,6 +610,7 @@ def _flat(state, ctx: _Ctx, pv: dict, runtime: Runtime | None) -> dict:
                            validate=_flat_body, size=lambda reply: len(_body(reply)[0]))
         calls = [r.model_dump() for r in res.records]
         md, defs = res.parsed
+        md = _whole(md, res)
         section = {"title": "Report", "md": md, "note_ids": [int(n["source_id"]) for n in ctx.notes]}
         found, ecalls, eerrors, all_skipped = _extract_all(ctx, {"Report": md}, 1)
         calls.extend(ecalls)
