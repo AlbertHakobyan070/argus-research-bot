@@ -37,7 +37,7 @@ the run.
 | `outline` | sections with allocated evidence notes, shaped by the archetype; an Extend keeps the titles |
 | `compose` | parallel section writers over their own notes (plain markdown), then finding extraction per section |
 | `analyst` | takeaways with confidence labels, disagreements and scenarios, from the findings; for a question that asks for numbers, worked calculations — the model proposes formulas, the code checks each input against the finding it cites (or takes it as a labelled assumption) and evaluates them |
-| `panel` | batched grounding judge (every finding judged against its cited quotes), coverage review, deterministic precision scan; routes to a gap wave, a targeted rewrite or the report |
+| `panel` | batched grounding judge (every finding gets a verdict of its own against its cited quotes; a batch that rejects more than half of its findings is asked about those once more, and only what both looks reject is cut), coverage review, deterministic precision scan; routes to a gap wave, a targeted rewrite or the report |
 | `report_builder` | cuts rejected claims, compiles the TL;DR from kept findings, banners and degradation notes, Sources, PDF, `metadata.json`, `evidence.json` |
 | **REPORT GATE** | Send / Extend / Revise / Cancel |
 | `deliver` | ends the run, or routes to Extend / Revise |

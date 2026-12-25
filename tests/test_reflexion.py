@@ -19,7 +19,7 @@ from argus.config import get_settings
 from argus.graph import build_graph
 from argus.graph.nodes import _parse_json_obj
 
-from helpers import fake_llm, make_run_config
+from helpers import fake_llm, judge_reply, make_run_config
 
 
 def test_parse_json_obj_rejects_empty():
@@ -78,9 +78,8 @@ def test_panel_reflexion_revise_then_pass(monkeypatch, tmp_path):
             judge_calls["grounding"] += 1
             if judge_calls["grounding"] == 1:
                 ids = [line.split("]")[0][1:] for line in human.splitlines() if line.startswith("[f")]
-                return json.dumps({"flagged": [{"id": i, "reason": "no quote"} for i in ids],
-                                   "notes": ["quote the supporting evidence directly"]})
-            return '{"flagged": [], "notes": []}'
+                return judge_reply(human, ids, "no quote", ["quote the supporting evidence directly"])
+            return judge_reply(human)
         if "ANALYSIS part" in system:
             compose_calls["analyst"] += 1
             return "### Key takeaways\n\n- X is true [1]\n"

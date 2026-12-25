@@ -24,7 +24,7 @@ from argus.graph.panel import GROUNDING_SYSTEM, panel_node
 from argus.graph.run_config import FetchConfig, RunConfig
 from argus.graph.state import ResearchBrief
 from argus.webapp import render
-from helpers import as_stream, fake_llm, make_run_config
+from helpers import as_stream, fake_llm, judge_reply, make_run_config
 
 PAGE = r"""<html><head><title>Variational autoencoder</title></head><body><article><h1>Variational autoencoder</h1>
 <p>A variational autoencoder learns an encoder and a decoder together. The evidence lower bound (ELBO) is
@@ -72,7 +72,7 @@ def run(monkeypatch, tmp_path):
         if system == insight.ANALYST_SYSTEM:
             return ANALYSIS
         if system == GROUNDING_SYSTEM:
-            return '{"flagged": [], "notes": []}'
+            return judge_reply(human)
         if system == compose.EXTRACT_SYSTEM:
             body = human.split("\n\n", 1)[1]
             line = next(x for x in body.split("\n") if "[1]" in x and "$" in x)

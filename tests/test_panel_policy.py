@@ -29,7 +29,7 @@ from argus.graph import nodes as nodes_mod
 from argus.graph.panel import (COVERAGE_SYSTEM, GROUNDING_SYSTEM, decide_next, gap_signal, panel_node,
                                route_after_panel)
 from argus.graph.run_config import RunConfig
-from helpers import fake_engines_snapshot, fake_llm, make_run_config
+from helpers import fake_engines_snapshot, fake_llm, judge_reply, make_run_config
 
 _FINDING = re.compile(r"^\[(f\d+)\] \(section: (.+?) · cites", re.M)
 
@@ -133,9 +133,7 @@ def _panel_state(**over) -> dict:
 def _judges(flag=(), weak=(), missing=()):
     def reply(system, human):
         if system == GROUNDING_SYSTEM:
-            ids = [m[0] for m in _FINDING.findall(human)]
-            return json.dumps({"flagged": [{"id": i, "reason": "no support"} for i in ids if i in flag],
-                               "notes": ["cite the quote"]})
+            return judge_reply(human, flag, "no support", ["cite the quote"])
         assert system == COVERAGE_SYSTEM
         return json.dumps({"verdict": "revise" if weak or missing else "pass", "weak_sections": list(weak),
                            "missing_sub_qs": list(missing), "notes": []})
@@ -240,9 +238,7 @@ def _rc_with_judge_fallback(model: str | None, **overrides) -> dict:
 
 def _flag_on(model_flags: dict[str, list[str]]):
     def reply(model, system, human):
-        ids = [m[0] for m in _FINDING.findall(human)]
-        return json.dumps({"flagged": [{"id": i, "reason": "x"} for i in ids if i in model_flags.get(model, [])],
-                           "notes": []})
+        return judge_reply(human, model_flags.get(model, []), "x")
     return reply
 
 
@@ -358,7 +354,7 @@ def test_compose_budget_invariants_over_gap_waves_a_rewrite_a_user_revise_and_an
         if system == GROUNDING_SYSTEM:
             judge_calls.append(1)
             flag = [fid for fid, sec in _FINDING.findall(human) if sec == "Part B" and len(judge_calls) == 2]
-            return json.dumps({"flagged": [{"id": i, "reason": "no support"} for i in flag], "notes": []})
+            return judge_reply(human, flag, "no support")
         assert system == COVERAGE_SYSTEM
         return json.dumps({"verdict": "pass", "weak_sections": [], "missing_sub_qs": [], "notes": []})
 

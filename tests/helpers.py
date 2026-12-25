@@ -5,6 +5,9 @@ Plain functions, not pytest fixtures — import them where needed::
     from helpers import fake_engines_snapshot, make_run_config
     state = {"run_config": make_run_config("medium", **{"research.waves": 1})}
 """
+import json
+import re
+
 from argus.engines.roles import (
     DEGRADABLE_ROLES, ROLE_TIERS, ROLES, SKIPPABLE_ROLES)
 from argus.engines.schema import EngineSpec, EnginesSnapshot, ResolvedBinding
@@ -67,6 +70,14 @@ def fake_llm(monkeypatch, reply):
     monkeypatch.setattr(registry, "provider", lambda name: ProviderSpec(name=name, base_url="http://fake/v1"))
     monkeypatch.setattr(llm, "_driver", _Driver())
     return seen
+
+
+def judge_reply(human: str, rejects=(), reason: str = "not in the quote", notes=()) -> str:
+    """The grounding judge's reply to a batch prompt: a verdict for every finding
+    it lists, ``supported`` false for the ids in ``rejects``."""
+    ids = re.findall(r"^\[(f\d+)\] \(section: ", human, re.M)
+    return json.dumps({"verdicts": [{"id": i, "supported": i not in rejects, **({"reason": reason} if i in rejects else {})}
+                                    for i in ids], "notes": list(notes)})
 
 
 async def settle_runs(timeout: float = 10.0) -> None:

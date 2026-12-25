@@ -72,7 +72,7 @@ class CallRecord:
     reasoning_tokens: int = 0
     finish_reason: str = ""
     json_mode: bool = False
-    retry_reason: str = ""          # "transient" | "timeout" | "retry_after" | "quota_wait" | "truncated" | "unparseable" | "diversity_rerun"
+    retry_reason: str = ""          # "transient" | "timeout" | "retry_after" | "quota_wait" | "truncated" | "unparseable" | "diversity_rerun" | "second_look"
     item: str = ""
     started_at: str = ""            # UTC ISO time the attempt was sent
     cached: bool = False
