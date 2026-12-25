@@ -15,6 +15,7 @@ An entry: ``{"option", "criterion", "side": "" | "for" | "against", "reading",
 from __future__ import annotations
 
 from collections.abc import Callable
+from math import ceil
 
 from ..formulas import in_cell, mask, unmask
 
@@ -30,6 +31,19 @@ def _cell(text: str) -> str:
     return unmask(masked.replace("|", "/"), found, lambda f: f"${in_cell(f.tex)}$")
 
 
+def _headed(criterion: str) -> str:
+    """A criterion as a row's or a column's label: with a capital letter, but for a first word with a
+    spelling of its own ("mAP", "p99")."""
+    first = criterion.split(" ", 1)[0]
+    return criterion[:1].upper() + criterion[1:] if first.islower() and first.replace("-", "").isalpha() else criterion
+
+
+def _reading(entries: list[dict]) -> str:
+    """The reading of one place: that of its entries, "mixed" where they differ."""
+    said = {e["reading"] for e in entries if e.get("reading")}
+    return said.pop() if len(said) == 1 else "mixed" if said else ""
+
+
 def _cited(entry: dict) -> str:
     ids = dict.fromkeys(e["source_id"] for e in entry["evidence"])
     return f"{_cell(entry['value'])} {''.join(f'[{i}]' for i in ids)}"
@@ -42,33 +56,35 @@ def _grid(head: list[str], rows: list[list[str]]) -> str:
 
 
 def _table(options: list[str], criteria: list[str], at: dict, block: str) -> str:
-    """Two or three options stand across the top; more go down the side, the criteria in groups."""
+    """Two or three options stand across the top; more go down the side, the criteria in even groups."""
     def cell(option: str, criterion: str) -> str:
-        return "; ".join(f"**{e['reading']}**: {_cited(e)}" if e.get("reading") else _cited(e)
-                         for e in at.get((option, criterion), [])) or "–"
+        here = at.get((option, criterion), [])
+        reading = _reading(here)
+        return (f"**{reading}**: " if reading else "") + "; ".join(map(_cited, here)) or "–"
 
     if block == "scorecard" and len(options) == 1:
-        rows = [[c, "; ".join(e.get("reading") or "–" for e in at[options[0], c]),
-                 "; ".join(map(_cited, at[options[0], c]))] for c in criteria]
+        rows = [[_headed(c), _reading(at[options[0], c]) or "–", "; ".join(map(_cited, at[options[0], c]))] for c in criteria]
         return _grid(["Reading", "Evidence"], rows)
     if len(options) <= _ACROSS:
-        return _grid(options, [[c, *(cell(o, c) for o in options)] for c in criteria])
-    groups = [criteria[k:k + _ACROSS] for k in range(0, len(criteria), _ACROSS)]
-    return "\n\n".join(_grid(g, [[o, *(cell(o, c) for c in g)] for o in options]) for g in groups)
+        return _grid(options, [[_headed(c), *(cell(o, c) for o in options)] for c in criteria])
+    size = ceil(len(criteria) / ceil(len(criteria) / _ACROSS))
+    groups = [criteria[k:k + size] for k in range(0, len(criteria), size)]
+    return "\n\n".join(_grid(list(map(_headed, g)), [[o, *(cell(o, c) for c in g)] for o in options]) for g in groups)
 
 
-def _lists(options: list[str], entries: list[dict], block: str, headed: bool) -> tuple[str, list[str]]:
+def _lists(options: list[str], criteria: list[str], at: dict, block: str, headed: bool) -> tuple[str, list[str]]:
     """A list per option, for and against apart, and the options one side of which is empty."""
     parts, bare = [], []
     for option in options:
-        mine = [e for e in entries if e["option"] == option]
         if headed:
             parts.append(f"### {option}")
         if block != "sides":
-            parts.append("\n".join(f"- **{_cell(e['criterion'])}**: {_cited(e)}" for e in mine))
+            parts.append("\n".join(
+                f"- **{_cell(_headed(c))}**" + (f" ({_reading(here)})" if _reading(here) else "")
+                + f": {'; '.join(map(_cited, here))}" for c in criteria if (here := at.get((option, c)))))
             continue
         for side, title, word in _SIDES:
-            points = [f"- {_cited(e)}" for e in mine if e["side"] == side]
+            points = [f"- {_cited(e)}" for e in at[option, ""] if e["side"] == side]
             if not points:
                 bare.append(f"{word} {option}")
             parts += [f"**{title}**", "\n".join(points) or f"- _The sources read name nothing {word} it._"]
@@ -118,7 +134,7 @@ def draw(content: dict | None, *, keep: Callable[[dict], bool] = lambda entry: T
         if len(at) < cells:
             parts.append("_“–”: the sources read say nothing about it._")
     else:
-        text, bare = _lists(options, entries, block, headed=len(content["options"]) > 1)
+        text, bare = _lists(options, criteria, at, block, headed=len(content["options"]) > 1)
         parts.append(text)
         if bare:
             notes.append(f"for and against: nothing {', nothing '.join(bare)} in the evidence")

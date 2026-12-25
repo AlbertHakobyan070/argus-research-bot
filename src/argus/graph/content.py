@@ -80,8 +80,9 @@ Return ONLY JSON:
   "none": prose alone. Take it for a history, a mechanism, a definition, a
   procedure or news, and whenever the evidence measures nothing twice.
 - options: the 1-{MAX_OPTIONS} things, those of the plan first and spelled as there;
-  others only if the plan names none. "also": abbreviations or longer names the
-  evidence uses for exactly that thing, [] if there are none.
+  others only if the plan names none, or just one for a table. "also":
+  abbreviations or longer names the evidence uses for exactly that thing, never
+  a version, a variant or a part of it; [] if there are none.
 - criteria: 3-{MAX_CRITERIA} names of at most four words, those of the plan first. The
   evidence must say something about each, for most of the options.
 - forms: how each sub-question is best answered: "steps" for a procedure,
@@ -108,8 +109,11 @@ Return ONLY JSON:
 
 - One entry for each criterion the lines speak about: the most specific thing
   they say about it.
-- "value": a phrase for a table cell, at most {_VALUE_CHARS["table"]} characters.
-- A second entry for a criterion only if another line contradicts the first.
+- "value": a phrase for a table cell, capitalised, at most {_VALUE_CHARS["table"]} characters. It
+  must answer the criterion as that is worded: a figure for another group, place
+  or quantity does not.
+- Only where another source states a different value for the same thing, add that
+  as a second entry with "differs": true.
 {_RULES}""",
     "scorecard": f"""You rate one option criterion by criterion from numbered evidence
 lines.
@@ -118,8 +122,11 @@ Return ONLY JSON:
 {{"entries": [{{"criterion": 1, "reading": "<strong, mixed or weak>",
               "value": "<what the lines say>", "lines": [2, 5]}}, ...]}}
 
-- One entry for each criterion the lines speak about.
-- "value": the measured or stated result, at most {_VALUE_CHARS["scorecard"]} characters.
+- One entry for each criterion the lines speak about; a second one only if other
+  lines call for another reading.
+- "value": the measured or stated result, capitalised, at most {_VALUE_CHARS["scorecard"]} characters.
+  It must answer the criterion as that is worded: a figure for another group,
+  place or quantity does not.
 - "reading": how good that result is for the user's question. Leave it out if the
   lines do not allow one.
 {_RULES}""",
@@ -130,7 +137,8 @@ Return ONLY JSON:
 {{"entries": [{{"side": "for", "value": "<one point>", "lines": [2, 5]}}, ...]}}
 
 - "side": "for" for an advantage, "against" for a drawback, a cost, a risk or a
-  limit. Look for drawbacks as hard as for advantages.
+  limit. Look for drawbacks as hard as for advantages. A neutral fact belongs
+  on neither side.
 - Up to {_PER_SIDE} entries for each side, the weightiest first. One point each, no
   point twice.
 - "value": one sentence of at most {_VALUE_CHARS["sides"]} characters, with the condition it
@@ -213,28 +221,28 @@ def _same(a: str, b: str) -> bool:
 
 def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[dict]) -> tuple[list[str], dict]:
     """What is compared or judged, and the other names of each. The request's options stand; where
-    it names none (for a table: fewer than two) those of the planner that two evidence lines name."""
+    it names none (for a table: fewer than two) those of the planner that two evidence lines name,
+    by any of their names."""
     said = [f"{ln['claim']} {ln['quote']}" for ln in lines]
     options = list(brief.options)
+    groups = [names for o in offered
+              if (names := short_names([o.get("name"), *(o["also"] if isinstance(o.get("also"), list) else [])]))]
     if not options or (block == "table" and len(options) < 2):
-        names = short_names([o.get("name") for o in offered])
-        named = namer(names)
-        mentions = Counter(n for text in said for n in named(text))
-        for n in names:
-            if len(options) < MAX_OPTIONS and mentions[n] >= 2 and not any(_same(n, o) for o in options):
-                options.append(n)
+        heads = {normalise(n) for n in (*options, *(names[0] for names in groups))}
+        for name, *more in groups:
+            mentions = namer([name, *(n for n in more if normalise(n) not in heads)])
+            if len(options) < MAX_OPTIONS and not any(_same(name, o) for o in options) and sum(
+                    bool(mentions(text)) for text in said) >= 2:
+                options.append(name)
     also: dict[str, list[str]] = {}
     taken = set(map(normalise, options))
-    for o in offered:
-        name = str(o.get("name") or "")
-        mine = next((x for x in options if _same(x, name)), None) if normalise(name) else None
-        if mine is None:
-            continue
-        more = o.get("also") if isinstance(o.get("also"), list) else []
-        for n in short_names([name, *more]):
-            # a plain word of its own ("the broker") would claim lines about anything
+    for names in groups:
+        mine = (next((o for o in options if normalise(o) == normalise(names[0])), None)      # "e-cigarettes", not "cigarettes"
+                or next((o for o in options if _same(o, names[0])), None))
+        for n in names if mine else []:
+            # a plain word of its own ("the broker") would claim lines about anything; "Lion-VR" is a kind of Lion
             proper = any(ch.isupper() or ch.isdigit() for ch in n) or set(normalise(n).split()) & set(normalise(mine).split())
-            if normalise(n) not in taken and proper and any(map(namer([n]), said)):
+            if normalise(n) not in taken and proper and not namer([mine])(n) and any(map(namer([n]), said)):
                 also.setdefault(mine, []).append(n)
                 taken.add(normalise(n))
     return options, also
@@ -251,7 +259,9 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
              + (f"The user asked for this format, keep it: {name}\n" if fixed
                 else f"Format planned before the research: {name if name in _BLOCKS else 'none'}. Change it if the evidence "
                      "calls for another.\n")
-             + f"Options of the plan: {'; '.join(brief.options) or '(none)'}\n"
+             + f"Options of the plan: {'; '.join(brief.options) or '(none)'}"
+             + (" (a table needs at least two: name what it is compared with)\n"
+                if _BLOCKS.get(name) == "table" and len(brief.options) == 1 else "\n") +
              f"Criteria of the plan: {'; '.join(brief.criteria) or '(none)'}\n\nSub-questions:\n{subs}\n\n"
              f"Evidence ([source] claim):\n{evidence}\n\nReturn the plan JSON.")
     raw, errors = {}, []
@@ -354,9 +364,13 @@ def _entry(raw: dict, content: dict, option: str, slots: list[str], lines: list[
     return entry, why
 
 
-def _repeats(entry: dict, others: list[dict], block: str) -> bool:
+def _repeats(entry: dict, others: list[dict], block: str, differs: bool) -> bool:
     """``entry`` adds nothing to the ``others`` of its place: the same point again, or a second value
-    of the source that gave the first."""
+    of the source that gave the first. A cell takes a second one only where the sources differ (a
+    table) or its reading is another (a scorecard)."""
+    if others and not (block == "sides" or (differs if block == "table" else entry["reading"] != others[0]["reading"])):
+        return True
+
     def key(e: dict) -> set:
         return {(x["source_id"], x["claim"]) if block == "sides" else x["source_id"] for x in e["evidence"]}
 
@@ -449,7 +463,7 @@ def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd
                 there = [e for e in (*content["entries"], *proposed) if e["option"] == option and _slot(e) == _slot(entry)]
                 if why:
                     rejected[option].append({**entry, "reason": why})
-                elif not _repeats(entry, there, block):
+                elif not _repeats(entry, there, block, str(raw.get("differs")).lower() == "true"):
                     proposed.append(entry)
         verdicts, jcalls, jerrors = _judge(proposed, state, rc, calls, rnd)
         calls += jcalls

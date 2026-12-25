@@ -125,6 +125,8 @@ _PERIOD_TOKEN = re.compile(r"q[1-4]|h[12]|fy\d{2,4}|\d+(?:\.\d+)*|jan(?:uary)?|f
                            r"|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?"
                            r"|nov(?:ember)?|dec(?:ember)?")
 
+_LINK = re.compile(r"(?:https?://|www\.)\S+|\b[\w-]+(?:\.[\w-]+)+/\S*")
+
 MIN_SUB_QUESTIONS = 3
 VERBATIM_OVERLAP = 0.9
 
@@ -235,7 +237,10 @@ def _parse_brief(text: str, asked: str = "", fixed: str | None = None) -> Resear
     archetype = fixed or str(data.get("archetype") or "").strip().lower()
     archetype = archetype if archetype in TEMPLATES else DEFAULT_ARCHETYPE
     block = TEMPLATES[archetype]["block"]
-    named = [_spelled(n, asked) for n in short_names(data.get("options")) or short_names(data.get("entities"))]
+    prose = _LINK.sub(" ", asked)                       # "github" in a link is nothing to judge
+    bare = re.sub(r"\([^()]*\)", " ", prose)            # "MCP (Model Context Protocol) servers" names MCP servers
+    named = [_spelled(n, prose) or _spelled(n, bare)
+             for n in short_names(data.get("options")) or short_names(data.get("entities"))]
     hint = data.get("recency_hint")
     hint = hint.strip().lower() if isinstance(hint, str) else ""
     return ResearchBrief(

@@ -12,7 +12,7 @@ import json
 import pytest
 
 from argus.graph.archetypes import TEMPLATES
-from argus.graph.brief import BRIEF_SYSTEM, asked_format, brief_node
+from argus.graph.brief import BRIEF_SYSTEM, _parse_brief, asked_format, brief_node
 from argus.graph.run_config import RunConfig
 
 from helpers import fake_engines_snapshot, fake_llm, make_run_config
@@ -90,6 +90,16 @@ def test_options_are_the_things_the_request_names_in_its_own_spelling(monkeypatc
     brief, _ = _brief(monkeypatch, "How Apache Kafka works", archetype="explainer", entities=["Apache Kafka"],
                       options=["Apache Kafka"], criteria=["speed"])
     assert brief["options"] == [] == brief["criteria"], "only a format with a block has them"
+
+
+@pytest.mark.parametrize("asked,offered,options", [
+    ("Compare Cloudflare Code Mode with MCP (Model Context Protocol) servers", ["Cloudflare Code Mode", "MCP servers"],
+     ["Cloudflare Code Mode", "MCP servers"]),                              # the brackets of the request may be left out
+    ("Evaluate the 'argus-bot' project (https://github.com/x/argus-bot)", ["argus-bot", "GitHub"], ["argus-bot"]),
+])
+def test_an_option_skips_brackets_and_is_no_part_of_a_link(asked, offered, options):
+    reply = json.dumps({"sub_questions": ["a", "b", "c"], "archetype": "comparison", "entities": offered})
+    assert _parse_brief(reply, asked).options == options
 
 
 def test_criteria_are_short_distinct_names(monkeypatch):

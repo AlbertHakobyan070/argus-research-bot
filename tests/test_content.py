@@ -206,16 +206,17 @@ def test_one_option_that_cannot_be_filled_does_not_stop_the_others(monkeypatch):
     assert any(e.startswith("[r1] skip: content.fill Kafka (") for e in out["errors"])
 
 
-def test_two_sources_that_disagree_are_both_kept(monkeypatch):
+@pytest.mark.parametrize("differs,kept", [(True, ["605 MB/s", "420 MB/s"]), (False, ["605 MB/s"])])
+def test_a_cell_has_a_second_value_only_where_sources_disagree(monkeypatch, differs, kept):
     evidence = [*EVIDENCE, _note(4, "Kafka reached 420 MB/s in our test"), _note(5, "Kafka reached 300 MB/s here")]
 
     def fill(human):
         if "Option: Kafka" not in human:
             return _cells(human)
-        return json.dumps({"entries": [{"criterion": 2, "value": f"{v} MB/s", "lines": [_line(human, v)]}
+        return json.dumps({"entries": [{"criterion": 2, "value": f"{v} MB/s", "lines": [_line(human, v)], "differs": differs}
                                        for v in ("605", "605", "420", "300")]})
     out, _ = _run(monkeypatch, _state(evidence), fill=fill)
-    assert [e["value"] for e in out["content"]["entries"] if e["option"] == "Kafka"] == ["605 MB/s", "420 MB/s"]
+    assert [e["value"] for e in out["content"]["entries"] if e["option"] == "Kafka"] == kept
 
 
 # ---------------------------------------------------------------------------
@@ -263,6 +264,26 @@ def test_other_names_of_an_option_count_and_only_its_own(monkeypatch):
         {"name": "Kafka", "also": ["RabbitMQ", "broker", "KFK"]}, {"name": "RabbitMQ", "also": ["RMQ", 5]}]})
     assert out["content"]["also"] == {"RabbitMQ": ["RMQ"]}, "another option, a plain word and an unused name are none"
     assert "needs Erlang" in next(h for h in seen["fill"] if "Option: RabbitMQ" in h)
+
+
+def test_an_option_counts_under_the_name_the_pages_use(monkeypatch):
+    evidence = [_note(1, "Kafka keeps the order", "Kafka reached 605 MB/s"), _note(2, "RMQ keeps the order", "RMQ reached 38 MB/s")]
+    out, seen = _run(monkeypatch, _state(evidence, brief={"options": ["Kafka"]}), plan={"options": [
+        "Kafka", {"name": "RabbitMQ (the message broker)", "also": ["RMQ"]}]}, fill=lambda human: '{"entries": []}')
+    assert out["content"]["options"] == ["Kafka", "RabbitMQ (the message broker)"]
+    assert "at least two" in seen["plan"][0], "the planner is told that one is missing"
+    assert "RMQ reached 38 MB/s" in next(h for h in seen["fill"] if "Option: RabbitMQ" in h)
+
+
+def test_a_name_inside_another_takes_none_of_its_lines(monkeypatch):
+    evidence = [_note(1, "Cigarettes are smoked by 50% of men", "Filtered cigarettes sell best"),
+                _note(2, "E-cigarettes are used by 9.7% of students", "Electronic cigarettes are taxed alike")]
+    out, seen = _run(monkeypatch, _state(evidence, brief={"options": ["cigarettes", "e-cigarettes"]}), plan={"options": [
+        {"name": "e-cigarettes", "also": ["Electronic cigarettes"]}, {"name": "cigarettes", "also": ["Filtered cigarettes"]}]},
+        fill=lambda human: '{"entries": []}')
+    assert out["content"]["also"] == {"e-cigarettes": ["Electronic cigarettes"]}, "a kind of a thing is no other name of it"
+    plain = next(h for h in seen["fill"] if "Option: cigarettes" in h)
+    assert "sell best" in plain and "taxed alike" not in plain and "9.7%" not in plain
 
 
 def test_the_plans_criteria_come_first_and_the_evidence_may_add(monkeypatch):
@@ -328,6 +349,16 @@ def test_an_evaluation_has_a_reading(monkeypatch):
                       {"criterion": 2, "value": "one writer at a time", "reading": "9/10", "lines": [2]}]}))
     assert [(e["reading"], e["value"]) for e in out["content"]["entries"]] == [
         ("strong", "scans 1.5 GB/s"), ("", "one writer at a time")]
+
+
+def test_a_second_finding_of_an_evaluation_has_another_reading(monkeypatch):
+    evidence = [_note(1, "DuckDB scans 1.5 GB/s"), _note(2, "DuckDB scans 2 GB/s on a server"), _note(3, "DuckDB joins spill to disk")]
+    out, _ = _run(monkeypatch, _state(evidence, brief={"archetype": "evaluation", "options": ["DuckDB"], "criteria": [SPEED]}),
+                  plan={"format": "evaluation"}, fill=lambda human: json.dumps({"entries": [
+                      {"criterion": 1, "value": v, "reading": r, "lines": [k]} for k, (v, r) in enumerate([
+                          ("scans 1.5 GB/s", "strong"), ("scans 2 GB/s on a server", "strong"), ("joins spill to disk", "weak")], 1)]}))
+    assert [(e["reading"], e["value"]) for e in out["content"]["entries"]] == [
+        ("strong", "scans 1.5 GB/s"), ("weak", "joins spill to disk")]
 
 
 # ---------------------------------------------------------------------------

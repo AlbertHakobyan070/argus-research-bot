@@ -44,14 +44,14 @@ def test_two_or_three_options_stand_across_the_top():
     assert notes == []
 
 
-def test_four_options_go_down_the_side_with_the_criteria_in_groups_of_three():
+def test_four_options_go_down_the_side_with_the_criteria_in_even_groups():
     names = ["Adam", "AdamW", "Lion", "Sophia"]
     criteria = ["Memory", "Speed", "Tuning", "License"]
     md, _ = draw(_content("table", names, criteria,
                           *(_entry(o, c, f"{o[0]}{c[0]}", 1) for o in names for c in criteria)))
     tables = [part for part in md.split("\n\n") if part.startswith("|")]
-    assert [t.split("\n")[0] for t in tables] == ["| | Memory | Speed | Tuning |", "| | License |"]
-    assert tables[0].split("\n")[3] == "| **AdamW** | AM [1] | AS [1] | AT [1] |"
+    assert [t.split("\n")[0] for t in tables] == ["| | Memory | Speed |", "| | Tuning | License |"]
+    assert tables[0].split("\n")[3] == "| **AdamW** | AM [1] | AS [1] |"
     assert all(len(t.split("\n")) == 6 for t in tables)
 
 
@@ -68,6 +68,15 @@ def test_two_values_of_one_cell_are_both_shown():
                           _entry("A", ORDER, "strict", 1), _entry("A", ORDER, "none", 2), _entry("B", ORDER, "none", 3),
                           _entry("A", SPEED, "fast", 1), _entry("B", SPEED, "slow", 1)))
     assert "| **Ordering** | strict [1]; none [2] | none [3] |" in md
+
+
+def test_a_criterion_opens_with_a_capital_letter():
+    names = ["memory use", "mAP on COCO", "p99 latency"]
+    for options in (["A", "B"], ["A", "B", "C", "D"]):
+        md, _ = draw(_content("table", options, names, *(_entry(o, c, "x", 1) for o in options for c in names)))
+        assert "Memory use" in md and "mAP on COCO" in md and "p99 latency" in md
+    md, _ = draw(_content("table", ["A", "B"], names, *(_entry("A", c, "x", 1) for c in names)))
+    assert "- **Memory use**: x [1]" in md
 
 
 def test_too_few_cells_step_down_to_a_list_and_the_reader_is_told():
@@ -127,6 +136,24 @@ def test_a_scorecard_of_several_things_puts_the_reading_into_the_cell():
                               ("DuckDB", LICENSE, "mixed"), ("SQLite", LICENSE, "")))))
     assert "| **Throughput** | **strong**: DuckDB Throughput [1] | **weak**: SQLite Throughput [1] |" in md
     assert "| **License** | **mixed**: DuckDB License [1] | SQLite License [1] |" in md
+
+
+def test_two_readings_of_one_criterion_make_a_mixed_one():
+    entries = [_entry("DuckDB", SPEED, "scans 1.5 GB/s", 1, reading="strong"), _entry("DuckDB", SPEED, "joins spill", 3, reading="weak"),
+               _entry("DuckDB", LICENSE, "MIT", 2, reading="strong")]
+    md, _ = draw(_content("scorecard", ["DuckDB"], [SPEED, LICENSE], *entries))
+    assert "| **Throughput** | mixed | scans 1.5 GB/s [1]; joins spill [3] |" in md
+    md, _ = draw(_content("scorecard", ["DuckDB", "SQLite"], [SPEED, LICENSE], *entries, _entry("SQLite", SPEED, "slow", 4)))
+    assert "| **Throughput** | **mixed**: scans 1.5 GB/s [1]; joins spill [3] | slow [4] |" in md
+
+
+def test_a_scorecard_as_a_list_keeps_its_readings():
+    md, notes = draw(_content("scorecard", ["DuckDB", "SQLite", "Polars"], [SPEED, LICENSE, PRICE],
+                              _entry("DuckDB", SPEED, "scans 1.5 GB/s", 1, reading="strong"),
+                              _entry("DuckDB", SPEED, "joins spill", 3, reading="weak"),
+                              _entry("SQLite", LICENSE, "public domain", 2), _entry("Polars", PRICE, "free", 4, reading="strong")))
+    assert notes[0] == "scorecard → list: checked evidence for 3 of 9 cells"
+    assert "- **Throughput** (mixed): scans 1.5 GB/s [1]; joins spill [3]\n" in md and "- **License**: public domain [2]" in md
 
 
 def test_entries_no_judge_looked_at_are_counted():
