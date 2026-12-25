@@ -246,7 +246,8 @@ def _key(title: str) -> str:
 
 
 _FIXED = (TAKEAWAYS, AGREEMENT, SCENARIOS, IMPLICATIONS, OPEN_QUESTIONS)
-_KNOWN = {**{_key(h): h for h in _FIXED}, "takeaways": TAKEAWAYS}
+_KNOWN = {**{_key(h): h for h in _FIXED}, "takeaways": TAKEAWAYS,
+          **{_key(f"{h} — {g}"): h for h, g in [*_GUIDE.items(), *_SHORT_GUIDE.items()]}}     # the prompt's whole line, copied
 _HEADING = re.compile(r"^#{2,4}\s+(.+?)\s*#*\s*$")
 _BOLD_LINE = re.compile(r"^\s*(?:\*\*|__)(.+?)(?:\*\*|__)\s*:?\s*$")
 _BULLET = re.compile(r"^\s*(?:[-*+•]|\d+[.)])\s+(.*\S)\s*$")
@@ -273,6 +274,8 @@ def _split(md: str) -> tuple[list[str], list[list]]:
     current = before
     for line in md.splitlines():
         head = _heading(line)
+        if head and not parts:              # "### Key takeaways — in short": no reason to lose the analysis
+            head = _KNOWN.get(_key(head.partition(" — ")[0]), head)
         if head is None or (not parts and head not in _FIXED):
             current.append(line)
             continue

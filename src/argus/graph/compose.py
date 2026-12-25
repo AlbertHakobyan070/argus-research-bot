@@ -105,7 +105,7 @@ Rules:
    formula, never write only that there is one ("has a closed form").
    A symbol in a sentence is LaTeX too, never Unicode letters and
    subscripts. No \\tag, no \\label, and never a formula the notes do not
-   give.
+   give. If they give none, do not say so unless the topic asks for one.
 7. Output RAW MARKDOWN for the section BODY ONLY. Do NOT start with a
    heading, title, or bolded restatement of the section name — it is
    rendered separately; begin directly with the first sentence of
@@ -130,7 +130,8 @@ Rules:
    that there is one: from the notes, in LaTeX, $…$ inside a sentence or
    $$…$$ on a line of its own, cited like any claim, its symbols explained,
    in LaTeX too, never in Unicode letters and subscripts. Never one the
-   notes do not give.
+   notes do not give. If they give none, do not say so unless the question
+   asks for one.
 5. Output RAW MARKDOWN only — no JSON, no code fences.
 """
 

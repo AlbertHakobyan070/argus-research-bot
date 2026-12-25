@@ -406,7 +406,8 @@ def test_heading_variants_are_recognised(monkeypatch, extracted):
 
 
 @pytest.mark.parametrize("heading", ["### 1. Key takeaways", "## 2) Key takeaways", "**Key takeaways**",
-                                     "**Key takeaways:**", "**Key takeaways**:", "### Takeaways"])
+                                     "**Key takeaways:**", "**Key takeaways**:", "### Takeaways",
+                                     "### Key takeaways — in short"])
 def test_numbered_bold_and_short_takeaways_headings_are_recognised(monkeypatch, extracted, heading):
     reply = f"{heading}\n\n- Cited [1]\n\n### Open questions and limits\n\n- Q1\n"
     fake_llm(monkeypatch, lambda system, human: reply)
@@ -414,6 +415,20 @@ def test_numbered_bold_and_short_takeaways_headings_are_recognised(monkeypatch, 
     assert [t["text"] for t in out["analysis"]["takeaways"]] == ["Cited [1]"]
     assert _parts(out["analysis"]["md"]) == ["Key takeaways", "Open questions and limits"]
     assert out["errors"] == []
+
+
+@pytest.mark.parametrize("length", ["medium", "short"])
+def test_the_prompts_whole_lines_as_headings_are_the_headings(monkeypatch, extracted, length):
+    """A model that copied them ("### Key takeaways — 3-6 bullets, …") lost its whole analysis."""
+    def reply(system, human):
+        lines = [line for line in human.splitlines() if line.startswith("### ")]
+        assert all(" — " in line for line in lines)
+        return "\n\n".join(f"{line}\n\n- Cited {k} [1]" for k, line in enumerate(lines))
+    fake_llm(monkeypatch, reply)
+    out = analyst_node(_state(length=length))
+    assert out["errors"] == []
+    assert _parts(out["analysis"]["md"]) == insight._headings(BRIEF.archetype, length == "short", False)
+    assert [t["text"] for t in out["analysis"]["takeaways"]] == ["Cited 0 [1]"]
 
 
 @pytest.mark.parametrize("before", [
@@ -432,11 +447,12 @@ def test_text_before_the_first_fixed_heading_is_dropped_and_recorded(monkeypatch
     assert "Let me think" not in plain and "Thinking" not in plain, "nor extracted as findings"
 
 
-def test_other_headings_after_the_first_fixed_one_stay(monkeypatch, extracted):
-    reply = "### Key takeaways\n\n- Cited [1]\n\n### Caveats\n\nSmall samples [3].\n"
+@pytest.mark.parametrize("title", ["Caveats", "Caveats — small samples", "Scenarios and indicators — base case"])
+def test_other_headings_after_the_first_fixed_one_stay(monkeypatch, extracted, title):
+    reply = f"### Key takeaways\n\n- Cited [1]\n\n### {title}\n\nSmall samples [3].\n"
     fake_llm(monkeypatch, lambda system, human: reply)
     out = analyst_node(_state())
-    assert _parts(out["analysis"]["md"]) == ["Key takeaways", "Caveats"]
+    assert _parts(out["analysis"]["md"]) == ["Key takeaways", title]
     assert "Small samples [3]." in out["analysis"]["md"] and out["errors"] == []
 
 

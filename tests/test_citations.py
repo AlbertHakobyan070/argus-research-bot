@@ -232,6 +232,22 @@ def test_verify_citations_preserves_anchors_and_punctuation():
     assert "more text." in out
 
 
+@pytest.mark.parametrize("text, left, gone", [
+    ("See https://b.org[1].", "See [1].", ["https://b.org"]),
+    ("See https://b.org/x[1][2], too.", "See [1][2], too.", ["https://b.org/x"]),
+    ("See https://real.com[1].", "See https://real.com [1].", []),
+    ("As [Smith](https://b.org[1]) says [2].", "As Smith says [2].", ["https://b.org[1]"]),
+    ("It listens on http://[::1]:8000/v1 [1].", "It listens on  [1].", ["http://[::1]:8000/v1"]),
+    ("Call https://[your-host]/api [1].", "Call https://[your-host]/api [1].", []),
+], ids=["plain", "with-a-path", "a-source", "inside-a-link", "ipv6", "a-placeholder"])
+def test_an_address_ends_before_its_citation(text, left, gone):
+    """Each of them but the second ended the run without a report: ``urlparse`` takes "[" for an IPv6 host."""
+    result = verify_citations(text, make_registry("https://real.com"))
+    assert result.verified_report == left
+    assert [r["url"] for r in result.removed_citations] == gone
+    assert sanitize_report(left).cleaned_text == left
+
+
 # --- sanitize_report ---------------------------------------------------------
 
 def test_sanitize_strips_shortened_urls():
@@ -248,6 +264,14 @@ def test_sanitize_strips_ip_address_urls():
     out = sanitize_report(md).cleaned_text
     assert "192.168.1.1" not in out
     assert "example.com" in out
+
+
+@pytest.mark.parametrize("address", ["http://192.168.1.1/admin", "http://[::1]:8000/v1", "https://[2001:db8::1]",
+                                     "http://me@192.168.1.1/admin"])
+def test_no_ip_address_is_cited_plain_or_as_a_link(address):
+    result = sanitize_report(f"Server at {address} and [its page]({address}), [real](https://example.com:443/x).")
+    assert result.cleaned_text == "Server at  and its page, [real](https://example.com:443/x)."
+    assert [r["reason"] for r in result.removed] == ["ip_address_url"] * 2
 
 
 def test_sanitize_strips_truncated_urls():
