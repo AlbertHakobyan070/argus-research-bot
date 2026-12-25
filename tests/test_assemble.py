@@ -7,7 +7,8 @@ real sectioned path with the writer/TL;DR/extraction LLM calls stubbed.
 import pytest
 
 from argus.graph.assemble import (
-    assemble_draft, normalize_cite_markers, strip_fences, strip_footnote_definitions)
+    assemble_draft, normalize_cite_markers, strip_drawings, strip_fences, strip_footnote_definitions, tables_as_lists)
+from argus.graph.compose import _body
 
 SECTIONS = [
     {"title": "Background",
@@ -104,7 +105,10 @@ def test_flat_renders_findings_heading():
     ("```markdown\n## Scope\n\nBody [1].\n```\n\nMore prose after the block [2].",
      "## Scope\n\nBody [1].\n\nMore prose after the block [2]."),
     ("```md\n## Scope\n\nBody [1].\n\n- Item [2].\n```", "## Scope\n\nBody [1].\n\n- Item [2]."),
-    ("```markdown\n## Scope\n\nBody [1].", "```markdown\n## Scope\n\nBody [1]."),            # unclosed: unchanged
+    # never closed, as in a reply cut off at the token limit: open, it would make code of all that follows in the report
+    ("```markdown\n## Scope\n\nBody [1].", "## Scope\n\nBody [1]."), ("```\nBody [1].", "Body [1]."),
+    ("```md\nIntro [1].\n\n```python\nx = 1\n```\n\nOutro [2].", "Intro [1].\n\n```python\nx = 1\n```\n\nOutro [2]."),
+    ('```json\n{"report": "Body [1]."}', '```json\n{"report": "Body [1]."}'),                 # the flat writer's guard looks for it
     ("```markdown\nIntro [1].\n\n```python\nx = 1\n```\n\nOutro [2].\n```",              # a block inside the fence
      "Intro [1].\n\n```python\nx = 1\n```\n\nOutro [2]."),
     ("Prose [1].\n\n```python\nx = 1\n```", "Prose [1].\n\n```python\nx = 1\n```"),          # no leading fence
@@ -177,3 +181,100 @@ def test_a_footnote_definitions_indented_continuation_lines_go_with_it():       
     md = ("- Item [1]\n  continued.\n\n[^1]: Smith et al.\n    https://example.com/paper\n\tp. 4\n[^2]: Jones\n"
           "  2025\n\nNext para [2].")
     assert strip_footnote_definitions(md) == ("- Item [1]\n  continued.\n\n\nNext para [2].", [1, 2])
+
+
+# ---------------------------------------------------------------------------
+# A writer's own table
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("table,items", [
+    ("| Broker | Order | Speed |\n|---|:--:|---|\n| **Kafka** | per partition [1] | 605 MB/s [3] |\n| RabbitMQ | per queue [2] | – |",
+     "- **Kafka**: Order: per partition [1]; Speed: 605 MB/s [3]\n- **RabbitMQ**: Order: per queue [2]"),
+    ("Step | Command\n--- | ---\n1 | `a \\| b`", "- **1**: Command: `a | b`"),                    # no outer bars
+    ("| | A |\n|---|---|\n| Loss | $\\vert x \\vert$ [4] |\n| | none |\n| B |", "- **Loss**: A: $\\vert x \\vert$ [4]\n- A: none\n- **B**"),
+    ("| A | B |\n|---|---|\n| 1 | 2 | 3 |", "- **1**: B: 2; 3"),                                  # a cell too many is kept
+    ("| Part [1][4] | Role |\n|---|---|\n| Worker | Takes tasks. |\n| Broker | Keeps them [4]. |",        # the first head's sources
+     "- **Worker**: Role: Takes tasks. [1][4]\n- **Broker**: Role: Keeps them [4]. [1]"),
+])
+def test_a_writers_own_table_becomes_a_list(table, items):
+    assert tables_as_lists(f"Text before [1].\n{table}\n\nAfter.") == f"Text before [1].\n\n{items}\n\nAfter."
+
+
+def test_the_sources_of_a_tables_head_are_read_in_any_form_a_writer_gives_them():
+    table = "| Part [1, 2] | Role |\n|---|---|\n| Worker | Takes tasks. |\n| Queue 【3†L5】 | Keeps them. |"
+    assert _body(table)[0] == "- **Worker**: Role: Takes tasks. [1][2]\n- **Queue [3]**: Role: Keeps them. [1][2]"
+
+
+def test_a_table_ends_where_a_block_of_code_begins():
+    fence = "```python | demo\nx = 1\n```"
+    assert tables_as_lists(f"| A | B |\n|---|---|\n| 1 | 2 |\n{fence}") == f"- **1**: B: 2\n\n{fence}"
+
+
+@pytest.mark.parametrize("md", [
+    "A | B is no table.\n\n--- \n", "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```", "    | a |\n    |---|\n    | 1 |",
+    "| a | b |\n\n| c | d |", "Heading\n---\n\ntext", ""])
+def test_what_is_no_table_is_left_alone(md):
+    assert tables_as_lists(md) == md
+
+
+# ---------------------------------------------------------------------------
+# A writer's own drawing
+# ---------------------------------------------------------------------------
+
+DRAWN = '''+----------+        1. Write Message        +-------------------------+
+   | Producer | -----------------------------> | Partition Leader Broker |
+   +----------+                                +-------------------------+
+                                                            |
+                                               2. Pull Fetch Request
+                                                            v
+   +------------------+     3. Find Coordinator    +-------------------------+
+   | Consumer Group   | -------------------------> | Any Kafka Broker        |
+   +------------------+                            +-------------------------+'''   # as a free model put it into a report
+
+
+@pytest.mark.parametrize("drawing", [
+    DRAWN, f"```\n{DRAWN}\n```",
+    "┌──────────┐     ┌────────┐\n│ Producer │────▶│ Broker │\n└──────────┘     └────────┘",
+    "[Producer] --> [Broker] --> [Consumer]\n                   |\n                   v\n               [Replica]\n",
+    "+--------+\n| Broker |\n+--------+\n\n    |\n    v\n\n+----------+\n| Consumer |\n+----------+",
+    "```mermaid\nflowchart TD\n    A[Producer] --> B[Broker]\n\n    B --> C[Consumer]\n```",
+    "~~~ dot\ndigraph { a -> b }\n~~~", "[Producer] --> [Broker] --> [Consumer]", "(Producer) --> (Broker) [1]",
+    "    Producer ---> Leader broker (partition P) ---> Consumer (reads from leader) [6]\n"                # a real one, too
+    "                          |\n                          | followers fetch from leader like consumers [6]\n"
+    "                          v\n                  Follower brokers (identical logs) [6]"])
+def test_a_writers_own_drawing_is_left_out(drawing):
+    assert strip_drawings(f"Text before [1].\n\n{drawing}\n\nAfter [2].") == "Text before [1].\n\nAfter [2]."
+
+
+def test_the_prose_around_a_drawing_stays():
+    assert strip_drawings(f"One [1].\n{DRAWN}\nTwo [2].\n\n- Three [3].") == "One [1].\nTwo [2].\n\n- Three [3]."
+    assert strip_drawings("One [1].\n   |\n   v\n[Broker]\n   |\n   v\nTwo [2].") == "One [1].\nTwo [2]."
+    assert _body(f"## Flow\n\n{DRAWN}\n\nA producer writes to the leader [1, 2].", "Flow")[0] == "A producer writes to the leader [1][2]."
+
+
+@pytest.mark.parametrize("md", [
+    "| A | B |\n|---|---|\n| 1 | 2 |\n| | |", "| Part |\n|---|\n| Broker |", "Kafka ── a log ── keeps order [1].",
+    "Heading\n---\n\n- C++ [1]\n- a | b, `a --> b`, x^2\n\n---\n\nSee [1] -> [2].", "$$\n\\|x\\|_2\n+ \\lambda |w|\n= v\n$$",
+    "```python\nprint('+-----+')\nx = a | b\n```", "```\na | b\n\nc --> d\n```", "A → B → C [1].", "",
+    "The transition (pending) --> (running) starts the worker [1].",                   # an arrow inside a sentence
+    "A job goes (new) --> (queued) first [1].\nThen (queued) --> (running) follows [2]."])
+def test_what_is_no_drawing_is_left_alone(md):
+    assert strip_drawings(md) == md
+
+
+@pytest.mark.parametrize("tree", [
+    "app/\n├── main.py\n├── routers/\n│   ├── users.py\n│   └── items.py\n└── tests/",
+    "app/\n│\n├── main.py        # starts the app\n│\n└── .env",
+    "app/\n|\n|-- main.py\n|   `-- users.py\n|\n`-- tests/",
+    "app/\n├── main.py\n├── current -> releases/v1\n└── python -> python3.12"])                  # links, as "tree" prints them
+def test_the_listing_of_a_folder_is_no_drawing(tree):
+    """What "How do I structure a FastAPI project?" is answered with."""
+    for md in (f"The layout [1]:\n\n```\n{tree}\n```\n\nEach router has its file [2].", f"The layout [1]:\n\n{tree}\n\nMore [2]."):
+        assert strip_drawings(md) == md
+
+
+@pytest.mark.parametrize("drawing", [
+    "Producer ──► Leader\n              ├── Follower 1\n              └── Follower 2",       # it has an arrow
+    "├── Broker ──┐\n└── Consumer ┘", "Kafka\n├── Producer -> Broker\n└── Broker -> Consumer"])
+def test_branches_do_not_make_a_drawing_a_listing(drawing):
+    assert strip_drawings(f"Before [1].\n\n```\n{drawing}\n```\n\nAfter [2].") == "Before [1].\n\nAfter [2]."

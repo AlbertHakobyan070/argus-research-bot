@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -156,6 +157,12 @@ class FakeLibrary:
 
     async def set_setting(self, key: str, value: str) -> None:
         self.settings[key] = value
+
+    async def get_json(self, key: str, default=None):
+        return json.loads(self.settings[key]) if key in self.settings else default
+
+    async def set_json(self, key: str, value) -> None:
+        self.settings[key] = json.dumps(value)
 
 
 class FakeBot:

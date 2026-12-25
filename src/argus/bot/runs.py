@@ -56,11 +56,12 @@ from telegram.constants import ParseMode
 from telegram.error import TelegramError
 
 from .. import llm
+from .. import report_formats as formats
 from ..config import get_settings
 from ..engines import fetchers, registry
 from ..engines.registry import EngineConfigError
 from ..engines.search import resolve_recency
-from ..graph.nodes import MAX_EXTEND_ROUNDS, MAX_REVISE_ROUNDS
+from ..graph.nodes import MAX_EXTEND_ROUNDS, MAX_REVISE_ROUNDS, REVISE_NOTE
 from ..graph.research import pass_mode
 from ..graph.run_config import PRESETS, RunConfig, ensure_in_checkpoint, require
 from ..graph.search_providers import exa_enabled
@@ -94,7 +95,8 @@ WEB_MODES = ("exa", "free")                             # the plan card's web kn
 _REPLY_PROMPTS = {
     "plan_edit": (PLAN, "_✏️ Reply with your changes and I'll redraft the plan "
                         "(or tap ✅ Approve to keep this one)._"),
-    "revise_feedback": (REPORT, "🔁 Reply with what to change and I'll revise the report."),
+    "revise_feedback": (REPORT, "🔁 Reply with what to change and I'll revise the report. The table on top follows too: "
+                                "“make it a table”, “add a column for the price”, “no table”."),
 }
 
 
@@ -113,12 +115,13 @@ class Outcome:
 class Choices:
     """The plan-gate knobs; None follows the default (depth: the length's;
     profile: the active one; recency: the brief's hint). ``web``: "exa" or
-    "free" (no Exa: RunConfig.from_preset)."""
+    "free" (no Exa: RunConfig.from_preset). ``format``: the report's (``formats.py``)."""
     length: str
     depth: str | None = None
     profile: str | None = None
     recency: str | None = None
     web: str = "exa"
+    format: formats.Choice = formats.Choice()
 
 
 @dataclass(eq=False)
@@ -798,7 +801,8 @@ async def _failed(h: RunHandle, e: Exception) -> None:
     bus.publish(h.run_id, "stage", h.stage, {"status": "error", "summary": f"{type(e).__name__}: {e}"})
     await h.card.stop(f"⚠️ Failed at {h.stage or 'start'}.")
     await _status(h.run_id, "error")
-    await _say(h, f"⚠️ Research failed: {e}")
+    again = "" if h.quick else f"\nWhat it gathered before is kept: {_continue_hint(h.run_id, None, None)}."
+    await _say(h, f"⚠️ Research failed: {e}{again}")
 
 
 async def _paused(h: RunHandle, e: llm.QuotaExhausted) -> None:
@@ -1041,7 +1045,7 @@ def _default_choices(rc: RunConfig, active: str) -> Choices:
     when it is ``active`` (the active profile's name)."""
     return Choices(length=rc.length, depth=None if rc.depth == RunConfig.default_depth(rc.length) else rc.depth,
                    profile=None if rc.engines.profile == active else rc.engines.profile, recency=rc.recency,
-                   web=rc.web)
+                   web=rc.web, format=formats.Choice.of(rc))
 
 
 def _attached_choices(h: RunHandle, rc: RunConfig, active: str) -> None:
@@ -1061,8 +1065,8 @@ def _attached_choices(h: RunHandle, rc: RunConfig, active: str) -> None:
 
 def _rebuilt(c: Choices, rc: RunConfig, engines) -> RunConfig:
     """``rc`` for the plan-gate choices ``c``, through ``rebuild`` (console
-    overrides survive); the recency knob is the ``recency`` override."""
-    overrides = {k: v for k, v in rc.overrides_applied.items() if k != "recency"}
+    overrides survive); the recency and format knobs are overrides themselves."""
+    overrides = {k: v for k, v in rc.overrides_applied.items() if k not in ("recency", *formats.OVERRIDES)} | c.format.overrides()
     if c.recency is not None:
         overrides["recency"] = c.recency
     return rc.model_copy(update={"overrides_applied": overrides}).rebuild(length=c.length, depth=c.depth,
@@ -1089,7 +1093,7 @@ async def _chosen_engines(h: RunHandle, c: Choices):
     return await _resolve_profile(h, c.profile)
 
 
-async def _payload(h: RunHandle, values: dict) -> dict:
+async def _payload(h: RunHandle, values: dict, *, service: bool = False) -> dict:
     """The plan card's data (also the console's): plan, sources, knobs, Exa
     estimate. A render never validates live: the active profile's state is
     the cached snapshot, another profile's the result cached on the handle
@@ -1111,23 +1115,31 @@ async def _payload(h: RunHandle, values: dict) -> dict:
         preview, error = rc, str(e)
     # pointer 9: the estimate prices searches even with Exa off — show it only for an enabled Exa
     exa_on = exa_enabled() and "exa" in preview.search.providers_enabled
+    own = {} if service else await formats.kept(_library())         # the names of those kept are the owner's
     estimate = preview.exa_cost_estimate_usd(cfg.pricing.exa) if exa_on and error is None else None
-    return {
+    payload = {
         "run_id": h.run_id, "topic": h.topic, "plan": values.get("plan") or {},
         "sources": list(values.get("sources") or []),
-        "archetype": brief.archetype if values.get("brief") else None,
+        "archetype": (brief.worded or brief.archetype) if values.get("brief") else None,        # the format on Auto
         "length": c.length, "depth": c.depth or RunConfig.default_depth(c.length), "depth_auto": c.depth is None,
         "profile": profile, "profile_problem": problem, "profiles": list(cfg.profiles),
         "recency": c.recency,
         "recency_window": resolve_recency(rc.model_copy(update={"recency": c.recency}), brief)[0],
         "exa_enabled": exa_on, "exa_estimate_usd": estimate, "error": error,
+        "format": c.format.format, "format_label": formats.label(c.format, own),
+        "format_criteria": list(c.format.criteria), "format_sections": list(c.format.sections),
+        "options": brief.options, "criteria": list(c.format.criteria) or brief.criteria,
         "web": c.web, "fetch_chain": fetchers.available_chain(preview.fetch.chain),
         "fetch_missing": fetchers.missing_rungs(preview.fetch.chain),
     }
+    from . import research                          # lazy: research imports this module
+    payload["format_planned"], payload["format_about"] = research._planned_format(payload)
+    return payload
 
 
-async def plan_payload(run_id: str) -> dict | None:
-    """The plan card's data for a run resting at its plan gate, else None. An
+async def plan_payload(run_id: str, *, service: bool = False) -> dict | None:
+    """The plan card's data for a run resting at its plan gate, else None
+    (``service``: as the service token may read it). An
     untracked run (after a restart) is read only: its library row and its
     checkpoint, with the choices an attach would give it (``_attached_choices``);
     nothing is written or registered. A legacy checkpoint (no ``run_config``)
@@ -1136,7 +1148,7 @@ async def plan_payload(run_id: str) -> dict | None:
     if h is not None:
         if h.live or h.gate_kind != PLAN:
             return None
-        return await _payload(h, (await h.graph.aget_state(h.cfg)).values or {})
+        return await _payload(h, (await h.graph.aget_state(h.cfg)).values or {}, service=service)
     lib = _library()
     row = await lib.get_run(run_id) if lib is not None else None
     if row is None or row.get("mode") == "quick":
@@ -1148,7 +1160,7 @@ async def plan_payload(run_id: str) -> dict | None:
     if nxt != ("research",) or _gate(nxt, values) != PLAN or not values.get("run_config"):
         return None
     _attached_choices(h, require(values), registry.current_config().active_profile)
-    return await _payload(h, values)
+    return await _payload(h, values, service=service)
 
 
 async def _present_plan(h: RunHandle, values: dict, *, shown: bool = False) -> None:
@@ -1174,7 +1186,7 @@ async def _rerender_plan(h: RunHandle) -> None:
         await _edit_gate(h, markup=research._plan_keyboard(payload))
 
 
-async def _choose(h: RunHandle, c: Choices, knob: str, value: str) -> None:
+async def _choose(h: RunHandle, c: Choices, knob: str, value: str | dict) -> None:
     """One knob onto ``c``; a bad value raises ValueError before anything changes."""
     if knob == "length":
         if value not in VALID_LENGTHS:
@@ -1198,6 +1210,9 @@ async def _choose(h: RunHandle, c: Choices, knob: str, value: str) -> None:
         elif value not in WEB_MODES:
             raise ValueError(f"unknown web mode {value!r}")
         c.web = value
+    elif knob == "format":
+        own = await formats.kept(_library())
+        c.format = formats.after(c.format, own) if value == "next" else formats.asked(value, own)
     elif knob == "profile":
         cfg = registry.current_config()
         names = list(cfg.profiles)
@@ -1217,8 +1232,8 @@ async def _choose(h: RunHandle, c: Choices, knob: str, value: str) -> None:
 
 
 async def set_plan_choice(run_id: str, knob: str, value: str, *, message_id: int | None = None) -> Outcome:
-    """A plan-card knob (length, depth, profile, recency; "next" cycles the
-    last two): the card is re-rendered; nothing resumes."""
+    """A plan-card knob (length, depth; profile, recency, web and format, which
+    "next" cycles): the card is re-rendered; nothing resumes."""
     async with _hold(run_id, "update", message_id=message_id, card=PLAN) as h:
         if isinstance(h, Outcome):
             return h
@@ -1236,6 +1251,7 @@ async def set_plan_choice(run_id: str, knob: str, value: str, *, message_id: int
 
 async def approve_plan(run_id: str, *, actor: str = "telegram", length: str | None = None,
                        depth: str | None = None, engines_profile: str | None = None,
+                       report_format: str | dict | None = None,
                        message_id: int | None = None, handle: RunHandle | None = None) -> Outcome:
     """Approve: the RunConfig rebuilt for the choices (``rc.rebuild``) into the
     checkpoint and the library row — everything resolved first (the console's
@@ -1253,7 +1269,8 @@ async def approve_plan(run_id: str, *, actor: str = "telegram", length: str | No
             return refused
         try:
             chosen = dataclasses.replace(h.choices)
-            for knob, value in (("length", length), ("depth", depth), ("profile", engines_profile)):
+            for knob, value in (("length", length), ("depth", depth), ("profile", engines_profile),
+                                ("format", report_format)):
                 if value is not None:
                     await _choose(h, chosen, knob, value)
             engines = await _chosen_engines(h, chosen)
@@ -1392,7 +1409,7 @@ async def report_action(run_id: str, action: str, *, feedback: str | None = None
                 if int(values.get("revise_rounds") or 0) >= MAX_REVISE_ROUNDS:
                     raise ValueError(f"it already used its {MAX_REVISE_ROUNDS} Revise rounds")
                 notice = await _appends_notice(h)
-                notes = [*(values.get("revision_notes") or []), f"USER REVISION REQUEST: {feedback.strip()}"]
+                notes = [*(values.get("revision_notes") or []), REVISE_NOTE + feedback.strip()]
                 update = {"revision_requested": True, "extend_requested": False,   # see _deliver
                           "revision_notes": notes}                                 # last-value channel: the full list
             await h.graph.aupdate_state(h.cfg, update)

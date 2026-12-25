@@ -51,7 +51,7 @@ _ITEM_ROLES = {
 _SKIP_LINE = re.compile(r"^(?:\[r\d+\]\s*)?skip:\s*([a-z0-9_.]+)\s")
 # The degradation notes: the bench's skip / degrade / legacy lines, plus the other visible losses and
 # the cite: repairs (spec B1; notes, never counted as degradations).
-_NOTE_LINE = re.compile(r"^(?:\[r(\d+)\]\s*)?(?:skip|degrade|legacy|pdf|tldr|cancelled|compose|cite):")
+_NOTE_LINE = re.compile(r"^(?:\[r(\d+)\]\s*)?(?:skip|degrade|legacy|pdf|tldr|cancelled|compose|cite|format):")
 _RECENCY = {"d": "past day", "w": "past week", "m": "past month", "y": "past year"}
 
 
@@ -359,8 +359,8 @@ def degraded_run(model_calls: list[dict], errors: list[str], panel: dict) -> str
     return "; ".join(parts) or None
 
 
-def build_tldr(*, analysis: dict | None, analysis_md: str, sections: list[dict], findings: list[dict]
-               ) -> tuple[list[str], str]:
+def build_tldr(*, analysis: dict | None, analysis_md: str, sections: list[dict], findings: list[dict],
+               named: quarantine.Namer | None = None) -> tuple[list[str], str]:
     """R2, after the cuts: ``(items, source)``. With an analysis, its first
     ≤ 4 kept takeaways with their labels: still in the (cut) analysis, and
     stated by analysis findings that are all ``kept`` — a finding whose
@@ -377,7 +377,7 @@ def build_tldr(*, analysis: dict | None, analysis_md: str, sections: list[dict],
             s, text = f.get("sentence") or "", t["text"]
             return (quarantine.contains(s, text) or quarantine.contains(text, s)
                     or quarantine.twins(f.get("claim") or "", text, f.get("source_ids") or (),
-                                        t.get("source_ids") or ()))
+                                        t.get("source_ids") or (), named))
 
         def kept(t: dict) -> bool:
             own = [f for f in mine if states(f, t)]

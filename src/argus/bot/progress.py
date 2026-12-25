@@ -123,6 +123,12 @@ def describe(e: RunEvent) -> str:
             return f"digest [{d.get('source_id')}] {ok} relevance {d.get('relevance')}"
         case "rerank":
             return f"rerank wave {d.get('wave')}: kept {d.get('kept')} of {d.get('candidates')}"
+        case "content" if "entries" in d:
+            return (f"{d.get('format')}: {d['entries']} checked entries, {d.get('rejected')} rejected"
+                    + (f", {d['unjudged']} not checked" if d.get("unjudged") else ""))
+        case "content":
+            by = f" by {', '.join(d['criteria'])}" if d.get("criteria") else ""
+            return f"{d.get('format')}: {', '.join(d.get('options') or [])}{by}"
         case "section":
             return f"section “{d.get('title')}” " + ("reused" if d.get("reused") else ok)
         case "analysis":

@@ -100,6 +100,7 @@ def graph(monkeypatch, tmp_path):
     monkeypatch.setattr(graph_mod, "research_node", lambda s: {
         "fetched": [{"url": "https://w.example/x", "title": "W", "excerpt": "x"}],
         "evidence": [], "coverage": {}, "append_only": False})
+    monkeypatch.setattr(graph_mod, "content_node", lambda s: {})
     monkeypatch.setattr(graph_mod, "outline_node", lambda s: {"outline": {"sections": []}})
     monkeypatch.setattr(graph_mod, "compose_node",
                         lambda s: {"draft_md": "d", "findings": [], "sections": []})

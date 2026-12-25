@@ -922,6 +922,51 @@ def test_a_page_without_formulas_is_read_as_before(net):
     assert _native(net, ARTICLE) == plain.strip()
 
 
+SPHINX = """<dl class="py method"><dt>LazyFrame.sink_parquet()</dt><dd><p>Evaluate the query.</p><p class="rubric">Examples</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="gp">&gt;&gt;&gt; </span>lf = pl.scan_csv(
+<span class="gp">... </span>    <span class="s2">"a.csv"</span>,
+<span class="gp">... </span>)
+</pre></div></div><p>Sink to a buffer.</p></dd></dl>"""
+STEPS = """<ol><li>Install it:<pre><code class="language-bash">pip install x</code></pre></li><li>Then write
+<div class="highlight highlight-source-python"><pre>def f(x):<br>\treturn  x</pre></div> and run it.</li></ol>"""
+GUTTER = """<table class="rouge-table"><tbody><tr><td class="gutter"><pre class="lineno">1
+2
+</pre></td><td class="code"><pre>for x in y:
+    f(x)
+</pre></td></tr></tbody></table>"""
+NAMED = GUTTER.replace("<tbody>", "<caption>Listing 1: the loop of the example</caption><tbody>").replace(
+    "</tbody>", '<tr><td colspan="2">It never ends for an endless iterator.</td></tr></tbody>')
+MAKE = "<ol><li>Write<pre>all:\n\tcc -o x x.c</pre></li></ol>"
+OWN_LINES = """<pre class="shiki"><code><div class="line">a = 1</div><div class="line">b = 2</div></code></pre>"""
+
+
+@pytest.mark.parametrize("html, wanted", [
+    (SPHINX, ['Examples\n```\n>>> lf = pl.scan_csv(\n...     "a.csv",\n... )\n```\nSink to a buffer.']),
+    (STEPS, ["Install it:\n```bash\npip install x\n```\n", "Then write\n```python\ndef f(x):\n\treturn  x\n```\nand run it."]),
+    (GUTTER, ["\n```\nfor x in y:\n    f(x)\n```\n"]),
+    (NAMED, ["Listing 1: the loop of the example", "\n```\nfor x in y:\n    f(x)\n```\n", "It never ends for an endless iterator."]),
+    (MAKE, ["\n```\nall:\n\tcc -o x x.c\n```"]),
+    (OWN_LINES, ["\n```\na = 1\nb = 2\n```\n"]),
+    ('<pre><code class="language-fallback" data-lang="fallback">up</code></pre>', ["\n```\nup\n```\n"]),
+    ("<pre>a ``` b\n````\nc</pre>", ["\n`````\na ``` b\n````\nc\n`````\n"]),
+], ids=["a method's definition", "steps", "beside its line numbers", "a listing with a caption", "a Makefile", "a div per line", "no language", "fences inside"])
+def test_a_pages_code_keeps_its_lines(net, html, wanted):
+    """The extraction runs a <pre> in a list together into one sentence: every example of a Sphinx reference is in one."""
+    text = _native(net, _maths_page(html))
+    for block in wanted:
+        assert block in text, text
+    assert "\n1" not in text and "pauses a graph at a node" in text and "Navigation menu boilerplate" not in text
+
+
+@pytest.mark.parametrize("html", ["<table><tr><th>Call</th><th>Does</th></tr><tr><td><pre>f(x)\ng(x)</pre></td><td>both</td></tr></table>",
+                                  "<p>Unicode has a picture for a line feed, ␊, and one for a space.</p><ul><li><pre>a\nb</pre></li></ul>"],
+                         ids=["in a cell", "a page with the signs the reader uses"])
+def test_code_that_cannot_stand_on_its_own_is_read_as_before(net, html):
+    import trafilatura
+    page = _maths_page(html)
+    assert _native(net, page) == trafilatura.extract(page.encode(), include_links=False, favor_recall=True).strip()
+
+
 FLAT = "The bias of θ̂ is ∑ᵢ ∂ψ(Wᵢ; θ₀, η₀) ≤ δ² and the score ψ satisfies ∂η E[ψ] ≈ 0 for all η ∈ T. " * 12
 
 MAC = "The gap is log p✓(x) L[q⇤] for the best q⇤ of its family, where z ⇠ q⇤(z|x) and x is one point of the data. " * 12

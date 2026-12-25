@@ -35,7 +35,8 @@ from . import run_config
 from .archetypes import AGREEMENT, IMPLICATIONS, OPEN_QUESTIONS, SCENARIOS, TAKEAWAYS, TEMPLATES
 from .assemble import ANALYSIS_SECTION, CITE_RE, assemble_draft
 from .calc import worked_numbers
-from .compose import _body, _cut_lines, _footnote_lines, extract_findings
+from .compose import _body, _cut_lines, _footnote_lines, _whole, extract_findings
+from .glance import HEADING, shown
 from .research import _round
 from .state import ResearchBrief
 
@@ -78,7 +79,7 @@ Rules:
    answers part of the question and ends with its citations, e.g.
    "- … [2][5]".
 5. Write every formula and symbol in LaTeX between $ signs, inside its
-   sentence: $q_\\phi(z|x)$, not q_φ(z|x).
+   sentence, never in Unicode letters and subscripts.
 """
 
 _GUIDE = {
@@ -230,6 +231,8 @@ def _prompt(state, brief: ResearchBrief, findings: list[dict], smap: dict, evide
         "STANCE MAP (per sub-question):", _stance_lines(brief, smap), "",
         "COVERAGE (strong notes per sub-question):", coverage, "",
         "SOURCE INDEX:", _source_index(cited, {int(n["source_id"]): n for n in evidence}, fetched), "",
+        *([f'THE REPORT OPENS WITH THIS, under "{HEADING}" (the reader has it; write about its subject, not about it):',
+           block, ""] if (block := shown(state.get("content"))) else []),
         "Write the analysis markdown now."])
 
 
@@ -398,7 +401,7 @@ def _analyse(state, runtime: Runtime | None = None) -> dict:
     text, defs = _body(res.text)
     if not text:
         return degraded("empty reply", calls)
-    before, parts = _split(text)
+    before, parts = _split(_whole(text, res))
     if not parts:
         return degraded("no analysis headings", calls)
 

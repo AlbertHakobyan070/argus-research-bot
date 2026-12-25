@@ -254,13 +254,29 @@ def test_plan_keyboard_rows_and_run_scoping():
     assert [t for t, _ in rows[2] if "✅" in t] == ["Exhaustive ✅"]
     assert rows[3] == [("⚙ max-quality ⚠", "prof:next:ab12cd34"), ("🕒 past week", "rec:next:ab12cd34"),
                        ("🌐 Exa", "web:next:ab12cd34")]                       # no web key: Exa, the default
-    assert [d for _, d in rows[4]] == ["plan:approve:ab12cd34", "plan:edit:ab12cd34", "plan:cancel:ab12cd34"]
+    assert rows[4] == [("📐 Format: Auto", "fmt:next:ab12cd34")]
+    assert [d for _, d in rows[5]] == ["plan:approve:ab12cd34", "plan:edit:ab12cd34", "plan:cancel:ab12cd34"]
     assert not any("console" in t.lower() for row in rows for t, _ in row)     # no console button (spec §3)
 
 
 def test_plan_keyboard_web_button_names_the_mode():
     kb = _plan_keyboard({"run_id": "ab12cd34", "web": "free"})
     assert ("🌐 Free web", "web:next:ab12cd34") in [(b.text, b.callback_data) for b in kb.inline_keyboard[3]]
+
+
+def test_the_plan_card_says_what_the_report_will_show():
+    plan = {"plan": {"summary": "s"}, "archetype": "comparison", "options": ["Kafka", "Rabbit_MQ"], "criteria": ["speed", "cost"]}
+    text = _format_plan({**plan, "format": "auto", "format_label": "Auto"})
+    assert "Format: Comparison (auto)" in text and "Compares Kafka, Rabbit\\_MQ by speed, cost" in text
+    text = _format_plan({**plan, "format": "tradeoffs", "format_label": "Pros and cons"})
+    assert "Format: Pros and cons" in text and "(auto)" not in text and "For and against Kafka, Rabbit\\_MQ" in text
+    text = _format_plan({**plan, "format": "evaluation", "format_label": "vendor"})
+    assert "Format: vendor" in text and "Judges Kafka, Rabbit\\_MQ by speed, cost" in text
+    text = _format_plan({**plan, "format": "plain", "format_label": "Prose only"})
+    assert "Format: Prose only" in text and "Kafka" not in text
+    text = _format_plan({**plan, "format": "system", "format_label": "System map"})
+    assert "Format: System map" in text and "Kafka" not in text, "what the brief compares are no parts"
+    assert "Compares" not in _format_plan({**plan, "options": []}), "nothing named yet: the evidence decides"
 
 
 def test_format_plan_free_web_line_names_the_fetchers_and_what_is_missing():
@@ -295,7 +311,7 @@ def test_format_plan_shows_archetype_recency_depth_and_profile(recency, window, 
                          "recency_window": window, "length": "medium", "depth": "standard", "depth_auto": True,
                          "profile": "free-proxy", "profile_problem": None})
     assert text.splitlines()[0] == "📋 *Research plan*  ·  mode: Medium  ·  depth: standard (auto)"
-    assert "Archetype: forecast" in text and shown in text and "Engines: free-proxy" in text
+    assert "Format: Forecast (auto)" in text and shown in text and "Engines: free-proxy" in text
 
 
 def test_the_auto_depth_button_carries_the_check_while_depth_follows_the_length():
@@ -481,7 +497,7 @@ def test_a_long_plan_card_fits_telegram_and_its_markdown_parses():
     assert _tg_len(text) <= _TG_LIMIT, _tg_len(text)
     parsed = _tg_legacy_markdown(text)
     assert parsed.splitlines()[0] == "📋 Research plan  ·  mode: Medium  ·  depth: standard (auto)"
-    for part in ("Archetype: how_to", "Recency: auto", "Engines: free_proxy", "role panel_grounding",
+    for part in ("Format: how_to (auto)", "Recency: auto", "Engines: free_proxy", "role panel_grounding",
                  "Exa: ≈ $0.123", "bad_[thing]"):
         assert part in parsed, part
     assert all(f"Q{i}:" in parsed for i in range(7)), "the sub-questions are cut last"
@@ -550,6 +566,17 @@ def test_the_report_preview_always_fits_telegram(tmp_path, note_chars):
     for body in (html_body, plain_body):
         assert _tg_len(body) + 200 <= _TG_LIMIT, _tg_len(body)     # room for a gate note
     assert "Quality: judged 3/3" in html_body
+
+
+@pytest.mark.parametrize("pad", range(0, 90, 10))
+def test_the_report_preview_never_ends_inside_a_table_row(tmp_path, pad):
+    from argus.bot.research import _preview_bodies
+    values = _preview_values(tmp_path, 50)
+    rows = "\n".join(f"| **Row {k}** | per partition & <key> [1] | per queue [2] |" for k in range(90))
+    (tmp_path / "report.md").write_text(f"# t\n\n{'x' * pad}\n\n| | A | B |\n|---|---|---|\n{rows}\n", encoding="utf-8")
+    for body in _preview_bodies(values):
+        last = body.removesuffix("</pre>").removesuffix("```").rstrip().splitlines()[-1]
+        assert last.startswith("| **Row") and last.endswith("| per queue [2] |"), last
 
 
 async def test_a_report_preview_that_cannot_be_sent_still_carries_its_buttons(tmp_path):

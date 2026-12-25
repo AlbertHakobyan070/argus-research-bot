@@ -26,7 +26,7 @@ HELP_TEXT = """\
 *Argus* — research + media bot. `/help full` for the detailed guide.
 
 *Research*
-  /research <topic> — deep report (plan → approve → preview)
+  /research <topic> — plan → approve → report · /formats
   /ask <q> — quick answer · /read <url> — a page
   Console: the *Argus* menu button
 

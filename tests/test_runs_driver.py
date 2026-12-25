@@ -24,6 +24,7 @@ from telegram.constants import ParseMode
 from telegram.error import BadRequest, EndPointNotFound, RetryAfter
 
 from argus import llm
+from argus import report_formats as formats
 from argus.bot import app as bot_app
 from argus.bot import common, history, progress, runs, tgx
 from argus.bot import media as bot_media
@@ -101,6 +102,7 @@ async def env(monkeypatch, tmp_path):
         "sources": [{"kind": "web", "title": "W", "url": "https://w.example/x"}],
         "search_spend": {"exa_usd": 0.007, "recency": dict(WINDOW)}})
     monkeypatch.setattr(graph_mod, "research_node", research)
+    monkeypatch.setattr(graph_mod, "content_node", lambda s: {})
     monkeypatch.setattr(graph_mod, "outline_node", lambda s: {"outline": {"sections": []}})
     monkeypatch.setattr(graph_mod, "compose_node", lambda s: {"draft_md": "d", "findings": [], "sections": []})
     monkeypatch.setattr(graph_mod, "analyst_node", lambda s: {"analysis": None})
@@ -286,7 +288,7 @@ async def test_cancel_while_node_busy(env, reads_runtime):
     assert (await env.lib.get_run(run_id))["status"] == "cancelled"
     snap = await _snap(env, run_id)
     assert snap.values["cancel_note"] == "cancelled after node research (user cancel)"
-    assert tuple(snap.next) == ("outline",)                    # the node after the one that finished
+    assert tuple(snap.next) == ("content",)                    # the node after the one that finished
     cancelled = [e for e in snap.values.get("errors") or [] if e.startswith("cancelled:")]
     assert cancelled == (["cancelled: research stopped after 1/3 fetches in wave 1 (user cancel)"]
                          if reads_runtime else [])
@@ -296,7 +298,7 @@ async def test_cancel_while_node_busy(env, reads_runtime):
 
     # /continue resumes from the checkpoint and completes the run
     out = await runs.continue_run(await env.lib.get_run(run_id), chat_id=CHAT)
-    assert out.code == "started" and "outline" in out.text
+    assert out.code == "started" and "content" in out.text
     assert (await env.lib.get_run(run_id))["status"] == "running"
     await common._inflight[run_id].task
     assert (await env.lib.get_run(run_id))["status"] == "awaiting_report"
@@ -488,16 +490,23 @@ async def test_drives_are_plain_tasks_not_application_tasks(env):
 # The driver reports its own failures; spend on every drive end (pointer 8)
 # ---------------------------------------------------------------------------
 
-async def test_a_drive_failure_is_reported_to_the_chat(env):
+async def test_a_drive_failure_is_reported_to_the_chat_and_continue_goes_on(env):
     env.state.research = Research(block=False, fail=RuntimeError("digest pool exploded"))
     run_id = await _at_plan_gate(env)
     assert (await runs.approve_plan(run_id)).code == "started"
     await common._inflight[run_id].task
     assert (await env.lib.get_run(run_id))["status"] == "error"
-    assert "⚠️ Research failed: digest pool exploded" in _sent(env)
+    assert (f"⚠️ Research failed: digest pool exploded\nWhat it gathered before is kept: /continue {run_id} resumes it."
+            in _sent(env))
     assert _events(run_id, "stage")[-1].data == {"status": "error",
                                                  "summary": "RuntimeError: digest pool exploded"}
     assert run_id not in common._inflight
+
+    env.state.research.fail = None
+    assert (await runs.continue_run(await env.lib.get_run(run_id), chat_id=CHAT)).code == "attached"
+    assert (await runs.approve_plan(run_id)).code == "started"
+    await common._inflight[run_id].task
+    assert (await env.lib.get_run(run_id))["status"] == "awaiting_report"
 
 
 async def test_an_exhausted_quota_pauses_the_run_and_continue_reruns_the_node(env):
@@ -688,8 +697,53 @@ async def test_approve_passes_the_depth_knob(env):
 
 async def test_a_bad_knob_value_is_refused(env):
     run_id = await _at_plan_gate(env)
-    for knob, value in (("length", "huge"), ("depth", "bottomless"), ("colour", "red")):
+    for knob, value in (("length", "huge"), ("depth", "bottomless"), ("format", "matrix"), ("colour", "red")):
         assert (await runs.set_plan_choice(run_id, knob, value)).code == "refused"
+
+
+async def test_on_auto_the_card_shows_the_format_the_words_ask_for(env, monkeypatch):
+    monkeypatch.setitem(BRIEF, "archetype", "tradeoffs")
+    monkeypatch.setitem(BRIEF, "worded", "comparison")
+    run_id = (await runs.start_run(chat_id=CHAT, user_id=CHAT, topic="A vs B", length="short",
+                                   overrides={"compose.format": "tradeoffs"})).run_id
+    await common._inflight[run_id].task
+    assert (await runs.plan_payload(run_id))["format_planned"] == "Pros and cons"
+    await runs.set_plan_choice(run_id, "format", "auto")
+    assert (await runs.plan_payload(run_id))["format_planned"] == "Comparison (auto)"
+
+
+async def test_the_format_knob_goes_round_and_reaches_the_run(env):
+    await formats.keep(env.lib, "db-check", formats.Choice("comparison", ("latency", "cost")))
+    run_id = await _at_plan_gate(env)
+    payload = await runs.plan_payload(run_id)
+    assert (payload["format"], payload["format_label"], payload["archetype"]) == ("auto", "Auto", "comparison")
+    assert (payload["format_planned"], payload["format_about"]) == ("Comparison (auto)", "")      # what the console shows too
+    seen = []
+    for _ in range(5):
+        await runs.set_plan_choice(run_id, "format", "next")
+        seen.append((await runs.plan_payload(run_id))["format_label"])
+    assert seen == ["Comparison", "Pros and cons", "Evaluation", "System map", "db-check"]
+    plan = await runs.plan_payload(run_id, service=True)                         # the name is the owner's
+    assert (plan["format_label"], plan["format_planned"]) == ("Comparison by latency, cost",) * 2 and "db-check" not in str(plan)
+    await runs.set_plan_choice(run_id, "length", "medium")                       # another knob leaves it alone
+    await runs.approve_plan(run_id)
+    rc = require((await _snap(env, run_id)).values)
+    assert (rc.compose.format, rc.compose.criteria) == ("comparison", ["latency", "cost"])
+    assert rc.overrides_applied == {"compose.format": "comparison", "compose.criteria": ["latency", "cost"]}
+    await common._inflight[run_id].task
+
+
+async def test_the_console_approves_with_a_format_and_auto_takes_it_back(env):
+    run_id = (await runs.start_run(chat_id=CHAT, user_id=CHAT, topic="t", length="short",
+                                   overrides={"compose.format": "howto", "research.waves": 1})).run_id
+    await settle_runs()
+    assert (await runs.plan_payload(run_id))["format_label"] == "How-to"         # the plan card shows how it started
+    out = await runs.approve_plan(run_id, actor="webapp", report_format={"format": "evaluation", "criteria": ["speed", ""]})
+    assert out.code == "refused" and (await runs.plan_payload(run_id))["format"] == "howto"
+    await runs.set_plan_choice(run_id, "format", "auto")
+    await runs.approve_plan(run_id, actor="webapp")
+    assert require((await _snap(env, run_id)).values).overrides_applied == {"research.waves": 1}
+    await common._inflight[run_id].task
 
 
 async def test_the_recency_knob_any_turns_the_filter_off_for_a_time_sensitive_brief(env):
@@ -751,7 +805,7 @@ async def test_the_plan_card_shows_the_exa_estimate_only_for_an_enabled_exa(env,
     assert payload["exa_enabled"] is exa_on
     assert (payload["exa_estimate_usd"] is not None) is exa_on
     card = next(t for t in _sent(env) if t.startswith("📋"))
-    assert shown in card and "Archetype: comparison" in card
+    assert shown in card and "Format: Comparison (auto)" in card
     assert ("≈ $" in card) is exa_on
 
 
@@ -1138,7 +1192,7 @@ async def test_status_shows_a_run_at_its_gate_and_the_console_failure(env):
 async def test_each_stage_transition_is_published_once(env):
     run_id = await _at_report_gate(env)
     stages = [(e.node, e.data["status"]) for e in _events(run_id, "stage")]
-    nodes = ("intake", "brief", "scout", "research", "outline", "compose", "analyst", "panel", "report_builder")
+    nodes = ("intake", "brief", "scout", "research", "content", "outline", "compose", "analyst", "panel", "report_builder")
     assert stages == [(node, status) for node in nodes for status in ("start", "end")]
 
 
@@ -1578,7 +1632,7 @@ async def test_a_reattached_run_keeps_its_engines_profile(env, monkeypatch, entr
 # ---------------------------------------------------------------------------
 
 _FIRST_NODE = {"approve": "research", "re-plan": "brief", "extend": "deliver", "revise": "deliver",
-               "resume": "outline", "fork": "extend_prep"}
+               "resume": "content", "fork": "extend_prep"}
 
 
 class _Hold:
@@ -1609,7 +1663,7 @@ async def _at_launch(env, kind: str):
     if kind == "fork":                                         # a sent run: /continue forks an Extend
         run_id = await _at_report_gate(env)
         assert (await runs.report_action(run_id, "send")).code == "delivered"
-    else:                                                      # resume: cancelled after research, at ("outline",)
+    else:                                                      # resume: cancelled after research, at ("content",)
         research = _blocking(env, reads_runtime=True)
         run_id = await _executing(env, research)
         await runs.cancel_run(run_id)
@@ -1722,7 +1776,7 @@ async def test_a_drained_runs_card_words_its_hint_from_next(env, monkeypatch):
     await runs.cancel_run(run_id)
     research.release.set()
     await h.task
-    assert h.card.final == f"⏹ Cancelled after research — /continue {run_id} resumes it from outline."
+    assert h.card.final == f"⏹ Cancelled after research — /continue {run_id} resumes it from content."
     other = await _at_report_gate(env, "another run")
     h = common._inflight[other]
     await _prepared_across_the_shutdown_start(env, monkeypatch, lambda: runs.report_action(other, "extend"))
@@ -1995,7 +2049,7 @@ class PinnedPick:
     def __call__(self, state, runtime: Runtime) -> dict:
         if not state.get("append_only"):
             return {"fetched": [{"url": "https://w.example/x", "title": "W", "excerpt": "x"}], "evidence": []}
-        p = research_mod._Pass(state, require(state), ResearchBrief.model_validate(state.get("brief") or {}), None)
+        p = research_mod._Pass(state, require(state), ResearchBrief.model_validate(state.get("brief") or {}), None, [])
         picked: list[str] = []
         p.wave = lambda sources, **kw: picked.extend(s["url"] for s in sources)
         p.append_pass()
@@ -2026,7 +2080,7 @@ async def test_an_append_of_a_url_the_scout_found_is_merged_pinned_and_ingested(
 
 
 async def test_a_resume_that_runs_no_research_leaves_a_never_merged_append_pending(env, monkeypatch):
-    """A run cancelled after research rests at ("outline",). An /append of a URL
+    """A run cancelled after research rests at ("content",). An /append of a URL
     its scout found (an unpinned copy, never fetched) is no append its
     checkpoint carries, so the /continue resume, which runs no research,
     leaves it pending and names it; it used to be marked failed."""
@@ -2036,12 +2090,12 @@ async def test_a_resume_that_runs_no_research_leaves_a_never_merged_append_pendi
     await runs.cancel_run(run_id)
     research.release.set()
     await common._inflight[run_id].task
-    assert tuple((await _snap(env, run_id)).next) == ("outline",)
+    assert tuple((await _snap(env, run_id)).next) == ("content",)
     await history.append_cmd(_update(), _ctx(env, [run_id, _SCOUTED]))
     u = _update()
     await history.continue_cmd(u, _ctx(env, [run_id]))
     await settle_runs()
-    assert (f"▶️ Resuming run `{run_id}` from `outline`…\n📎 Run `{run_id}` has 1 pending appended source(s): "
+    assert (f"▶️ Resuming run `{run_id}` from `content`…\n📎 Run `{run_id}` has 1 pending appended source(s): "
             f"🔎 Extend at the report preview ingests them, or /continue {run_id} once the report is sent."
             in _sent(env))
     assert (await env.lib.get_run(run_id))["status"] == "awaiting_report"

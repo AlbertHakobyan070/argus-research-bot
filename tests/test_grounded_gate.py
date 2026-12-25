@@ -55,6 +55,7 @@ def _stub_nodes(monkeypatch: pytest.MonkeyPatch) -> None:
                                                 "title": "Real repo",
                                                 "excerpt": "x"}],
                                    "evidence": [], "coverage": {}})
+    monkeypatch.setattr(graph_mod, "content_node", lambda s: {})
     monkeypatch.setattr(graph_mod, "outline_node",
                         lambda s: {"outline": {"sections": []}})
     monkeypatch.setattr(graph_mod, "compose_node",

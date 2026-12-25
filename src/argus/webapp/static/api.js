@@ -63,6 +63,11 @@ export const post = {
 export const putEngines = (body) => api("/api/engines", { method: "PUT", body });
 export const continueRun = (id) => api(`/api/runs/${enc(id)}/continue`, { method: "POST" });
 export const saveAppearance = (body) => api("/api/appearance", { method: "PUT", body });
+/** The report formats of the user's own (both answer with the whole list, as presets().formats). */
+export const ownFormats = {
+  keep: (name, format) => api(`/api/formats/${enc(name)}`, { method: "PUT", body: format }),
+  remove: (name) => api(`/api/formats/${enc(name)}`, { method: "DELETE" }),
+};
 export const updates = {
   list: () => api("/api/updates"),
   run: (name) => api(`/api/updates/${enc(name)}`, { method: "POST" }),

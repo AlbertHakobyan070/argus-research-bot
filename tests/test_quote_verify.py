@@ -283,6 +283,12 @@ def test_a_sentence_copied_with_its_formula_verifies(page):
     assert quote_verified(page, QuoteIndex(f"Some words come first. {page} More words follow.")) is True
 
 
+@pytest.mark.parametrize("quote", ["To add a dependency: uv add httpx", "To add a dependency:\n```bash\nuv add httpx\n```",
+                                   "To add a dependency: ```bash uv add httpx```", "uv add httpx An entry"])
+def test_the_language_of_a_fence_is_no_word_of_the_page(quote):
+    assert quote_verified(quote, QuoteIndex("To add a dependency:\n```bash\nuv add httpx\n```\nAn entry is made.")) is True
+
+
 def test_every_sign_counts_as_one_in_either_spelling():
     for sign, latex in {**SIGNS, "≃": r"\simeq ", "⊤": r"\top "}.items():
         page, quote = (f"The paper takes a {x} b = c here." for x in (sign, latex))

@@ -16,9 +16,12 @@ sub-heading left without content; an untouched body is returned
 byte-identical. ``apply_cuts`` turns the panel's flags, the unknown-id rule
 and the stricter verdict for twins (``twins``, spec R1: the same numeric
 values, then compose's dedupe ratio on ``claim_norm`` with no negation
-between them, or ≥ 2 values and a shared source) into finding
+between them, or ≥ 2 values and a shared source; never two claims that each name
+a thing of the run the other does not) into finding
 statuses (kept / cut / unlocated) — a finding stated in a cut sentence goes
-with it unless the cut body still states it — the cut bodies and the two
+with it unless the cut body still states it, and so does the next sentence when
+it leans on the cut one ("Its update rule …" would speak of something else) —
+the cut bodies and the two
 appendix listings (judge reasons with their square brackets escaped);
 ``strip_unknown_ids`` drops an unknown id cited beside known ones, in the
 sentence's own block.
@@ -31,7 +34,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from difflib import SequenceMatcher
@@ -58,6 +61,7 @@ _ITEM = re.compile(r"^(\s*(?:[-*+•]|\d+[.)])\s+)")
 _FIXED_LINE = re.compile(r"^\s*[|>]|^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$")      # tables, quotes, rules
 _END = re.compile(r"[.!?]+[\"'”’)\]]*(?:\s*\[\d{1,3}\])*")                    # terminator, closers, trailing [n]
 _ENDED = re.compile(_END.pattern + r"\s*$")
+_SPACE = re.compile(r"\s+")
 _DISPLAYED = re.compile(r"\s*\$\$.+\$\$\s*(?:\[\d{1,3}\]\s*)*")                 # a displayed formula's line
 _OPENERS = "\"'“‘([*_`"
 # ponytail: an English abbreviation list and single-letter initials guard the "."
@@ -65,6 +69,18 @@ _OPENERS = "\"'“‘([*_`"
 # in other languages appear.
 _ABBREV = frozenset("e.g i.e vs al fig figs no nos dr mr mrs ms prof st jr sr approx cf eq u.s u.k w.r.t s.t i.i.d"
                     .split())
+# A sentence that stands for the one before it: "It …" for what that named, "This makes …" for what it said; "This design
+# …" says what it means. ponytail: English, a verb known by its form; a language-aware one with the splitter above
+_VERB = (r"(?:is|are|was|were|ha[sd]|have|can|could|may|might|will|would|should|must|do(?:es)?|did|make|made|mean|meant|give|gave"
+         r"|let|lead|led|allow(?:ed)?|enabled?|caused?|helped|include|show)")
+# "It is possible to …", "It has been shown that …": this one stands for what follows
+_AHEAD = (rf"\s{_VERB}\s(?:(?:not|also|often|still|be|been|\w+ly)\s)*(?:worth\snoting\b"
+          r"|(?:\w+ed|known|shown|said|clear|unclear|likely|possible|important)\s(?:that|whether|how|why)\b"
+          r"|(?:(?:im)?possible|important|necessary|essential|crucial|common|recommended|best|better)\sto\s"
+          r"(?!(?:the|an?|its?|their|both|all|any|every|each|this|that|these|those|many|most|some)\b)(?-i:[a-z]))")
+_LEANS = re.compile(rf"""[\"'“‘(\[*_`]*(?:(?P<thing>it(?!{_AHEAD})|its|they|their|he|his|she|her)"""
+                    rf"|th(?:is|at)\s(?:also\s|in\sturn\s|\w+ly\s)?(?:{_VERB}|(?-i:[a-z])\w+(?<![aisu])s)"
+                    rf"|th(?:ese|ose)\s(?:also\s|\w+ly\s)?{_VERB})\b", re.I)
 _WINDOW = 3
 _MIN_RATIO = 0.85
 _TWIN_RATIO = 0.85             # = compose._DUP_RATIO: the dedupe rule's near-duplicate
@@ -79,8 +95,8 @@ class _Block:
     sentences: list[str] = field(default_factory=list)
 
 
-def _abbreviation(before: str) -> bool:
-    word = re.search(r"([A-Za-z][A-Za-z.]*)$", before)
+def _abbreviation(text: str, end: int) -> bool:
+    word = re.search(r"([A-Za-z][A-Za-z.]*)$", text[max(0, end - 20):end])          # longer than any abbreviation
     return word is not None and (len(word.group(1)) == 1 or word.group(1).lower() in _ABBREV)
 
 
@@ -91,16 +107,16 @@ def _split(text: str) -> list[str]:
     text, found = mask(text)
     out, start = [], 0
     for m in _END.finditer(text):
-        ws = re.match(r"\s+", text[m.end():])
-        if not ws or m.end() + ws.end() >= len(text):
+        ws = _SPACE.match(text, m.end())
+        if not ws or ws.end() >= len(text):
             continue
-        nxt = text[m.end() + ws.end()]
-        if not (nxt.isupper() or nxt.isdigit() or nxt in _OPENERS or PLACEHOLDER.match(text, m.end() + ws.end())):
+        nxt = text[ws.end()]
+        if not (nxt.isupper() or nxt.isdigit() or nxt in _OPENERS or PLACEHOLDER.match(text, ws.end())):
             continue
-        if m.group(0) == "." and _abbreviation(text[:m.start()]):
+        if m.group(0) == "." and _abbreviation(text, m.start()):
             continue
         out.append(text[start:m.end()].strip())
-        start = m.end() + ws.end()
+        start = ws.end()
     tail = text[start:].strip()
     return [unmask(s, found) for s in ([*out, tail] if tail else out)]
 
@@ -253,6 +269,24 @@ def cut(md: str, indices: Iterable[int]) -> str:
     return "\n".join(out)
 
 
+def _leaning(md: str, gone: set[int]) -> list[int]:
+    """The sentences that would say something else without the cut one before them (``gone``, into
+    ``sentences(md)``): "This makes …" stands for what that said; "It …" for what it named, unless it began
+    with "It" itself and what both mean still stands."""
+    out, k = [], 0
+    for b in _blocks(md):
+        after_cut = unnamed = False
+        for s in b.sentences:
+            m = _LEANS.match(s)
+            of_a_thing = bool(m and m["thing"])
+            if k not in gone and after_cut and m and (unnamed or not of_a_thing):
+                out.append(k)
+            after_cut = k in gone or k in out[-1:]
+            unnamed = after_cut and (unnamed or not of_a_thing)
+            k += 1
+    return out
+
+
 def _strip_unknown(text: str, n_sources: int) -> str:
     return re.sub(r"\s*\[(\d{1,3})\]", lambda m: m.group(0) if 0 < int(m.group(1)) <= n_sources else "", text)
 
@@ -304,7 +338,20 @@ def _negated(text: str) -> bool:
     return not _NEGATORS.isdisjoint(words)
 
 
-def twins(a: str, b: str, a_ids: Iterable[int], b_ids: Iterable[int]) -> bool:
+Namer = Callable[[str], frozenset[str]]              # a text → the run's names in it (graph.grounding.namer)
+
+
+def differ(a: str, b: str, named: Namer | None) -> bool:
+    """``a`` and ``b`` are about different things: each names one the other does not ("Kafka
+    guarantees ordering" / "Pulsar guarantees ordering"). A name on one side only tells nothing: a
+    restatement adds or drops one."""
+    if named is None:
+        return False
+    x, y = named(a), named(b)
+    return bool(x - y and y - x)
+
+
+def twins(a: str, b: str, a_ids: Iterable[int], b_ids: Iterable[int], named: Namer | None = None) -> bool:
     """``a`` and ``b`` state one claim (spec R1): either (i) their
     ``claim_norm`` ratio is ≥ 0.85 (the dedupe rule) with the same numeric
     values and neither negates what the other asserts (exactly one holding a
@@ -312,9 +359,10 @@ def twins(a: str, b: str, a_ids: Iterable[int], b_ids: Iterable[int]) -> bool:
     distinct numeric values and share a cited source (``a_ids`` / ``b_ids``) —
     negators ignored, as a restatement adds caveats ("… should not be
     attributed to …", live q013); a formula's indices and powers are none of
-    those two. A different value makes a different claim."""
+    those two. A different value makes a different claim, and so does a
+    different thing it is about (``differ``)."""
     values = _values(a)
-    if values != _values(b):
+    if values != _values(b) or differ(a, b, named):
         return False
     x, y = claim_norm(a), claim_norm(b)
     if _negated(a) == _negated(b) and x and y and SequenceMatcher(None, x, y, autojunk=False).ratio() >= _TWIN_RATIO:
@@ -323,25 +371,27 @@ def twins(a: str, b: str, a_ids: Iterable[int], b_ids: Iterable[int]) -> bool:
     return len(_values(given)) >= 2 and not {int(i) for i in a_ids}.isdisjoint(int(i) for i in b_ids)
 
 
-def _twin(f: dict, cut_findings: list[dict]) -> str | None:
+def twin(f: dict, cut_findings: list[dict], named: Namer | None) -> str | None:
     """The id of a cut finding whose claim this one's ``twins`` (by their ``source_ids``)."""
     return next((str(c.get("id")) for c in cut_findings
                  if twins(f.get("claim") or "", c.get("claim") or "", f.get("source_ids") or (),
-                          c.get("source_ids") or ())), None)
+                          c.get("source_ids") or (), named)), None)
 
 
-def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[str, str], n_sources: int
-               ) -> tuple[list[dict], dict[str, str], list[dict], list[dict]]:
+def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[str, str], n_sources: int,
+               named: Namer | None = None) -> tuple[list[dict], dict[str, str], list[dict], list[dict]]:
     """The cuts of one report. ``mds``: section title → markdown ("Analysis"
     included); ``flagged``: the panel's flagged finding id → reason. A finding
     whose ``source_ids`` all fall outside 1..``n_sources`` is cut too, reason
     "unknown source id" (no judge needed); so is a kept finding whose claim
     ``twins`` one of those cut ones — the stricter verdict, reason "near-duplicate
-    of cut f<n>" (spec R1). Each cut finding is located by its ``sentence`` (its claim
+    of cut f<n>" (spec R1; ``named``: the run's names, which part two claims). Each cut finding is located by its ``sentence`` (its claim
     for a legacy finding without one): status ``cut`` when found, else
     ``unlocated`` (still in the body); then a kept finding whose sentence lies
     inside a cut span and no longer occurs in the cut body is cut with it,
-    reason "stated in a cut sentence (f<n>)" (on that span's row).
+    reason "stated in a cut sentence (f<n>)" (on that span's row). A sentence
+    that leans on a cut one before it is cut too, reason "refers to a cut
+    sentence (f<n>)".
     Returns (findings with their status, the cut bodies, the cut rows, the
     unlocated rows); a row is ``{section, text, reason}`` with unknown ``[n]``
     markers stripped, one row per section and text whatever the number of
@@ -358,8 +408,8 @@ def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[st
     # ponytail: every kept claim against every cut one through difflib, O(findings × cuts) over one
     # report (tens to a few hundred findings); an index if reports grow far past that.
     for k, f in enumerate(out):
-        if k not in reasons and (twin := _twin(f, cut_findings)):
-            reasons[k] = f"near-duplicate of cut {twin}"
+        if k not in reasons and (of := twin(f, cut_findings, named)):
+            reasons[k] = f"near-duplicate of cut {of}"
 
     def where(f: dict) -> list[int] | None:
         md = mds.get(f.get("section") or "")
@@ -391,6 +441,15 @@ def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[st
             rows.append(reason)
         for i in idx:
             owner.setdefault((section, i), (str(f.get("id")), key))
+    leaning: set[tuple[str, str]] = set()
+    for section, gone in plan.items():
+        texts = sentences(mds[section])
+        for i in _leaning(mds[section], gone):
+            fid, key = owner[(section, i - 1)][0], (section, _strip_unknown(texts[i], n_sources))
+            spans.setdefault(key, [f"refers to a cut sentence ({fid})"])
+            owner[(section, i)] = (fid, key)
+            leaning.add(key)
+            gone.add(i)
     bodies = {t: cut(md, plan.get(t, ())) for t, md in mds.items()}
     for k, f in enumerate(out):
         section = f.get("section") or ""
@@ -402,7 +461,7 @@ def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[st
             fid, key = owner[(section, idx[0])]
             f["status"] = "cut"
             reason = f"stated in a cut sentence ({fid})"
-            if reason not in spans[key]:
+            if key not in leaning and reason not in spans[key]:
                 spans[key].append(reason)
     rows = [{"section": s, "text": text, "reason": "; ".join(r)} for (s, text), r in spans.items()]
     return out, bodies, rows, unlocated
@@ -437,5 +496,5 @@ def render_unlocated_appendix(rows: list[dict]) -> str:
         "\n".join(f"- **{r['section']}:** {' '.join(r['text'].split())} — {_reason(r['reason'])}" for r in rows)])
 
 
-__all__ = ["sentences", "locate", "contains", "cut", "apply_cuts", "strip_unknown_ids", "claim_norm", "twins",
+__all__ = ["sentences", "locate", "contains", "cut", "apply_cuts", "strip_unknown_ids", "claim_norm", "twins", "differ",
            "render_cut_appendix", "render_unlocated_appendix"]

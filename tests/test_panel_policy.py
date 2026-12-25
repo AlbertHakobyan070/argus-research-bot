@@ -29,7 +29,7 @@ from argus.graph import nodes as nodes_mod
 from argus.graph.panel import (COVERAGE_SYSTEM, GROUNDING_SYSTEM, decide_next, gap_signal, panel_node,
                                route_after_panel)
 from argus.graph.run_config import RunConfig
-from helpers import fake_engines_snapshot, fake_llm, make_run_config
+from helpers import fake_engines_snapshot, fake_llm, judge_reply, make_run_config
 
 _FINDING = re.compile(r"^\[(f\d+)\] \(section: (.+?) · cites", re.M)
 
@@ -133,9 +133,7 @@ def _panel_state(**over) -> dict:
 def _judges(flag=(), weak=(), missing=()):
     def reply(system, human):
         if system == GROUNDING_SYSTEM:
-            ids = [m[0] for m in _FINDING.findall(human)]
-            return json.dumps({"flagged": [{"id": i, "reason": "no support"} for i in ids if i in flag],
-                               "notes": ["cite the quote"]})
+            return judge_reply(human, flag, "no support", ["cite the quote"])
         assert system == COVERAGE_SYSTEM
         return json.dumps({"verdict": "revise" if weak or missing else "pass", "weak_sections": list(weak),
                            "missing_sub_qs": list(missing), "notes": []})
@@ -240,16 +238,14 @@ def _rc_with_judge_fallback(model: str | None, **overrides) -> dict:
 
 def _flag_on(model_flags: dict[str, list[str]]):
     def reply(model, system, human):
-        ids = [m[0] for m in _FINDING.findall(human)]
-        return json.dumps({"flagged": [{"id": i, "reason": "x"} for i in ids if i in model_flags.get(model, [])],
-                           "notes": []})
+        return judge_reply(human, model_flags.get(model, []), "x")
     return reply
 
 
 def test_a_judge_of_the_writers_family_is_rerun_on_another_family(monkeypatch):
     seen = _served_by_engine(monkeypatch, _flag_on({"fake-model": ["f0"], "other-model": ["f3"]}))
     out = panel_node(_panel_state(run_config=_rc_with_judge_fallback("other-model"), model_calls=[WRITER]))
-    assert seen == ["fake-model", "other-model"]
+    assert seen == ["fake-model", "other-model", "other-model"], "the judge whose verdict counts looks twice at f3"
     pv = out["panel_verdict"]
     assert pv["judge_not_diverse"] is False and pv["flagged_finding_ids"] == ["f3"], "the rerun's verdict counts"
     assert (pv["judged"], pv["total"]) == (4, 4)
@@ -277,6 +273,39 @@ def test_a_failed_rerun_keeps_the_first_verdict(monkeypatch):
     assert not any(e.startswith("[r1] skip: panel.grounding") for e in out["errors"]), "the batch was judged"
 
 
+@pytest.mark.parametrize("cleared", [True, False])
+def test_a_second_look_by_the_writers_family_counts_when_it_clears_a_claim(monkeypatch, cleared):
+    served = []
+
+    def reply(model, system, human):
+        served.append(model)
+        if model == "fake-model" and len(served) > 1:
+            raise DriverError("provider fake: bad request")
+        return judge_reply(human, [] if cleared and model == "other-model" else ["f0"], "x")
+    _served_by_engine(monkeypatch, reply)
+    writer = {**WRITER, "served_model": "other-model"}
+    pv = panel_node(_panel_state(run_config=_rc_with_judge_fallback("other-model"), model_calls=[writer]))["panel_verdict"]
+    assert served[-1] == "other-model"
+    assert (pv["flagged_finding_ids"], pv["judge_not_diverse"]) == (([], True) if cleared else (["f0"], False))
+
+
+def test_a_claim_the_rerun_says_nothing_about_keeps_its_first_verdict(monkeypatch):
+    others = []
+
+    def reply(model, system, human):
+        if model == "other-model":
+            others.append(human)
+            if len(others) == 1:                             # the first pass falls back on it in vain
+                raise DriverError("provider other: bad request")
+        said = json.loads(judge_reply(human, ["f0"] if model == "fake-model" else [], "x"))
+        silent = "f3" if model == "fake-model" else "f0"
+        return json.dumps({**said, "verdicts": [v for v in said["verdicts"] if v["id"] != silent]})
+    _served_by_engine(monkeypatch, reply)
+    pv = panel_node(_panel_state(run_config=_rc_with_judge_fallback("other-model"), model_calls=[WRITER]))["panel_verdict"]
+    assert len(others) > 1 and (pv["judged"], pv["flagged_finding_ids"]) == (4, ["f0"])
+    assert pv["judge_not_diverse"] is True, "one of the verdicts is the writers' own family's"
+
+
 def test_a_judge_of_another_family_needs_no_rerun(monkeypatch):
     seen = _served_by_engine(monkeypatch, _flag_on({}))
     writer = {**WRITER, "served_model": "llama-3"}
@@ -292,10 +321,11 @@ def test_the_v4_topology():
     drawable = graph_mod.build_graph(checkpointer=MemorySaver()).get_graph()
     edges = {(e.source, e.target) for e in drawable.edges}
     assert "analyst" in drawable.nodes
-    assert {("outline", "compose"), ("compose", "analyst"), ("analyst", "panel")} <= edges
+    assert {("research", "content"), ("content", "research"), ("content", "outline"), ("outline", "compose")} <= edges
+    assert {("compose", "analyst"), ("analyst", "panel")} <= edges
     assert {("panel", "research"), ("panel", "compose"), ("panel", "report_builder")} <= edges
     assert ("compose", "panel") not in edges
-    assert {("revise_prep", "compose"), ("extend_prep", "research")} <= edges
+    assert {("revise_prep", "compose"), ("revise_prep", "content"), ("content", "compose"), ("extend_prep", "research")} <= edges
 
 
 _WORDS = ["the runtime pauses graphs", "checkpoints persist state", "interrupts raise an error",
@@ -357,8 +387,8 @@ def test_compose_budget_invariants_over_gap_waves_a_rewrite_a_user_revise_and_an
                                              "confidence": "high"} for s in sentences]})
         if system == GROUNDING_SYSTEM:
             judge_calls.append(1)
-            flag = [fid for fid, sec in _FINDING.findall(human) if sec == "Part B" and len(judge_calls) == 2]
-            return json.dumps({"flagged": [{"id": i, "reason": "no support"} for i in flag], "notes": []})
+            flag = [fid for fid, sec in _FINDING.findall(human) if sec == "Part B" and len(judge_calls) in (2, 3)]    # both looks
+            return judge_reply(human, flag, "no support")
         assert system == COVERAGE_SYSTEM
         return json.dumps({"verdict": "pass", "weak_sections": [], "missing_sub_qs": [], "notes": []})
 
@@ -366,7 +396,7 @@ def test_compose_budget_invariants_over_gap_waves_a_rewrite_a_user_revise_and_an
     for name, fn in {"intake_node": lambda s: {"mode": "deep"},
                      "brief_node": lambda s: {"brief": dict(BRIEF2), "plan": {"summary": "s", "sub_questions": []}},
                      "scout_node": lambda s: {"sources": []},
-                     "research_node": research, "outline_node": outline}.items():
+                     "research_node": research, "content_node": lambda s: {}, "outline_node": outline}.items():
         monkeypatch.setattr(graph_mod, name, fn)
     monkeypatch.setattr(config_mod, "get_settings", lambda: SimpleNamespace(reports_root=tmp_path))
     monkeypatch.setattr(nodes_mod, "markdown_to_pdf", lambda *a, **k: None)
@@ -406,7 +436,7 @@ def test_compose_budget_invariants_over_gap_waves_a_rewrite_a_user_revise_and_an
     assert snap.next == ("deliver",)
     assert (v["extend_rounds"], v["compose_runs"], v["revision_rounds"]) == (1, 1, 0)
     assert_budget(v)
-    assert len(judge_calls) == 5
+    assert len(judge_calls) == 6
 
 
 def _note_any(i, k):

@@ -5,17 +5,21 @@ coverage judge, the precision scan and a deterministic merge that writes
 - **grounding** (``panel.grounding``, ``skip_item``): batches of at most
   ``judge_batch_size`` findings grouped by section, each prompt holding
   exactly the batch's cited notes — of each the two claims nearest to every
-  finding that cites it (by word overlap) and at least 3, quotes up to 250
-  chars — within 24 000 chars (system + human); a batch over that is halved
+  finding that cites it (by word overlap), the one that says most of what
+  those two leave open, and at least 3, quotes up to 250 chars — within
+  24 000 chars (system + human); a batch over that is halved
   until it fits, and a single finding still over it is skipped. Batches run
-  on a pool of 3. A batch that is skipped, fails or returns unparseable
-  JSON — an id that, normalised (``[f3]``, ``F3``, ``3``, a ``finding_id``
-  key), names no finding of the batch included — leaves its findings
-  **unjudged** (``judged < total``),
-  never passed. When the judge served a model of a writer's family, the
-  batches are rerun once on an engine of the binding from another family
-  (``panel.diversity_rerun``); the rerun's verdict counts when it judged as
-  much, else ``judge_not_diverse``.
+  on a pool of 3. Every finding gets a verdict of its own: one a reply says
+  nothing about is asked for again (the verdicts of both replies count) and
+  is **unjudged** without one (``judged < total``), never passed; so is a
+  whole batch that is skipped, fails or returns unparseable JSON — an id
+  that, normalised (``[f3]``, ``F3``, ``3``, a ``finding_id`` key), names no
+  finding of the batch included. When the judge served a model of a writer's
+  family, the batches are rerun once on an engine of the binding from another
+  family (``panel.diversity_rerun``); the rerun's verdict counts when it
+  judged as much, else ``judge_not_diverse``. The rejected findings are
+  judged once more: only what both looks reject stays flagged
+  (``judge_verdicts["second_look"]``).
 - **coverage** (``panel.coverage``, ``skip_item``): weak sections and the
   sub-questions no section answers (``missing_sub_qs``).
 - **precision** (``panel.precision_mode``): the deterministic
@@ -43,7 +47,9 @@ from .. import llm
 from ..engines.registry import family
 from ..formulas import clip, fold
 from . import precision, run_config
-from .assemble import ANALYSIS_SECTION
+from .assemble import ANALYSIS_SECTION, CITE_RE
+from .calc import stated_numbers
+from .glance import HEADING, shown
 from .insight import _STOP
 from .jsonx import parse_json_obj
 from .outline import _ints
@@ -64,17 +70,23 @@ id, its section, the source ids it cites and the sentence the report
 states it in — and, for every cited source, its evidence claims with their
 verbatim quotes.
 
-Flag a finding when:
-- its sentence is NOT supported by a claim/quote of a source it cites;
-- it states a number, date or name absent from the cited evidence;
+Give every finding a verdict. "supported" is false when:
+- a fact its sentence states is in no claim or quote of a source it cites;
+- it states a number, date, name or formula absent from the cited evidence;
 - a cited source contradicts it (unless the sentence presents the
   conflict).
 
-Be strict but fair: condensed wording is fine, invented specifics are
-not. A formula is supported by the same formula in another notation
+Otherwise it is true. Be strict but fair: invented specifics are not
+supported, but none of these is a reason to reject a finding:
+- condensed or other wording, a synonym, an abbreviation spelled out;
+- parts of the sentence that come from different sources it cites;
+- a detail or caveat it leaves out, unless it is wrong without it.
+A formula is supported by the same formula in another notation
 (LaTeX, Unicode, renamed symbols); one with another term, sign or index is
-not. Judge only the findings listed. Return ONLY JSON:
-{"flagged": [{"id": "f2", "reason": "short reason"}, ...],
+not. Judge only the findings listed. Return ONLY JSON, with a verdict for
+every finding listed:
+{"verdicts": [{"id": "f1", "supported": true},
+              {"id": "f2", "supported": false, "reason": "what the evidence lacks"}, ...],
  "notes": ["actionable note for the writer", ...]}
 """
 
@@ -163,42 +175,66 @@ def _words(text: str) -> set[str]:
     return {w for w in re.findall(r"\w+", fold(text or "").lower()) if len(w) >= 3 and w not in _STOP}
 
 
-def _shown(claims: list[dict], findings: list[set[str]]) -> list[dict]:
-    """The claims of a cited note that the judge sees, by word overlap: the two nearest to
-    each of the ``findings`` citing it, for a finding judged without the claim it rests on is
-    cut; then the nearest to all of them, up to ``_CLAIMS_PER_NOTE``."""
-    said = [_words(f"{c.get('text')} {c.get('quote')}") for c in claims]
+def _numbers(text: str) -> set[float]:
+    """The numbers ``text`` states, its citations aside."""
+    return set(stated_numbers(CITE_RE.sub(" ", text)))
+
+
+def _shown(claims: list[dict], sentences: list[str]) -> list[dict]:
+    """The claims of a cited note that the judge sees, by word overlap: the two nearest to each of
+    the ``sentences`` citing it, the one that holds most of the words those two do not and, for a
+    number none of these states, the nearest that does, for a finding judged without the claims it
+    rests on is cut; then the nearest to all of them, up to ``_CLAIMS_PER_NOTE``."""
+    texts = [f"{c.get('text')} {c.get('quote')}" for c in claims]
+    said, stated = [_words(t) for t in texts], [_numbers(t) for t in texts]
 
     def nearest(words: set[str]) -> list[int]:
         return sorted(range(len(claims)), key=lambda k: -len(words & said[k]))
 
-    shown = {k for words in findings for k in nearest(words)[:2]}
-    for k in nearest(set().union(*findings)):
+    shown: set[int] = set()
+    for sentence in sentences:
+        words = _words(sentence)
+        own = nearest(words)[:2]
+        rest = words.difference(*(said[k] for k in own))
+        own += [k for k in nearest(rest)[:1] if rest & said[k]]
+        for number in sorted(_numbers(sentence)):
+            if not any(number in stated[k] for k in own):
+                own += [k for k in nearest(words) if number in stated[k]][:1]
+        shown.update(own)
+    for k in nearest(_words(" ".join(sentences))):
         if len(shown) >= _CLAIMS_PER_NOTE:
             break
         shown.add(k)
     return [claims[k] for k in sorted(shown)]
 
 
+def _cited(f: dict, notes: dict[int, dict]) -> list[int]:
+    """The sources a finding is judged on: every one its sentence cites. A sentence split into several findings,
+    each with its own source, is still judged whole."""
+    own = f.get("source_ids") or []
+    return _ints([*CITE_RE.findall(f.get("sentence") or ""), *own], lambda i: i in notes or i in own)
+
+
 def _batch_prompt(batch: list[dict], notes: dict[int, dict]) -> str:
+    cited = [_cited(f, notes) for f in batch]
     lines = ["FINDINGS:"]
-    for f in batch:
-        ids = "".join(f"[{i}]" for i in f.get("source_ids") or [])
+    for f, on in zip(batch, cited):
+        ids = "".join(f"[{i}]" for i in on)
         text = " ".join((f.get("sentence") or f.get("claim") or "").split())
         lines.append(f"[{f.get('id')}] (section: {f.get('section') or 'Report'} · cites {ids or 'nothing'}) {text}")
     lines += ["", "CITED SOURCES:"]
-    for i in sorted({i for f in batch for i in f.get("source_ids") or []}):
+    for i in sorted({i for on in cited for i in on}):
         n = notes.get(i)
         if n is None:
             continue
         lines.append(f"[{i}] {n.get('title') or '(untitled)'} — {n.get('source_url')}")
         for c in _shown([c for c in n.get("claims") or [] if c.get("quote_verified") is not False],
-                        [_words(f.get("sentence") or f.get("claim") or "") for f in batch
-                         if i in (f.get("source_ids") or [])]):
+                        [f.get("sentence") or f.get("claim") or "" for f, on in zip(batch, cited) if i in on]):
             lines.append(f"   • {c.get('text')}")
             if c.get("quote"):
                 lines.append(f'     quote: "{clip(str(c["quote"]), _QUOTE_CHARS)}"')
-    return "\n".join([*lines, "", "Return the audit JSON."])
+    return "\n".join([*lines, "", "Return the audit JSON, with a verdict for each of "
+                                  f"{', '.join(str(f.get('id')) for f in batch)}."])
 
 
 def _fit(batch: list[dict], notes: dict[int, dict]) -> list[tuple[list[dict], str | None]]:
@@ -232,45 +268,70 @@ def _batches(findings: list[dict], size: int, notes: dict[int, dict]) -> list[tu
 _FID = re.compile(r"\[?\s*f?\s*(\d+)\s*\]?", re.I)          # [f3]  f3  F3  3  → f3
 
 
-def _parse_grounding(text: str, ids: set[str]) -> tuple[dict[str, str], list[str]]:
-    """``(flagged id → reason, notes)``. Each entry's id (or ``finding_id``) is
-    normalised; one that names no finding of the batch makes the reply
-    unparseable — retried, then the batch is unjudged (spec R1), never passed."""
-    data = parse_json_obj(text, require_any=("flagged",))
-    raw = data.get("flagged")
+_SAID = {"true": True, "yes": True, "supported": True,
+         "false": False, "no": False, "unsupported": False, "not supported": False}
+
+
+def _parse_grounding(text: str, ids: set[str], got: dict[str, str | None]) -> list[str]:
+    """Adds the reply's verdicts to ``got`` (finding id → why it is rejected, None when it is
+    supported) and returns its notes. Each entry's id (or ``finding_id``) is normalised; one that
+    names no finding of the batch makes the whole reply unparseable, and so does a finding that has
+    no verdict by now: retried, then unjudged (spec R1), never passed."""
+    data = parse_json_obj(text, require_any=("verdicts",))
+    raw = data.get("verdicts")
     if not isinstance(raw, list):
-        raise ValueError(f"'flagged' is {type(raw).__name__}, not a list")
-    flagged: dict[str, str] = {}
+        raise ValueError(f"'verdicts' is {type(raw).__name__}, not a list")
+    found: dict[str, str | None] = {}
     for item in raw:
-        fid, reason = ((item.get("id", item.get("finding_id")), item.get("reason")) if isinstance(item, dict)
-                       else (item, ""))
+        item = item if isinstance(item, dict) else {"id": item}
+        fid = item.get("id", item.get("finding_id"))
         m = _FID.fullmatch(str(fid).strip())
         key = f"f{int(m.group(1))}" if m else None
         if key not in ids:
-            raise ValueError(f"flagged id {fid!r} names no finding of this batch")
-        flagged.setdefault(key, " ".join(str(reason or "").split()) or "not supported by its sources")
+            raise ValueError(f"verdict id {fid!r} names no finding of this batch")
+        said = _SAID.get(str(item.get("supported")).strip().lower())
+        if said is False:                     # the stricter of two verdicts on one finding
+            found[key] = " ".join(str(item.get("reason") or "").split()) or "not supported by its sources"
+        elif said:
+            found.setdefault(key, None)
+    got.update(found)
+    if missing := _in_order(ids - got.keys()):
+        raise ValueError(f"no verdict on {', '.join(missing)}")
     notes = data.get("notes")
-    return flagged, [str(n) for n in notes if str(n).strip()] if isinstance(notes, list) else []
+    return [str(n) for n in notes if str(n).strip()] if isinstance(notes, list) else []
+
+
+def _in_order(ids) -> list[str]:
+    return sorted(ids, key=lambda i: (len(i), i))
 
 
 class _Judged:
     """One pass over every batch."""
 
     def __init__(self):
-        self.flagged: dict[str, str] = {}
+        self.verdicts: dict[str, str | None] = {}    # finding id → why it is rejected, None when supported
         self.notes: list[str] = []
-        self.judged = 0
         self.batches = 0                      # this pass's batches
         self.skipped: list[str] = []          # skipped_judges entries
         self.errors: list[str] = []
         self.calls: list[dict] = []
         self.events: list[dict] = []
         self.families: set[str] = set()
+        self.second_look: dict | None = None
+
+    @property
+    def judged(self) -> int:
+        return len(self.verdicts)
+
+    @property
+    def flagged(self) -> dict[str, str]:
+        return {i: reason for i, reason in self.verdicts.items() if reason is not None}
 
 
-def _judge(pieces: list[tuple[list[dict], str | None]], engines, rnd: int) -> _Judged:
+def _judge(pieces: list[tuple[list[dict], str | None]], engines, rnd: int, item: str = "batch") -> _Judged:
     out = _Judged()
     out.batches = len(pieces)
+    got: list[dict[str, str | None]] = [{} for _ in pieces]      # the verdicts of every attempt at a batch
 
     def one(i: int, piece):
         batch, prompt = piece
@@ -281,31 +342,55 @@ def _judge(pieces: list[tuple[list[dict], str | None]], engines, rnd: int) -> _J
             return llm.complete("panel.grounding", [SystemMessage(content=GROUNDING_SYSTEM),
                                                     HumanMessage(content=prompt)],
                                 engines=engines, temperature=0.1, max_tokens=1200,
-                                validate=lambda text: _parse_grounding(text, ids), item=f"batch {i}")
+                                validate=lambda text: _parse_grounding(text, ids, got[i - 1]), item=f"{item} {i}")
         except llm.EngineSkipped as e:
             return e
 
     with ThreadPoolExecutor(max_workers=_POOL, thread_name_prefix="argus-panel") as ex:
         results = list(ex.map(one, range(1, len(pieces) + 1), pieces))
-    for i, ((batch, _), res) in enumerate(zip(pieces, results), start=1):
-        if res is None or isinstance(res, llm.EngineSkipped):
+    for i, ((batch, _), res, verdicts) in enumerate(zip(pieces, results, got), start=1):
+        failed = isinstance(res, llm.EngineSkipped)
+        records = res.attempts if failed else res.records if res is not None else []
+        out.calls += [r.model_dump() for r in records]
+        if res is None or (failed and not verdicts):
             reason = f"input over the {BATCH_BUDGET}-char budget" if res is None else failure_reason(str(res))
-            out.skipped.append(f"grounding batch {i}: {reason}")
-            out.errors.append(f"[r{rnd}] skip: panel.grounding batch {i} "
+            out.skipped.append(f"grounding {item} {i}: {reason}")
+            out.errors.append(f"[r{rnd}] skip: panel.grounding {item} {i} "
                               f"({res if res is not None else reason})")
-            if res is not None:
-                out.calls += [a.model_dump() for a in res.attempts]
             out.events.append({"name": "grounding", "batch": i, "verdict": "skipped", "skipped": True})
             continue
-        flagged, notes = res.parsed
-        out.calls += [r.model_dump() for r in res.records]
-        out.families.add(family(res.record.served_model or res.record.requested_model))
-        out.judged += len(batch)
-        out.flagged.update(flagged)
-        out.notes += notes
+        if failed:                            # some findings never got a verdict: the others' count
+            missing = ", ".join(_in_order({str(f.get("id")) for f in batch} - verdicts.keys()))
+            out.skipped.append(f"grounding, {item} {i}: no verdict")
+            out.errors.append(f"[r{rnd}] skip: panel.grounding {item} {i} (no verdict on {missing})")
+        else:
+            out.notes += res.parsed
+        out.families |= {family(r.served_model or r.requested_model) for r in records
+                         if r.ok or "no verdict on" in r.error}          # each reply whose verdicts count
+        out.verdicts.update(verdicts)
+        flagged = sum(reason is not None for reason in verdicts.values())
         out.events.append({"name": "grounding", "batch": i, "skipped": False,
-                           "verdict": f"{len(flagged)} flagged" if flagged else "pass"})
+                           "verdict": f"{flagged} flagged" if flagged else "pass"})
     return out
+
+
+def _second_look(out: _Judged, findings: list[dict], size: int, notes: dict[int, dict], engines, rnd: int) -> None:
+    """The rejected findings are judged once more, and one supported now is no longer flagged: a slip
+    of the judge is rarely repeated (measured on three real runs), a claim its sources do not state is
+    rejected again. Without a second verdict the first one stands."""
+    rejected = [f for f in findings if f.get("id") in out.flagged]
+    if not rejected:
+        return
+    again = _judge(_batches(rejected, size, notes), engines, rnd, "second look")
+    cleared = [i for i, reason in again.verdicts.items() if reason is None]
+    out.verdicts.update(dict.fromkeys(cleared))
+    if cleared:
+        out.families |= again.families
+    for c in again.calls:
+        c["retry_reason"] = c["retry_reason"] or "second_look"
+    out.calls += again.calls
+    out.errors += again.errors
+    out.second_look = {"findings": len(rejected), "cleared": len(cleared)}
 
 
 def _diverse_engines(rc: run_config.RunConfig, writers: set[str]):
@@ -320,27 +405,33 @@ def _diverse_engines(rc: run_config.RunConfig, writers: set[str]):
     return rc.engines.model_copy(update={"roles": roles})
 
 
-def _ground(state, rc: run_config.RunConfig, findings: list[dict], rnd: int) -> tuple[_Judged, bool]:
-    """The grounding pass, with the diversity rerun: (result, judge_not_diverse)."""
+def ground(state, rc: run_config.RunConfig, findings: list[dict], rnd: int, *,
+           writer_roles: tuple[str, ...] = _WRITER_ROLES, item: str = "batch") -> tuple[_Judged, bool]:
+    """The grounding pass, with the diversity rerun and the second look: (result, judge_not_diverse).
+    ``writer_roles`` wrote the findings; ``item`` names a batch in the run's notes."""
     notes = {int(n["source_id"]): n for n in state.get("evidence") or []}
     pieces = _batches(findings, rc.panel.judge_batch_size, notes)
-    first = _judge(pieces, rc.engines, rnd)
     writers = {family(c["served_model"]) for c in state.get("model_calls") or []
-               if c.get("role") in _WRITER_ROLES and c.get("ok", True) and c.get("served_model")}
-    if not first.families & writers:
-        return first, False
-    engines = _diverse_engines(rc, writers) if rc.panel.diversity_rerun else None
-    if engines is None:
-        return first, True
-    rerun = _judge(pieces, engines, rnd)
-    for c in rerun.calls:
-        c["retry_reason"] = "diversity_rerun"
-    if rerun.judged < first.judged:                        # a failed rerun: the first verdict stands
-        first.calls += rerun.calls
-        return first, True
-    rerun.calls = first.calls + rerun.calls
-    rerun.events = first.events
-    return rerun, bool(rerun.families & writers)
+               if c.get("role") in writer_roles and c.get("ok", True) and c.get("served_model")}
+    engines = rc.engines
+    out = _judge(pieces, engines, rnd, item)
+    not_diverse = bool(out.families & writers)
+    other = _diverse_engines(rc, writers) if not_diverse and rc.panel.diversity_rerun else None
+    if other is not None:
+        rerun = _judge(pieces, other, rnd, item)
+        for c in rerun.calls:
+            c["retry_reason"] = "diversity_rerun"
+        if rerun.judged < out.judged:                      # a failed rerun: the first verdict stands
+            out.calls += rerun.calls
+        else:
+            rerun.calls = out.calls + rerun.calls
+            rerun.events = out.events
+            if out.verdicts.keys() - rerun.verdicts.keys():     # what it says nothing about keeps its first verdict
+                rerun.verdicts = {**out.verdicts, **rerun.verdicts}
+                rerun.families |= out.families
+            out, engines = rerun, other
+    _second_look(out, findings, rc.panel.judge_batch_size, notes, engines, rnd)
+    return out, bool(out.families & writers)
 
 
 # ---------------------------------------------------------------------------
@@ -361,7 +452,9 @@ def _coverage(state, rc: run_config.RunConfig, rnd: int) -> tuple[dict | None, l
     brief = ResearchBrief.model_validate(state.get("brief") or {})
     subs = "\n".join(f"({k}) {sq.q}" for k, sq in enumerate(brief.sub_questions)) or "(none)"
     criteria = "\n".join(f"- {c}" for c in brief.success_criteria) or "- (none)"
-    excerpts = "\n\n".join(f"### {s.get('title')}\n{(s.get('md') or '')[:400]}" for s in state.get("sections") or [])
+    parts = [(HEADING, block[:3000])] if (block := shown(state.get("content"))) else []
+    parts += [(s.get("title"), (s.get("md") or "")[:400]) for s in state.get("sections") or []]
+    excerpts = "\n\n".join(f"### {title}\n{md}" for title, md in parts)
     human = (f"SUB-QUESTIONS:\n{subs}\n\nSUCCESS CRITERIA:\n{criteria}\n\n"
              f"REPORT SECTIONS:\n{excerpts[:6000] or '(none)'}\n\nReturn the coverage JSON.")
     try:
@@ -402,7 +495,7 @@ def panel_node(state, runtime: Runtime | None = None) -> dict:
     judged = total = 0
     not_diverse = False
     if rc.panel.grounding:
-        g, not_diverse = _ground(state, rc, findings, rnd)
+        g, not_diverse = ground(state, rc, findings, rnd)
         for event in g.events:
             _emit(runtime, "judge", event)
         calls += g.calls
@@ -414,6 +507,8 @@ def panel_node(state, runtime: Runtime | None = None) -> dict:
         judge_verdicts["grounding"] = "unjudged" if not judged else "revise" if flagged else "pass"
         judge_verdicts["flag_reasons"] = flagged
         judge_verdicts["grounding_batches"] = g.batches   # the degraded-run count is over this pass (§2.3)
+        if g.second_look:
+            judge_verdicts["second_look"] = g.second_look
     coverage = None
     if rc.panel.coverage:
         coverage, ccalls, cerrors = _coverage(state, rc, rnd)
@@ -478,5 +573,5 @@ def route_after_panel(state) -> str:
     return (state.get("panel_verdict") or {}).get("next") or "report_builder"
 
 
-__all__ = ["panel_node", "route_after_panel", "decide_next", "gap_signal", "failure_reason",
+__all__ = ["panel_node", "route_after_panel", "decide_next", "gap_signal", "failure_reason", "ground",
            "GROUNDING_SYSTEM", "COVERAGE_SYSTEM", "BATCH_BUDGET"]

@@ -122,6 +122,8 @@ def _is_formula(tex: str, kind: str) -> bool:
         return False
     if _RELATION.search(tex) and (kind == "block" or not _PROSE.search(tex)):
         return True
+    if kind == "tight" and tex.isascii() and tex.isalpha():     # "$targetPartition$", a name of the formula above it
+        return True
     if (letters := re.sub(r"^[A-Za-z]\(([A-Za-z]+)\)$", r"\1", tex)).isalpha():        # "x", "OLS", "O(nkd)"
         return len(letters) <= 5
     if kind != "paren" and re.fullmatch(r"[A-Za-z(]\S*[-+*/|]\S*", tex) and not _PROSE.search(tex):
@@ -156,6 +158,7 @@ def mask(md: str) -> tuple[str, list[Formula]]:
                 continue
             tex = m[kind].strip()
             if not _is_formula(tex, kind) or (
+                    kind == "tight" and len(tex) > 5 and tex.isalpha() and re.match(r"\w", text[m.end():m.end() + 1])) or (  # "$PREFIX$SUFFIX"
                     (kind == "bracket" or kind == "block" and _SHELL.search(tex)) and not _LATEX.search(tex)
                     and not _alone(text, m)) or (
                     kind == "bare" and last <= opened > start - _LONGEST and not re.search(_GAP, text[opened:start])):

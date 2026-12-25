@@ -152,6 +152,7 @@ def test_a_plain_continue_runs_the_extend_pass_through_the_real_graph(monkeypatc
                                               "kind": "blog", "provider": "ddgs", "sub_qs": [i % 2]}
                                              for i in range(4)],
                                  "search_spend": {"exa_search_first": 2}},
+        "content_node": lambda s: {},
         "outline_node": lambda s: {"outline": {"sections": []}},
         "compose_node": lambda s: {"draft_md": "d", "findings": [], "sections": []},
         "panel_node": lambda s: {"panel_verdict": {"verdict": "pass"}, "review_verdict": {"verdict": "pass"}},

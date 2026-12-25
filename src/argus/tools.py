@@ -37,6 +37,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 
+from . import diagram
 from .formulas import PLACEHOLDER, SIGNS, Formula, autoformat, mask, unmask
 
 logger = logging.getLogger("argus.tools")
@@ -822,17 +823,57 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
     def _code_card(text: str) -> list:
         """Fenced code block as a dark panel — Table-painted background
         (reliable) rather than Preformatted's own backColor (proved to
-        not paint reliably, leaving code nearly invisible pale-on-pale)."""
-        pre = Preformatted(text, codeblock)
-        tbl = Table([[pre]], colWidths=[content_width - 6])
+        not paint reliably, leaving code nearly invisible pale-on-pale).
+        A line too long for the panel is set smaller, down to 6.5 pt, then
+        wrapped."""
+        room = (content_width - 32) / 0.6                       # less the paddings; a letter of Courier is 0.6 em wide
+        size = max(6.5, min(codeblock.fontSize, room / max(1, *map(len, text.split("\n")))))
+        fits = ParagraphStyle("ArgusCodeFits", parent=codeblock, fontSize=size, leading=size * codeblock.leading / codeblock.fontSize)
+        pre = Preformatted(text, fits, maxLineLength=round(room / size), splitChars=" ,;", newLineChars="    ")
+        tbl = Table([[pre]], colWidths=[content_width - 6],
+                    splitInRow=least * (pre.wrap(content_width, 0)[1] > PAGE_H - 2 * MARGIN - 16)) # only where no page holds it
         tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), CODE_DARK_BG),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("TOPPADDING", (0, 0), (-1, -1), 8),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
             ("LEFTPADDING", (0, 0), (-1, -1), 10),
             ("RIGHTPADDING", (0, 0), (-1, -1), 8),
         ]))
         return [tbl, Spacer(1, 8)]
+
+    def _diagram_card(text: str) -> list:
+        """The drawing of a block that ``diagram.markdown`` wrote; nothing for any other."""
+        from reportlab.graphics import shapes
+        if not (ours := diagram.parse(text)):
+            return []
+        d = diagram.layout(*ours, lambda t: stringWidth(t, fonts["body"], diagram.SIZE))
+
+        def up(points) -> list[float]:              # a page's y grows upwards
+            return [d.height - v if k % 2 else v for k, v in enumerate(points)]
+
+        def words(x: float, y: float, text: str, font: str, size: float, ink) -> None:
+            art.add(shapes.String(*up((x, y)), text, fontName=fonts[font], fontSize=size, fillColor=ink, textAnchor="middle"))
+
+        art = shapes.Drawing(d.width, d.height)
+        for a in d.arrows:
+            way = shapes.Path(strokeColor=GOLD, strokeWidth=1, fillColor=None)
+            way.moveTo(*up(a.start))
+            for step in a.steps:
+                (way.lineTo if len(step) == 2 else way.curveTo)(*up(step))
+            art.add(way)
+            art.add(shapes.Polygon(up([v for point in a.head() for v in point]), fillColor=GOLD, strokeColor=None))
+        for b in d.boxes:
+            art.add(shapes.Rect(*up((b.x, b.y + b.h)), b.w, b.h, rx=5, ry=5, fillColor=QUALITY_BG, strokeColor=GOLD, strokeWidth=0.8))
+            for x, y, line in b.text():
+                words(x, y, line, "body", diagram.SIZE, INK)
+        for k, a in enumerate(d.arrows, 1):
+            x, y = a.badge
+            art.add(shapes.Circle(*up((x, y)), diagram.BADGE, fillColor=PAPER, strokeColor=ACCENT, strokeWidth=0.8))
+            words(x, y + 3, str(k), "body_bold", 8.5, ACCENT)
+        art.renderScale = min(1, (PAGE_H - 2 * MARGIN - 40) / d.height)
+        # in a table: a heading above keeps it as it keeps any other block
+        return [Table([[art]], style=[("ALIGN", (0, 0), (0, 0), "CENTER")]), Spacer(1, 8)]
 
     # ---- page background + hairline frame -----------------------------
     def _draw_page(canvas, _doc):
@@ -900,6 +941,18 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         if (min(words) + 14) * content_width <= 14 * (sum(words) + 14 * len(words)):
             shares = [max(width, 1) for width in words]                             # an empty column needs some too
             widths = [14 + share * (content_width - 14 * len(words)) / sum(shares) for share in shares]
+        drawn = any(map(PLACEHOLDER.search, table_buf))
+        room = content_width - 14.1 * len(words)                # the padding, and a little for rounding
+        if not drawn and sum(words) <= room:
+            # Text alone is shared out as a browser does: a line of its own for each cell if the page is wide enough,
+            # else its longest word and the more of the rest the more text the column holds.
+            def line(cell) -> float:
+                cell.wrap(10_000, PAGE_H)
+                return max(cell.getActualLineWidths0(), default=0)
+            lines = [max(line(row[k]) for row in rows if k < len(row)) for k in range(len(words))]
+            over = sum(lines) - room
+            widths = [14.1 + (width - over / len(lines) if over <= 0 else word + (width - word) * (1 - over / (sum(lines) - sum(words))))
+                      for word, width in zip(words, lines)]
         tbl = Table(rows, hAlign="LEFT", colWidths=widths)
         tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), ACCENT),
@@ -911,12 +964,15 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
             ("RIGHTPADDING", (0, 0), (-1, -1), 7),
             ("GRID", (0, 0), (-1, -1), 0.4, GOLD_SOFT),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [PAPER, PAPER_EDGE]),
-            *([("VALIGN", (0, 0), (-1, -1), "MIDDLE")] if any(map(PLACEHOLDER.search, table_buf)) else []),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE" if drawn else "TOP"),
         ]))
         tbl.wrap(content_width, PAGE_H)
-        if max(tbl._rowHeights) > PAGE_H - 2 * MARGIN:          # no page holds that row: it goes on over the next
+        header, *under = tbl._rowHeights
+        if max(header, *under, 0) > PAGE_H - 2 * MARGIN:        # no page holds that row: it goes on over the next
             tbl.splitInRow = least
             tbl.setStyle([("VALIGN", (0, 0), (-1, -1), "TOP")])
+        elif header + max(under, default=0) <= PAGE_H - 2 * MARGIN:
+            tbl.repeatRows = 1                                  # each page names the columns
         return [tbl, Spacer(1, 8)]
 
     def _is_quote_line(s: str) -> bool:
@@ -958,7 +1014,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
             in_quote = False
         if line.strip().startswith("```"):
             if in_code:
-                flow.extend(_code_card("\n".join(code_buf)))
+                flow.extend(_diagram_card("\n".join(code_buf)) or _code_card("\n".join(code_buf)))
                 code_buf = []
                 in_code = False
             else:
@@ -1030,8 +1086,8 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
     if in_code and code_buf:
         flow.extend(_code_card("\n".join(code_buf)))
 
-    for above, under in zip(flow, flow[1:]):        # a heading takes its rule and the blank lines under it along
-        if above.getKeepWithNext() and isinstance(under, (Spacer, HRFlowable)):
+    for above, under in zip(flow, flow[1:]):        # a heading takes its rule, the blank lines and a line in italics under it along
+        if above.getKeepWithNext() and (isinstance(under, (Spacer, HRFlowable)) or getattr(under, "style", None) is meta):
             under.keepWithNext = 1
 
     problems = [f"formula `{tex[:80].replace('`', chr(39))}`: {problem}" for problem, tex in undrawn.items()]

@@ -2,8 +2,8 @@
 // on stage end), the plan gate, the report gate, the report reader with tap-to-verify, Send to chat.
 import { continueRun, get, post } from "../api.js";
 import {
-  $, $$, act, clearMainButton, confirmDialog, drawFormulas, esc, exaEstimate, LENGTHS, mainButton, openLink, RECENCY,
-  showProblem, statusHtml, toast, usd, when,
+  $, $$, act, clearMainButton, confirmDialog, drawFormulas, esc, exaEstimate, formatOptions, LENGTHS, mainButton, openLink,
+  RECENCY, showProblem, statusHtml, toast, usd, when,
 } from "./common.js";
 
 const POLL_MS = 2000;
@@ -173,6 +173,8 @@ function describe(e) {
     case "fetch": return [d.ok ? "" : "trap", `${d.ok ? "fetched" : "failed"} ${host(d.url)} · ${d.fetcher || "?"} · ${d.ms ?? "?"} ms${d.pinned ? " · pinned" : ""}`];
     case "digest": return [d.ok ? "" : "trap", `digest source ${d.source_id}: ${d.ok ? `relevance ${d.relevance}` : "failed"}${d.cached ? " (cached)" : ""}`];
     case "rerank": return ["", `rerank wave ${d.wave}: kept ${count(d.kept)} of ${count(d.candidates)}`];
+    case "content": return ["", "entries" in d ? `${d.format}: ${count(d.entries)} checked entries, ${count(d.rejected)} rejected${d.unjudged ? `, ${d.unjudged} not checked` : ""}`
+      : `${d.format}: ${(d.options || []).join(", ")}${d.criteria?.length ? ` by ${d.criteria.join(", ")}` : ""}`];
     case "section": return [d.ok ? "" : "trap", `section “${d.title}” ${d.ok ? `${d.chars} chars` : "failed"}${d.reused ? " (reused)" : ""}`];
     case "analysis": return ["", `analysis: ${count(d.takeaways)} takeaways${d.has_disagreement ? " · disagreement" : ""}${d.has_scenarios ? " · scenarios" : ""}`];
     case "judge": return [d.skipped ? "trap" : "", `judge ${d.name} batch ${d.batch}: ${d.skipped ? "skipped" : d.verdict}`];
@@ -256,6 +258,17 @@ function planBody(p) {
     </div>`;
 }
 
+/** The Format row: what the report will have, and a select standing on the plan's format (a format given by its parts
+ *  is an option of its own). */
+export function formatRow(s, p) {
+  const key = (f, c, x) => JSON.stringify([f, c, x]);
+  const at = s.presets.formats.find((f) => key(f.format, f.criteria, f.sections) === key(p.format, p.format_criteria, p.format_sections));
+  return `<div class="set-row"><label class="set-l" for="format"><b>Format</b><small id="format-shows">${esc(p.format_planned)}${p.format_about ? ` — ${esc(p.format_about)}` : ""}</small></label>
+        <select class="input" id="format" data-was="${esc(at?.name)}">${at ? "" : `<option value="" selected>${esc(p.format_label)}</option>`}${formatOptions(s.presets.formats, at?.name)}</select></div>`;
+}
+
+export const changedFormat = (value, was) => (value && value !== was ? { format: value } : {});
+
 function planKnobs(s, p) {
   const depths = Object.keys(s.presets.presets);
   const radios = (name, opts, current) => `<div class="seg seg-s" role="radiogroup" aria-label="${esc(name)}">${opts.map(([v, label]) => `<label><input type="radio" name="${esc(name)}" value="${esc(v)}"${v === current ? " checked" : ""}><span>${esc(label)}</span></label>`).join("")}</div>`;
@@ -263,6 +276,7 @@ function planKnobs(s, p) {
   return `<form class="set-panel plan-knobs" id="knobs">
       <div class="set-row"><span class="set-l"><b>Length</b><small>How long the report is.</small></span>
         ${radios("length", Object.entries(LENGTHS), p.length)}</div>
+      ${formatRow(s, p)}
       <div class="set-row"><span class="set-l"><b>Depth</b><small id="depth-auto">Auto follows the length.</small></span>
         ${radios("depth", [["auto", "Auto"], ...depths.map((d) => [d, d[0].toUpperCase() + d.slice(1)])], p.depth_auto ? "auto" : p.depth)}</div>
       <div class="set-row"><label class="set-l" for="profile"><b>Engines profile</b><small>Which models run each role.</small>
@@ -281,7 +295,9 @@ function choices(s, p) {
   const form = $("#knobs", s.el);
   if (!form) return {};
   const pick = (name) => form.elements.namedItem(name).value;      // a RadioNodeList's checked value
-  return { length: pick("length") || p.length, depth: pick("depth"), engines_profile: $("#profile", form).value };
+  const format = $("#format", form);
+  return { length: pick("length") || p.length, depth: pick("depth"), engines_profile: $("#profile", form).value,
+           ...changedFormat(format.value, format.dataset.was) };
 }
 
 function wireKnobs(s, p) {
@@ -297,6 +313,12 @@ function wireKnobs(s, p) {
   };
   form.addEventListener("change", update);
   update();
+  const format = $("#format", form);
+  const planned = $("#format-shows", form).textContent;
+  format.addEventListener("change", () => {
+    $("#format-shows", form).textContent = format.value === format.dataset.was ? planned
+      : s.presets.formats.find((f) => f.name === format.value)?.shows ?? planned;
+  });
 }
 
 function planActions() {
@@ -395,7 +417,7 @@ function reportActions() {
       <button class="btn" type="button" data-report="extend"><i data-icon="scan-search"></i>Extend</button>
       <button class="btn" type="button" data-report="revise-open"><i data-icon="pencil"></i>Revise…</button>
       <button class="btn btn-danger" type="button" data-report="cancel">Cancel run…</button></div>
-    <p class="hint">Deliver finishes the run. Extend researches more (pending /append sources included). Revise rewrites from your notes.</p>
+    <p class="hint">Deliver finishes the run. Extend researches more (pending /append sources included). Revise rewrites from your notes; “make it a table”, “add a column for the price” or “no table” change the table on top.</p>
     <div class="field revise-box" hidden><label for="revise-feedback">What should change in the report?</label>
       <textarea class="input" id="revise-feedback"></textarea>
       <div class="btn-row"><button class="btn btn-a" type="button" data-report="revise">Revise the report</button></div></div></div>`;

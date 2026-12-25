@@ -142,7 +142,10 @@
         "compose.analyst": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "degrade"
         },
@@ -152,6 +155,26 @@
             "model_from_preferences": "strong"
           },
           "on_exhausted": "degrade"
+        },
+        "content.plan": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "skip_item"
         },
         "research.digest": {
           "primary": {
@@ -167,10 +190,23 @@
           },
           "on_exhausted": "skip_item"
         },
+        "compose.flat": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "raise"
+        },
         "compose.section": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "skip_item"
         },
@@ -253,7 +289,10 @@
         "compose.analyst": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "degrade"
         },
@@ -263,6 +302,26 @@
             "model_from_preferences": "strong"
           },
           "on_exhausted": "degrade"
+        },
+        "content.plan": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "skip_item"
         },
         "research.digest": {
           "primary": {
@@ -278,10 +337,23 @@
           },
           "on_exhausted": "skip_item"
         },
+        "compose.flat": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "raise"
+        },
         "compose.section": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "skip_item"
         },
@@ -380,6 +452,20 @@
             "model": "claude-sonnet-5-5"
           },
           "on_exhausted": "degrade"
+        },
+        "content.plan": {
+          "primary": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-5-5"
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-5-5"
+          },
+          "on_exhausted": "skip_item"
         },
         "research.digest": {
           "primary": {
@@ -498,6 +584,20 @@
           },
           "on_exhausted": "degrade"
         },
+        "content.plan": {
+          "primary": {
+            "provider": "ollama",
+            "model": null
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "ollama",
+            "model": null
+          },
+          "on_exhausted": "skip_item"
+        },
         "research.digest": {
           "primary": {
             "provider": "ollama",
@@ -609,6 +709,20 @@
           },
           "on_exhausted": "degrade"
         },
+        "content.plan": {
+          "primary": {
+            "provider": "lmstudio",
+            "model": null
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "lmstudio",
+            "model": null
+          },
+          "on_exhausted": "skip_item"
+        },
         "research.digest": {
           "primary": {
             "provider": "lmstudio",
@@ -709,7 +823,10 @@
         "compose.analyst": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "degrade"
         },
@@ -719,6 +836,26 @@
             "model_from_preferences": "strong"
           },
           "on_exhausted": "degrade"
+        },
+        "content.plan": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "skip_item"
         },
         "research.digest": {
           "primary": {
@@ -734,10 +871,23 @@
           },
           "on_exhausted": "skip_item"
         },
+        "compose.flat": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "raise"
+        },
         "compose.section": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "skip_item"
         },

@@ -11,7 +11,8 @@ Rungs, in ``FetchConfig.chain`` order, first success wins:
                    a PDF → pypdf, each page's displayed formulas after it as LaTeX
                    (``formula_reader``, the ``ocr`` install group); anything else →
                    ``trafilatura.extract(html, include_links=False,
-                   favor_recall=True)`` with every formula as LaTeX (``_with_latex``);
+                   favor_recall=True)`` with every formula as LaTeX (``_with_latex``)
+                   and every block of code in a fence (``_with_code``);
 - ``exa_contents`` ``POST https://api.exa.ai/contents`` (the page taken from the
                    ledger's cap — or only counted, for a pinned source — and
                    ``costDollars`` added to it);
@@ -554,10 +555,74 @@ def _with_latex(html: bytes):
     return tree
 
 
+_BEGIN, _END, _LINE_END, _SPACE, _TAB = _CODE_SIGNS = "␂␃␊␠␉"       # printable, or the extraction drops them; ␤ is its own
+_LANGUAGE = re.compile(r"\b(?:(?:language|lang|highlight-source)-([\w+#]+)|highlight-([\w+#]+) notranslate)")
+_NUMBERED = re.compile(r"line-?_?n(?:o|um)|gutter", re.I)
+
+
+def _code_of(pre) -> str:
+    """The text of a ``<pre>`` with its line ends, also where a line is an element of its own; no line
+    numbers and no button."""
+    for el in [el for el in pre.iterdescendants() if el.tag in ("button", "script", "style")
+               or (_NUMBERED.search(el.get("class") or "") and re.fullmatch(r"[\d\s]+", el.text_content()))]:
+        el.drop_tree()
+    for el in pre.iter("br", "div", "p", "li", "tr"):
+        if el.tag == "br" or not (el.text_content().endswith("\n") or (el.tail or "").startswith("\n")):
+            el.tail = "\n" + (el.tail or "")
+    lines = re.sub(r"\r\n?", "\n", pre.text_content()).split("\n")
+    return "\n".join(ln.rstrip() for ln in lines).strip("\n")
+
+
+def _with_code(page) -> tuple[object, bool]:
+    """``page`` (bytes or tree) with each ``<pre>`` as a paragraph of one line, signs for its line ends, tabs
+    and spaces, and whether it has any: the extraction runs one in a list together with the words around it, and
+    every example of a Sphinx reference is in one. One in a table's cell stays, and so does a page that
+    writes such signs itself."""
+    tree = page
+    if isinstance(page, bytes):
+        tree = trafilatura.load_html(page) if re.search(rb"<pre[\s>]", page, re.I) else None
+    if tree is None or set(_CODE_SIGNS) & set(tree.text_content()):
+        return page, False
+    for table in list(tree.iter("table")):
+        pres = table.findall(".//pre")
+        if len(pres) == 2 and re.fullmatch(r"[\d\s]+", pres[0].text_content()):          # line numbers beside the code
+            table.addprevious(pres[1])
+            pres[0].drop_tree()
+            if not table.text_content().strip():                                         # it may have a caption
+                table.drop_tree()
+    for pre in list(tree.iter("pre")):
+        if any(a.tag in ("td", "th") for a in pre.iterancestors()) or not (code := _code_of(pre)):
+            continue
+        near = [pre, *pre.iter("code"), *list(pre.iterancestors())[:2]]
+        said = next((m for el in near if (m := _LANGUAGE.search(el.get("class") or ""))), None)
+        language = (said[1] or said[2]).lower() if said else ""
+        paragraph = pre.makeelement("p")
+        paragraph.text = "".join([_BEGIN, "" if language in ("default", "none", "fallback") else language, _LINE_END,
+                                  re.sub(r"[^\S\n]", _SPACE, code.replace("\t", _TAB)).replace("\n", _LINE_END), _END])
+        paragraph.tail = pre.tail
+        pre.getparent().replace(pre, paragraph)
+    return tree, True
+
+
+def _code_back(text: str) -> str:
+    """The blocks ``_with_code`` put on one line, fenced and on lines of their own again."""
+    def plain(coded: str) -> str:
+        return coded.replace(_LINE_END, "\n").replace(_SPACE, " ").replace(_TAB, "\t")
+
+    def block(m: re.Match) -> str:
+        code = plain(m[2])
+        fence = "`" * max([3, *(len(ticks) + 1 for ticks in re.findall("`+", code))])
+        return f"\n{fence}{m[1]}\n{code}\n{fence}\n"
+    text = re.sub(rf"\s*{_BEGIN}([^{_LINE_END}]*){_LINE_END}(.*?){_END}\s*", block, text)
+    return plain(text).replace(_BEGIN, "").replace(_END, "")            # a block the extraction cut in two
+
+
 def _html_text(html: bytes, url: str) -> tuple[str, str]:
-    """trafilatura on the raw bytes (it detects the encoding itself), formulas as LaTeX."""
+    """trafilatura on the raw bytes (it detects the encoding itself), formulas as LaTeX, code in fences."""
     try:
-        text = trafilatura.extract(_with_latex(html), url=url, include_links=False, favor_recall=True) or ""
+        page, coded = _with_code(_with_latex(html))
+        text = trafilatura.extract(page, url=url, include_links=False, favor_recall=True) or ""
+        text = _code_back(text) if coded else text
         meta = trafilatura.extract_metadata(html, default_url=url) if len(text.strip()) >= _MIN_CHARS else None
     except Exception as e:      # a third-party parser on untrusted bytes: what it raises is this rung's failure
         raise _RungError(f"trafilatura: {type(e).__name__}: {e}") from e

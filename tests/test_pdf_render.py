@@ -36,6 +36,7 @@ import pypdf
 import pytest
 import reportlab.platypus
 
+from argus import diagram
 from argus.graph.assemble import build_sources_block
 from argus.graph.nodes import _integrity
 from argus.tools import _register_report_fonts, _strip_emoji, markdown_to_pdf
@@ -582,6 +583,25 @@ def test_a_tables_header_is_bold_and_paper_coloured_all_through(tmp_path):
         ("docs", "CrimsonText-Regular", OXBLOOD), ("more", "CrimsonText-Regular", INK)}
 
 
+def test_a_long_table_names_its_columns_on_every_page_and_reads_from_the_top(tmp_path):
+    """Its rest on the next page had no header, a row's label stood beside the last line of its text, and it took as
+    much of the width as the text did."""
+    rows = "".join(f"| Row{n} | {'word ' * 60}| yes |\n" for n in range(24))
+    runs = _printed(f"| Name | Text | Mark |\n|---|---|---|\n{rows}", tmp_path)
+    pages = {run.page for run in runs}
+    assert len(pages) > 1 and {run.page for run in runs if run.text.strip() == "Mark"} == pages
+    [label] = [run for run in runs if run.text.strip() == "Row0"]
+    text = [run for run in runs if run.page == 0 and run.text.startswith("word")]
+    assert label.y == max(run.y for run in text)
+    assert min(run.x for run in text) < label.x + 70
+
+
+def test_a_small_table_shares_out_the_width(tmp_path):
+    runs = _printed("| A | B | C |\n|---|---|---|\n| 1 | 2 | 3 |\n", tmp_path)
+    a, b, c = (next(run.x for run in runs if run.text.strip() == sign) for sign in "ABC")
+    assert b - a == pytest.approx(c - b, abs=3) and b - a > 100
+
+
 def test_a_table_of_many_columns_is_written(tmp_path):
     """Scaled down with the others, a column of single signs would be narrower than its own padding: no PDF."""
     names = ("# Configuration Recommendation Implementation Authentication Documentation Interoperability Observability"
@@ -753,6 +773,8 @@ _UNDER_A_HEADING = {
     "quote": "> Text {n}. Words.\n" + "> More.\n" * 4,
     "code": "```\nText {n}.\n" + "x = 1\n" * 4 + "```",
     "equation": r"$$\frac{{\text{{Text {n}.}}}}{{\frac{{a}}{{b}}}}$$ [1]",
+    "label": "_A line about it._\n\n_And one more._\n\n| Text {n}. | b |\n|---|---|\n| words | more |",
+    "drawing": "_A line about it._\n\n" + diagram.markdown(["Text 0.", "B", "C"], [(0, 1), (1, 2), (0, 2)]).replace("0.", "{n}."),
 }
 
 
@@ -763,7 +785,8 @@ def test_a_heading_stands_on_the_page_where_its_text_begins(under, tmp_path):
                      for n in range(90))
     markdown_to_pdf(f"# Title\n\n{md}\n", str(tmp_path / "r.pdf"), title="t")
     pages = [" ".join(page.extract_text().split()) for page in pypdf.PdfReader(tmp_path / "r.pdf").pages]
-    where = {(kind, n): [k for k, page in enumerate(pages) if f"{kind} {n}." in page] for kind in ("Heading", "Text") for n in range(90)}
+    where = {(kind, n): [k for k, page in enumerate(pages) if f"{kind} {n}." in page][:1]      # a table's header comes again
+             for kind in ("Heading", "Text") for n in range(90)}
     assert len(pages) > 10 and [n for n in range(90) if where["Heading", n] != where["Text", n]] == []
     assert [k for k, page in enumerate(pages) if page.endswith("Over")] == [], "nor the first of two headings"
 

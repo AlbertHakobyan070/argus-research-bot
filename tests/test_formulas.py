@@ -36,6 +36,14 @@ def test_a_product_of_letters_in_a_call_is_a_formula():
     assert [f.tex for f in mask(text)[1]] == ["O(nkd)", "O(nmr)"]
 
 
+def test_a_long_name_between_dollars_is_a_symbol_of_the_formula_above_it():
+    text = ("$$targetPartition = hash(keyBytes)$$\n\nwhere $targetPartition$ is the index and $keyBytes$ the key, "
+            "but not \\(London\\), $HOME, a price in US$ or $AAPL and $NVDA.")
+    assert [f.tex for f in mask(text)[1]] == ["targetPartition = hash(keyBytes)", "targetPartition", "keyBytes"]
+    for shell in ("Concatenate $PREFIX$SUFFIX to form the name.", "The key is $BUCKET$_SUFFIX here."):
+        assert mask(shell) == (shell, []), "two shell variables in a row"
+
+
 def test_letters_side_by_side_in_a_ratio_are_a_formula():
     text = "The $YZ/e(X)$ estimator, a precision of $TP/(TP+FP)$, an accuracy of $(TP+TN)/n$ and\n\n$$RSS/(n-p)$$"
     assert [f.tex for f in mask(text)[1]] == ["YZ/e(X)", "TP/(TP+FP)", "(TP+TN)/n", "RSS/(n-p)"]

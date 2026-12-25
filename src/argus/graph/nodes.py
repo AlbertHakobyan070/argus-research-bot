@@ -22,10 +22,14 @@ from ..engines.registry import summarize_calls
 from ..formulas import autoformat
 from ..sources_block import sanitize_sources_block
 from ..tools import markdown_to_pdf
-from . import calc, precision, run_config
+from . import calc, precision, run_config, samples
+from .archetypes import TEMPLATES
 from .assemble import ANALYSIS_SECTION, assemble_draft
+from .brief import asked_block, asked_code
+from .content import PLAN
 from .evidence_export import DEGRADATION_LINE, run_config_dump, write_evidence
-from .grounding import check_grounding, grounding_banner
+from .glance import draw, stands
+from .grounding import check_grounding, grounding_banner, namer
 from .insight import ANALYSIS_LABEL
 from .research import _round
 from .state import ArgusState
@@ -42,7 +46,9 @@ INTAKE_SYSTEM = """You are the intake classifier for Argus, a research bot.
 Given the user's raw request, decide:
 - mode: "quick" for short factual / definitional questions; "deep" for
   anything that wants a report with sources.
-- refined_query: a clean version of the user's request to feed the planner.
+- refined_query: the user's request in clean words: typos and small talk
+  gone, nothing added. An aspect, a name or a comparison that the user did
+  not write is not part of the request.
 
 Return ONLY valid JSON matching the schema:
 {"mode": "quick" | "deep", "refined_query": "..."}
@@ -76,6 +82,8 @@ def intake_node(state: ArgusState, runtime: Runtime | None = None) -> dict:
                 "errors": [f"[r{_round(state)}] degrade: intake.classify → {e.degradation} ({e})"],
                 "messages": [message]}
     mode, refined = res.parsed
+    if len(refined) > 2 * len(raw.strip()) + 60:      # it says more than the user did: the added things would be researched too
+        refined = ""
     return {"mode": mode, "user_request": refined or raw, "model_calls": [r.model_dump() for r in res.records],
             "messages": [message]}
 
@@ -112,16 +120,22 @@ def report_builder_node(state: ArgusState) -> dict:
        left empty is dropped); a flag that cannot be located stays in the
        body and is listed as such. Findings come back with their status. An
        unknown id cited beside known ones is stripped (a ``cite:`` line).
+       An entry of the "At a glance" block goes with the flagged finding it
+       says the same as; then the block is drawn (``glance.draw``).
     2. The deterministic TL;DR over what was kept (``tldr_md``), then
-       ``assemble_draft``: TL;DR → sections → Analysis (dropped when the
-       cuts left only its label) → appendices (cut, unlocated, uncited
-       specifics) → Sources over all of them. Without sections (no usable
-       evidence) the draft is the body.
+       ``assemble_draft``: TL;DR → At a glance → sections → Code samples
+       (``samples.draw``) → Analysis (dropped when the cuts left only its
+       label) → appendices (cut, unlocated, uncited specifics) → Sources
+       over all of them. Without sections (no usable evidence) the draft is
+       the body. Copied code is a mark until the text is finished: no pass
+       below may take ``data[1]`` for a citation or strip its addresses.
     3. Title block with the engines / recency / research lines; the
        grounding banner and the "⚠ Not fact-checked" (unjudged findings, and
        each section or the Analysis citing ``[n]`` with no finding) /
        "⚠ Degraded run" banners above the body; the degradation notes by
-       round after Sources; the citation-integrity passes.
+       round after Sources; the citation-integrity passes. A table of the
+       block that does not come through them and the formatting whole is
+       replaced by a list.
     4. report.md, report.pdf (ReportLab; a failure is an ``[r<k>] pdf:``
        line and a degradation note, and report.md is written again with
        it), evidence.json and metadata.json; then the report-preview gate.
@@ -154,12 +168,29 @@ def report_builder_node(state: ArgusState) -> dict:
         mds[ANALYSIS_SECTION] = analysis["md"]
     reasons = (pv.get("judge_verdicts") or {}).get("flag_reasons") or {}
     flagged = {i: reasons.get(i) or "not supported by its sources" for i in pv.get("flagged_finding_ids") or []}
+    brief = state.get("brief") or {}
+    named = namer([*(brief.get("entities") or []), *(brief.get("options") or [])])
     findings, cut_mds, cut_rows, unlocated = quarantine.apply_cuts(state.get("findings") or [], mds, flagged,
-                                                                   len(fetched))
+                                                                   len(fetched), named)
     for title in cut_mds:
         cut_mds[title], dropped = quarantine.strip_unknown_ids(cut_mds[title], len(fetched))
         new_errors += [f'[r{rnd}] cite: dropped unknown source id [{i}] in section "{title}"' for i in dropped]
     appendices = [quarantine.render_cut_appendix(cut_rows), quarantine.render_unlocated_appendix(unlocated)]
+    content = state.get("content")
+    if content:
+        # the rejected claims and their near-duplicates; one cut only because it shares a sentence with them was supported
+        rejected = [f for f in findings if f.get("id") in flagged]
+        rejected += [f for f in findings if f.get("id") not in flagged and quarantine.twin(f, rejected, named)]
+        content = {**content, "entries": [{**e, "status": "cut" if any(
+            quarantine.twin({"claim": x["claim"], "source_ids": [x["source_id"]]}, rejected, named)
+            for x in e["evidence"]) else "kept"} for e in content["entries"]]}
+        if gone := sum(e["status"] == "cut" for e in content["entries"]):
+            new_errors.append(f"[r{rnd}] format: left out {gone} {'entry' if gone == 1 else 'entries'} whose claim was cut from the text")
+    glance, notes = draw(content, keep=lambda e: e["status"] == "kept")
+    new_errors += [f"[r{rnd}] format: {n}" for n in notes]
+    copied = (content or {}).get("samples") or []
+    marks = {f"COPIED-CODE-{k}": s["code"] for k, s in enumerate(copied)}
+    code = samples.draw([{**s, "code": mark} for s, mark in zip(copied, marks)])
 
     # 2. the TL;DR and the body
     tldr_md = None
@@ -169,12 +200,15 @@ def report_builder_node(state: ArgusState) -> dict:
         def body(s: dict) -> str:       # a section titled "Analysis" composed before compose renamed it keeps its body
             return s["md"] if analysis and s["title"] == ANALYSIS_SECTION else cut_mds[s["title"]]
         kept_sections = [{**s, "md": body(s)} for s in sections if body(s).strip()]
+        absent = [t for t in rc.compose.sections if t not in {s["title"] for s in kept_sections}]
+        if absent and rc.length != "tldr":
+            new_errors.append(f"[r{rnd}] format: no section of its own, for lack of evidence or text: {', '.join(absent)}")
         analysis_md = cut_mds[ANALYSIS_SECTION] if analysis else ""
         if analysis and analysis_md.strip() == ANALYSIS_LABEL:
             analysis_md = ""
             new_errors.append("analysis: every takeaway cut — section dropped")
         items, source = build_tldr(analysis=analysis, analysis_md=analysis_md, sections=kept_sections,
-                                   findings=findings)
+                                   findings=findings, named=named)
         items = [quarantine.strip_unknown_ids(i, len(fetched))[0] for i in items]
         tldr = {"source": source, "items": items}
         if rc.panel.enabled and rc.panel.grounding:     # with the judge off, nothing is due for judging
@@ -193,12 +227,15 @@ def report_builder_node(state: ArgusState) -> dict:
         if rc.panel.precision_mode == "deterministic":
             appendices.append(precision.render_appendix(precision.scan(
                 "\n\n".join([*(s["md"] for s in kept_sections), analysis_md]))))
-        body = assemble_draft(tldr=tldr_md, sections=kept_sections, analysis_md=analysis_md or None,
-                              appendices=appendices, fetched=fetched,
-                              flat=not (state.get("outline") or {}).get("sections"),
-                              tldr_heading="Executive TL;DR" if rc.length == "lecture" else "TL;DR")
+
+        def assembled(glance: str) -> str:
+            return assemble_draft(tldr=tldr_md, sections=kept_sections, analysis_md=analysis_md or None,
+                                  appendices=appendices, fetched=fetched,
+                                  flat=not (state.get("outline") or {}).get("sections"),
+                                  tldr_heading="Executive TL;DR" if rc.length == "lecture" else "TL;DR", glance=glance, code=code)
     else:
-        body = "\n\n".join(x for x in [(state.get("draft_md") or "# (empty draft)").rstrip(), *appendices] if x)
+        def assembled(glance: str) -> str:
+            return "\n\n".join(x for x in [(state.get("draft_md") or "# (empty draft)").rstrip(), *appendices] if x)
 
     # 3. the title block, the banners, the integrity passes
     kept = [f for f in findings if f.get("status") == "kept"]
@@ -214,14 +251,22 @@ def report_builder_node(state: ArgusState) -> dict:
     banners = "".join(f"> ⚠ {b}\n\n" for b in (
         f"Not fact-checked — {unchecked}" if unchecked else None,
         f"Degraded run — {degraded_items}" if degraded_items else None) if b)
-    content = _integrity(title_block + grounding_banner(check_grounding(state)) + banners + body, fetched)
+    head = title_block + grounding_banner(check_grounding(state)) + banners
+    body = assembled(glance)
+    text = _integrity(head + body, fetched)
+    if sections and glance and not stands(glance, autoformat(text)):
+        glance, notes = draw(content, keep=lambda e: e["status"] == "kept", table=False)
+        new_errors += [f"[r{rnd}] format: {notes[0]}"]
+        body = assembled(glance)
+        text = _integrity(head + body, fetched)
     footer = f"\n\n---\n\n_Generated by Argus • {now_iso()} • mode: {mode.label}_\n"
     appendix = render_lecture_appendix(state.get("lecture_appendix") or {}, density_metrics={},
                                        total_chars=len(body)) if mode.include_appendix else ""
 
     def render() -> str:
         notes = render_degradation_notes([*(state.get("errors") or []), *new_errors], rnd)
-        return autoformat(content.rstrip() + ("\n\n" + notes if notes else "") + footer + appendix)
+        md = autoformat(text.rstrip() + ("\n\n" + notes if notes else "") + footer + appendix)
+        return re.sub(r"(?m)^(```.*\n)(COPIED-CODE-\d)$", lambda m: m[1] + marks.get(m[2], m[2]), md)
 
     # 4. the files
     md_text = render()
@@ -243,7 +288,7 @@ def report_builder_node(state: ArgusState) -> dict:
     engines = summarize_calls(model_calls, errors, exa_usd=spend.get("exa_usd"))
     degraded = bool(degraded_items) or int(pv.get("judged") or 0) < int(pv.get("total") or 0) or bool(unjudged)
     write_evidence(evidence_path, state, findings=findings, errors=errors, degraded=degraded, tldr=tldr,
-                   engines=engines, generated_at=now_iso())
+                   engines=engines, generated_at=now_iso(), content=content)
     meta = build_sidecar_metadata(
         topic=state["user_request"], thread_id=state.get("thread_id"), user_id=state.get("user_id"),
         length=rc.length, length_label=mode.label, stamp=stamp, n_findings=len(kept), n_sources=len(fetched),
@@ -259,6 +304,9 @@ def report_builder_node(state: ArgusState) -> dict:
         "report_paths": paths,
         "findings": findings,
         "tldr_md": tldr_md,
+        # a later pass may fill the place of an entry cut now
+        **({"content": {**content, "entries": [{k: v for k, v in e.items() if k != "status"} for e in content["entries"]
+                                               if e["status"] == "kept"]}} if content else {}),
         "hitl": {"pending": True, "kind": "report_preview", "ctx": {"paths": dict(paths)}},
         "messages": [{"role": "assistant",
                       "content": f"📝 Report ready ({mode.label}). Awaiting your sign-off."}],
@@ -276,6 +324,7 @@ MAX_EXTEND_ROUNDS = 2
 
 
 MAX_REVISE_ROUNDS = 2
+REVISE_NOTE = "USER REVISION REQUEST: "         # opens the revision note of a user's request
 
 
 def _will_extend(state: ArgusState) -> bool:
@@ -334,21 +383,56 @@ def revise_prep_node(state: ArgusState) -> dict:
     panel verdict, and marks every outline section changed, so ``compose``
     rewrites every section with the user's notes (``revision_notes``, which
     the bot appended before resuming; the writers read them newest first).
+
+    A request that names the block under "At a glance" or its parts
+    (``brief.asked_block``) or the code samples (``brief.asked_code``) goes
+    through the content step first: ``asked`` in ``content`` holds it, and
+    another format becomes the run's, as if chosen on the plan card. One about
+    the code alone resets nothing: the text stands, and with it its verdict.
     """
     rnd = int(state.get("revise_rounds") or 0) + 1
-    out = {
+    asked = {
         "revision_requested": False,
         "revise_rounds": rnd,
+        "messages": [{"role": "assistant",
+                      "content": f"🔁 Applying your revision (round {rnd})…"}],
+    }
+    out = {
+        **asked,
         "revision_rounds": 0,   # a fresh panel budget for the revision round
         "compose_runs": 0,      # per-round counter (spec §2.4)
         "panel_verdict": None,  # no stale targeted rewrite
-        "messages": [{"role": "assistant",
-                      "content": f"🔁 Applying your revision (round {rnd})…"}],
     }
     outline = state.get("outline") or {}
     if outline.get("sections"):
         out["outline"] = {**outline, "changed_sections": [s["title"] for s in outline["sections"]]}
+    note = (state.get("revision_notes") or [""])[-1].removeprefix(REVISE_NOTE)
+    content = state.get("content")
+    want, (code, alone) = asked_block(note, (content or {}).get("block")), asked_code(note)
+    if want is None and code is None:
+        return out
+    rc = run_config.require(state)
+    if want == "plain":
+        rest = {**content, "block": None, "entries": [], "rejected": [], "gaps": []}
+        out["content"] = {**rest, "asked": note} if code is not None else rest if content.get("samples") else None
+    elif PLAN in rc.engines.roles:
+        out["content"] = {**(content or {}), "asked": note}
+        if want is None and alone:
+            return {**asked, "content": out["content"]}
+    else:                                           # a run whose engines snapshot predates the step
+        out["errors"] = [f"[r{_round(state)}] format: skipped — this run's engines snapshot has no {PLAN} binding"]
+        return out
+    if want:
+        criteria = rc.compose.criteria if TEMPLATES.get(want, {}).get("block") in ("table", "scorecard") else []
+        applied = {k: v for k, v in rc.overrides_applied.items() if k != "compose.criteria" or criteria}
+        out["run_config"] = rc.model_copy(update={
+            "compose": rc.compose.model_copy(update={"format": want, "criteria": criteria}),
+            "overrides_applied": {**applied, "compose.format": want}}).model_dump()
     return out
+
+
+def route_after_revise_prep(state: ArgusState) -> str:
+    return "content" if (state.get("content") or {}).get("asked") else "compose"
 
 
 def extend_prep_node(state: ArgusState) -> dict:

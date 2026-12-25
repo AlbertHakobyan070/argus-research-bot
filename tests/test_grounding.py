@@ -19,6 +19,7 @@ from argus.graph.grounding import (
     check_grounding,
     grounding_banner,
     grounding_warning_prompt,
+    namer,
     normalise,
 )
 
@@ -69,6 +70,17 @@ def test_a_possessive_s_is_dropped_on_both_sides(tmp_path):
     docs = ["Bitcoin's price could reach new highs.", "Bitcoin’s price and ETF flows."]
     r = check_grounding(_state(tmp_path, ["Bitcoin price"], docs))
     assert (r.mention_count, r.grounded) == (2, True)
+
+
+def test_the_names_in_a_text_are_whole_tokens_the_longer_name_first():
+    named = namer(["Adam", "AdamW", "GPT-4", "GPT-4o", "Kafka", "Kafka Streams", "C", "C++", "C#", ""])
+    assert named("AdamW decouples weight decay") == {"AdamW"}
+    assert named("Adam's bias correction") == {"Adam"}
+    assert named("GPT-4o costs less than gpt 4; GPT-4.5 is not listed") == {"GPT-4o", "GPT-4"}
+    assert named("Kafka Streams joins tables") == {"Kafka Streams"}
+    assert named("KafkaStreams runs beside Kafka") == {"Kafka Streams", "Kafka"}
+    assert named("C++17 has modules, C# has assemblies") == {"C++", "C#"}, "the sign is part of the name"
+    assert named("nothing of the kind") == frozenset() == namer([])("Adam")
 
 
 def test_a_phrase_spelled_without_its_spaces_matches_whole_tokens(tmp_path):
@@ -151,6 +163,21 @@ def test_banner_non_empty_with_counts_when_not_grounded():
     out = grounding_banner(r)
     assert "Limited direct evidence" in out
     assert "0" in out and "2" in out
+
+
+def test_the_warning_is_about_the_things_the_sources_leave_out(tmp_path):
+    """Of three things compared the sources name two: the report is thin on the third, not on its topic."""
+    state = _state(tmp_path, ["nim", "c++", "micropython"], ["Nim and C++ side by side"] * 4 + ["MicroPython"])
+    r = check_grounding({**state, "user_request": "Nim vs C++ vs MicroPython"})
+    assert (r.grounded, r.thin) == (False, ["MicroPython"])
+    banner = " ".join(grounding_banner(r).replace("\n> ", " ").split())
+    assert "Limited direct evidence" in banner and "fewer than 2 of 5 credible sources mention MicroPython." in banner
+    assert "this topic" not in banner and "C++" not in banner
+    prompt = grounding_warning_prompt(r, "Nim vs C++ vs MicroPython")
+    assert "About MicroPython you MUST be strictly conservative" in prompt and "thin on this topic" not in prompt
+
+    r = check_grounding(_state(tmp_path, ["Nim", "Zig"], ["Rust"] * 4))
+    assert r.thin == ["Nim", "Zig"] and "this topic" in grounding_banner(r), "nothing the user asked about: the topic is thin"
 
 
 def test_default_threshold_constant_matches_documented():

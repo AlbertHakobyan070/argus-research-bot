@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -50,10 +51,13 @@ _MIN_RELEVANCE = 3
 # between two digits, so "5.2" stays one token ("GLM 5" never matches "GLM 5.2").
 _SEPARATORS = re.compile(r"(?!(?<=\d)\.(?=\d))[\W_]")
 _POSSESSIVE = re.compile(r"(?<=\w)['’]s\b")          # "Bitcoin's price" → "bitcoin price"
+_SIGNED = re.compile(r"(?<=\w)(\+\+|#)")              # C++ and C# are names of their own, not "c"
 
 
 def normalise(text: str) -> str:
-    return " ".join(_SEPARATORS.sub(" ", _POSSESSIVE.sub("", (text or "").lower())).split())
+    text = _POSSESSIVE.sub("", (text or "").lower())
+    text = _SIGNED.sub(lambda m: "plusplus " if m.group(1) == "++" else "sharp ", text)
+    return " ".join(_SEPARATORS.sub(" ", text).split())
 
 
 def _phrase_pattern(phrase: str) -> re.Pattern:
@@ -61,6 +65,23 @@ def _phrase_pattern(phrase: str) -> re.Pattern:
     normalised text, its spaces optional: "crew ai" matches "crew ai" and
     "crewai", "crewai" matches both too; never part of a token."""
     return re.compile("(?<= )" + " ?".join(map(re.escape, phrase.replace(" ", ""))) + "(?= )")
+
+
+def namer(names: Iterable[str]) -> Callable[[str], frozenset[str]]:
+    """A function from a text to those of ``names`` it holds, as whole tokens ("Adam" is not in
+    "AdamW", "GPT-4" not in "GPT-4.5"), a longer name before one inside it ("Kafka Streams" is no
+    mention of "Kafka")."""
+    patterns = [(name, _phrase_pattern(key)) for key, name in
+                sorted(((normalise(n), n) for n in dict.fromkeys(names)), key=lambda p: -len(p[0])) if key]
+
+    def named(text: str) -> frozenset[str]:
+        rest, found = f" {normalise(text)} ", set()
+        for name, pattern in patterns:
+            rest, k = pattern.subn("", rest)
+            if k:
+                found.add(name)
+        return frozenset(found)
+    return named
 
 
 # compose checks grounding once per section: each document is read and
@@ -91,6 +112,7 @@ class GroundingResult:
     n_credible: int
     threshold: int
     sample_evidence_titles: list = field(default_factory=list)
+    thin: list = field(default_factory=list)     # the entities below the threshold, spelled as in the request
 
     def __repr__(self):
         return (
@@ -111,8 +133,8 @@ def check_grounding(state, threshold=DEFAULT_GROUNDING_THRESHOLD):
     ``mention_count`` is the count of the least-supported entity. No
     entities → nothing to check → grounded.
     """
-    entities = [p for p in (normalise(e) for e in ((state.get("brief") or {}).get("entities") or [])) if p]
-    entities = list(dict.fromkeys(entities))
+    given = {p: e for e in (state.get("brief") or {}).get("entities") or [] if (p := normalise(e))}
+    entities = list(given)
     if not entities:
         return GroundingResult(grounded=True, entity_tokens=[], mention_count=0,
                                n_credible=0, threshold=threshold)
@@ -138,7 +160,18 @@ def check_grounding(state, threshold=DEFAULT_GROUNDING_THRESHOLD):
         grounded=mention_count >= threshold, entity_tokens=entities,
         mention_count=mention_count, n_credible=len(credible),
         threshold=threshold, sample_evidence_titles=samples,
+        thin=[_as_written(given[e], state.get("user_request") or "") for e in entities if counts[e] < threshold],
     )
+
+
+def _as_written(name: str, request: str) -> str:
+    m = re.search(rf"(?<!\w){re.escape(name)}(?!\w)", request, re.I)       # the brief keeps its names in lower case
+    return m[0] if m else name
+
+
+def _left_out(result) -> str:
+    """The things the sources say too little of, when they do name the others."""
+    return ", ".join(result.thin) if len(result.thin) < len(result.entity_tokens) else ""
 
 
 def grounding_warning_prompt(result, user_request):
@@ -147,19 +180,20 @@ def grounding_warning_prompt(result, user_request):
     """
     if result.grounded:
         return ""
+    left_out = _left_out(result)
     lines = [
         "",
         "",
         "=== GROUNDING WARNING ===",
         f"The user asked about: {user_request!r}",
         f"Entities looked for: {result.entity_tokens!r}",
-        (
+        f"Fewer than {result.threshold} of {result.n_credible} credible fetched sources mention {left_out}." if left_out else (
             f"Only {result.mention_count} of {result.n_credible} credible "
             "fetched sources mention the entity directly (threshold: "
             f"{result.threshold}). The web is thin on this topic."
         ),
         "",
-        "You MUST be strictly conservative:",
+        f"{f'About {left_out} you' if left_out else 'You'} MUST be strictly conservative:",
         "- State 'insufficient direct evidence' rather than bridging gaps.",
         "- Do NOT invent numbers, model sizes, dates, or paper authors.",
         "- If you must mention specifics, mark them as speculative.",
@@ -176,6 +210,12 @@ def grounding_banner(result):
     """
     if result.grounded:
         return ""
+    if left_out := _left_out(result):
+        return (
+            f"> WARNING: **Limited direct evidence:** fewer than {result.threshold} of {result.n_credible}" + chr(10)
+            + f"> credible sources mention {left_out}. Treat claims about it as" + chr(10)
+            + "> conservative hypotheses." + chr(10) + chr(10)
+        )
     return (
         "> WARNING: **Limited direct evidence:** only" + chr(10)
         + f"> {result.mention_count} of {result.n_credible} credible sources" + chr(10)

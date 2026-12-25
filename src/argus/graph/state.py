@@ -86,6 +86,10 @@ class ResearchBrief(BaseModel):
     recency_hint: str | None = None
     is_academic_topic: bool = False
     entities: list[str] = Field(default_factory=list)
+    # report formats (docs/superpowers/specs/2026-12-25-report-formats-design.md); empty without a block
+    options: list[str] = Field(default_factory=list)     # what is compared, weighed or judged, spelled as in the request
+    criteria: list[str] = Field(default_factory=list)    # what it is judged by
+    worded: str = ""         # the archetype the user's words ask for ("" for none): the content step keeps to it
 
 
 class EvidenceClaim(BaseModel):
@@ -235,6 +239,7 @@ class ArgusState(TypedDict, total=False):
     queries: list[dict]             # planned search queries (scout + waves)
     evidence: list[dict]            # EvidenceNote.model_dump() list
     coverage: dict                  # {sub_q_idx(str): strength int}
+    content: dict | None            # graph/content.py: the format, its options, criteria and checked entries
     outline: dict | None            # {"sections": [OutlineSection...], "changed_sections": [str]}
     sections: list[dict]            # [{"title", "md", "note_ids"}] composed sections
     panel_verdict: dict | None      # PanelVerdict.model_dump()

@@ -200,6 +200,16 @@ def test_a_section_emptied_by_the_cuts_is_dropped(monkeypatch, tmp_path):
     assert "## Lonely" not in md and "## Mechanism" in md
 
 
+def test_the_report_names_the_users_sections_it_has_not(monkeypatch, tmp_path):
+    """Said of the report as it is: a section that found its evidence in a later pass is no longer missing."""
+    own = {"compose.analyst": False, "compose.format": "howto", "compose.sections": ["Mechanism", "Usage", "Price"]}
+    out, md, *_ = _report(monkeypatch, tmp_path, _state(run_config=make_run_config("medium", **own)))
+    note = "[r1] format: no section of its own, for lack of evidence or text: Price"
+    assert note in out["errors"] and f"- {note}" in md.split("## Degradation notes")[1]
+    whole, *_ = _report(monkeypatch, tmp_path / "whole", _state(run_config=make_run_config("medium", **{**own, "compose.sections": ["Usage"]})))
+    assert not [e for e in whole.get("errors", []) if "no section of its own" in e]
+
+
 def test_the_tldr_is_built_after_the_cuts_from_the_first_kept_finding_of_each_section(monkeypatch, tmp_path):
     out, md, _, evidence, _ = _report(monkeypatch, tmp_path, _state())
     tldr = ("## TL;DR\n\n_TL;DR — compiled from the report's own cited, judged findings_\n\n"
@@ -406,10 +416,10 @@ _spec.loader.exec_module(live_check)
 
 def test_a_finding_stated_in_a_cut_sentence_is_cut_everywhere(monkeypatch, tmp_path):     # reviewer B's P4
     s = "Model A has 70B parameters and was released in May [1]."
-    state = _state(sections=[{"title": "Mechanism", "md": f"{s} It is open weights [2].", "note_ids": [1, 2]}],
+    state = _state(sections=[{"title": "Mechanism", "md": f"{s} Model B is open weights [2].", "note_ids": [1, 2]}],
                    findings=[_f("f0", "Mechanism", s, [1], claim="Model A has 70B parameters"),
                              _f("f1", "Mechanism", s, [1], claim="Model A came out in May"),
-                             _f("f2", "Mechanism", "It is open weights [2].", [2])],
+                             _f("f2", "Mechanism", "Model B is open weights [2].", [2])],
                    panel_verdict={"verdict": "pass", "flagged_finding_ids": ["f0"], "judged": 3, "total": 3,
                                   "judge_verdicts": {"grounding": "revise", "flag_reasons": {"f0": "no such size"}}})
     out, md, meta, evidence, run = _report(monkeypatch, tmp_path, state)

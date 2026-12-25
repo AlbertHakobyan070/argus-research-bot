@@ -18,6 +18,7 @@ from html.parser import HTMLParser
 
 import markdown
 
+from .. import diagram
 from ..formulas import Formula, autoformat, mask, unmask
 from ..graph.assemble import CITE_RE
 
@@ -114,10 +115,16 @@ def _put(out: str, found: list[Formula]) -> str:
     return _BESIDE.sub(lambda m: f'<span class="tex-nb">{m[0]}</span>' if m[1] or m[2] else m[0], out)
 
 
+def _drawn(block: re.Match) -> str:
+    ours = diagram.parse(html.unescape(block[1]))
+    return diagram.svg(*ours) if ours else block[0]
+
+
 def render_report(md_text: str) -> str:
     masked, found = mask(autoformat(md_text))
     out = sanitise(markdown.markdown(masked, extensions=["tables", "fenced_code", "sane_lists"]))
-    return _EQUATION.sub(r'<p class="eq">\1<span>\2</span></p>', _put(out, found))
+    out = _EQUATION.sub(r'<p class="eq">\1<span>\2</span></p>', _put(out, found))
+    return re.sub(r"<pre><code>(flowchart .*?)</code></pre>", _drawn, out, flags=re.S)
 
 
 def with_formulas(text: str) -> str | None:

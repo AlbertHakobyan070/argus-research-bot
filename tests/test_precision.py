@@ -17,7 +17,7 @@ from argus import config as config_mod
 from argus.graph import nodes as nodes_mod
 from argus.graph.panel import panel_node
 from argus.graph.precision import scan
-from helpers import fake_llm, make_run_config
+from helpers import fake_llm, judge_reply, make_run_config
 
 
 def test_scan_finds_uncited_sentences_with_numbers_amounts_or_dates():
@@ -107,7 +107,7 @@ def test_precision_off_means_no_appendix(monkeypatch, tmp_path):
 
 
 def test_the_panel_records_uncited_specifics(monkeypatch):
-    seen = fake_llm(monkeypatch, lambda system, human: '{"flagged": [], "notes": []}')
+    seen = fake_llm(monkeypatch, lambda system, human: judge_reply(human))
     out = panel_node(_state(run_config=make_run_config("medium", **{"panel.coverage": False})))
     assert out["panel_verdict"]["uncited_specifics"] == ["X shipped in 2024 to 3 regions."]
     assert len(seen) == 1, "one grounding batch, no precision LLM call"

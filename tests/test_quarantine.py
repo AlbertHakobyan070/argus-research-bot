@@ -14,12 +14,14 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 from difflib import SequenceMatcher
+from time import perf_counter
 
 import pytest
 
 from argus import quarantine
 from argus.graph import compose as compose_mod
 from argus.graph import research
+from argus.graph.grounding import namer
 from argus.graph.report_builder_helpers import build_tldr
 from argus.quarantine import (apply_cuts, cut, locate, render_cut_appendix, render_unlocated_appendix,
                               sentences, strip_unknown_ids)
@@ -29,6 +31,15 @@ def test_sentences_end_at_a_terminator_before_a_capital_a_digit_or_markup():
     md = "One is here. Two follows! 3 starts with a digit? **Bold** opens the next. last one"
     assert sentences(md) == ["One is here.", "Two follows!", "3 starts with a digit?",
                              "**Bold** opens the next. last one"]
+
+
+@pytest.mark.parametrize("sentence", ["The broker sends data, e.g. to the consumer.", "Yes."])
+def test_a_page_of_one_paragraph_is_split_in_a_moment(sentence):
+    """A diagram's sentences are looked for on whole pages."""
+    count = 60_000 // (len(sentence) + 1)
+    started = perf_counter()
+    assert len(sentences(" ".join([sentence] * count))) == count
+    assert perf_counter() - started < 1
 
 
 def test_trailing_citation_markers_stay_with_their_sentence():
@@ -118,10 +129,56 @@ def test_a_finding_stated_in_a_cut_sentence_is_cut_too():                       
     s = "Model A has 70B parameters and was released in May [1]."
     findings, mds, rows, _ = apply_cuts([_f("f1", s, [1], claim="Model A has 70B parameters"),
                                          _f("f2", s, [1], claim="Model A came out in May"),
-                                         _f("f3", "It is open weights [2].", [2])],
-                                        {"S": f"{s} It is open weights [2]."}, {"f1": "no such size"}, 3)
-    assert [f["status"] for f in findings] == ["cut", "cut", "kept"] and mds["S"] == "It is open weights [2]."
+                                         _f("f3", "Model B is open weights [2].", [2])],
+                                        {"S": f"{s} Model B is open weights [2]."}, {"f1": "no such size"}, 3)
+    assert [f["status"] for f in findings] == ["cut", "cut", "kept"] and mds["S"] == "Model B is open weights [2]."
     assert rows == [{"section": "S", "text": s, "reason": "no such size; stated in a cut sentence (f1)"}]
+
+
+def test_a_sentence_that_leans_on_a_cut_one_goes_with_it():
+    lion, rule = "Lion is the fastest of all [2].", "Its update rule keeps one moment only [4]."
+    md = f"AdamW is the usual default [4]. {lion} {rule} This makes it cheap. Sophia estimates the Hessian [5]."
+    findings, mds, rows, _ = apply_cuts([_f("f1", lion, [2]), _f("f2", rule, [4]),
+                                         _f("f3", "Sophia estimates the Hessian [5].", [5])],
+                                        {"S": md}, {"f1": "not the fastest"}, 5)
+    assert mds["S"] == "AdamW is the usual default [4]. Sophia estimates the Hessian [5].", "one moment only: not AdamW"
+    assert [f["status"] for f in findings] == ["cut", "cut", "kept"]
+    assert rows == [{"section": "S", "text": lion, "reason": "not the fastest"},
+                    {"section": "S", "text": rule, "reason": "refers to a cut sentence (f1)"},
+                    {"section": "S", "text": "This makes it cheap.", "reason": "refers to a cut sentence (f1)"}]
+
+
+@pytest.mark.parametrize("after,stays", [
+    ("It scales out [3].", True),                      # "it" is Kafka, whose sentence stands
+    ("This made it the oldest of the three [3].", False),
+    ("This also makes it the oldest [3].", False),
+    ("These are early dates [3].", False),
+    ("This design is still in use [3].", True),        # says what it means
+    ("This process is slow [3].", True),
+    ("This Kubernetes cluster is old [3].", True), ("This HTTPS request needs a key [3].", True),      # a name, no verb
+    ("This speeds up reads [3].", False),
+    ("These results are old [3].", True),
+    ("That said, RabbitMQ is older [3].", True),
+    ("RabbitMQ is older [3]. It is written in Erlang [3].", True),
+    ("\n\nIt scales out [3].", True),                  # a paragraph of its own
+])
+def test_what_does_not_lean_on_the_cut_sentence_stays(after, stays):
+    cut_one = "It was born in 2009 [2]."
+    _, mds, _, _ = apply_cuts([_f("f1", cut_one, [2])], {"S": f"Kafka is a log [1]. {cut_one} {after}"}, {"f1": "2011"}, 3)
+    assert mds["S"].split() == ("Kafka is a log [1]. " + (after if stays else "")).split()
+
+
+@pytest.mark.parametrize("after,stays", [
+    ("It is possible to run RabbitMQ without a cluster [3].", True), ("It is also important to size RabbitMQ [3].", True),
+    ("It is not known whether RabbitMQ is older [3].", True), ("It is worth noting that RabbitMQ is older [3].", True),
+    ("It has been shown that RabbitMQ is faster [3].", True), ("It should be noted that RabbitMQ is older [3].", True),
+    ("It is essential to the project [3].", False), ("It is a system that scales [3].", False),
+    ("It is used to move logs [3].", False), ("It is likely to lose messages [3].", False), ("It is known for its speed [3].", False),
+])
+def test_an_it_that_stands_for_what_follows_leans_on_nothing(after, stays):
+    cut_one = "Kafka is the oldest broker [2]."
+    _, mds, _, _ = apply_cuts([_f("f1", cut_one, [2])], {"S": f"{cut_one} {after}"}, {"f1": "it is not"}, 3)
+    assert mds["S"] == (after if stays else "")
 
 
 def test_a_kept_near_duplicate_of_a_cut_finding_takes_the_stricter_verdict():
@@ -288,6 +345,40 @@ def test_a_claim_and_its_negation_are_never_twins():                            
     assert not quarantine.twins(a, b, [3], [3])
     assert not quarantine.twins("QISA doesn’t need 2.6x longer inference [1]", "QISA needs 2.6x longer inference [1]",
                                 [1], [1]), "the fold deletes the apostrophe: doesn’t → doesnt, a negator"
+
+# ---------------------------------------------------------------------------
+# Claims about different things (2026-12-25): in a comparison the same sentence is true of each option on its own
+# ---------------------------------------------------------------------------
+
+NAMED = namer(["kafka", "pulsar", "adamw", "lion", "gpt-4", "gpt-5"])
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Kafka guarantees ordering within a partition", "Pulsar guarantees ordering within a partition"),
+    ("AdamW decouples weight decay from the gradient update", "Lion decouples weight decay from the gradient update"),
+    ("GPT-4 reaches 91.2% on the 2024 test set", "GPT-5 reaches 91.2% on the 2024 test set"),
+])
+def test_the_same_claim_about_another_thing_is_no_twin(a, b):
+    assert quarantine.twins(a, b, [1], [1]), "without the names they pass for one claim"
+    assert not quarantine.twins(a, b, [1], [1], NAMED) and not quarantine.twins(b, a, [1], [1], NAMED)
+
+
+@pytest.mark.parametrize("b", ["Apache Kafka guarantees ordering within a partition",
+                               "Kafka, unlike Pulsar, guarantees ordering within a partition",
+                               "It guarantees ordering within a partition"])
+def test_a_restatement_that_adds_or_drops_a_name_is_still_a_twin(b):
+    a = "Kafka guarantees ordering within a partition"
+    assert quarantine.twins(a, b, [1], [1], NAMED) and quarantine.twins(b, a, [1], [1], NAMED)
+
+
+def test_a_rejected_claim_about_one_option_leaves_the_others_claim():
+    kafka, pulsar = "Kafka guarantees ordering within a partition [1].", "Pulsar guarantees ordering within a partition [2]."
+    findings, mds, rows, _ = apply_cuts([_f("f1", kafka, [1]), _f("f2", pulsar, [2], section="T"),
+                                         _f("f3", "Apache " + kafka, [1], section="T")],
+                                        {"S": kafka, "T": f"{pulsar} Apache {kafka}"}, {"f1": "not in the quote"}, 3, NAMED)
+    assert [f["status"] for f in findings] == ["cut", "kept", "cut"], "the restatement goes, the other option stays"
+    assert mds == {"S": "", "T": pulsar}
+
 
 # ---------------------------------------------------------------------------
 # Fix round 4: the negation guard on rule (i) only; a hyphenated range read as both its bounds (spec R1 at c9804ad)

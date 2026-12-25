@@ -11,12 +11,15 @@
                                      · event bus → progress card / console
                                           │
                                           ▼
-   intake → brief → scout ══╣ PLAN GATE ╠══ research → outline → compose → analyst → panel
+   intake → brief → scout ══╣ PLAN GATE ╠══ research → content → outline → compose → analyst → panel
+   content → research       (once: a search for the empty places of the table, then content again)
    panel → research         (a coverage gap: a targeted, bounded gap wave, then outline in extend mode)
    panel → compose          (a targeted, bounded rewrite of the weak sections)
    panel → report_builder ══╣ REPORT GATE ╠══ deliver → end
                                                      | Extend → extend_prep → research
                                                      | Revise → revise_prep → compose
+                                                     |   (about the table or the code: → content → compose;
+                                                     |    about the code alone: → content → report_builder)
    quick path (/ask):  intake → quick_answer → deliver
 ```
 
@@ -34,11 +37,12 @@ the run.
 | `scout` | one live discovery wave per sub-question across the search providers; decides the recency window |
 | **PLAN GATE** | Approve / Edit / Cancel over the real found sources, with length, depth, engines-profile and recency knobs |
 | `research` | waves of rerank → fetch (an SSRF-guarded native fetcher, Exa text, optional intel-stack rungs) → digest (an LLM reads each document into claims with verbatim-checked quotes) under one spend ledger; gap waves and Extend passes are targeted and budgeted |
+| `content` | what the report shows besides prose, settled on the evidence: its format, the options and criteria (or the parts of a diagram) of the block under "At a glance", which answers are steps or bullets, whether code is needed. Each entry of the block names numbered evidence lines, is checked by code, then judged; places left empty are searched for once more |
 | `outline` | sections with allocated evidence notes, shaped by the archetype; an Extend keeps the titles |
 | `compose` | parallel section writers over their own notes (plain markdown), then finding extraction per section |
 | `analyst` | takeaways with confidence labels, disagreements and scenarios, from the findings; for a question that asks for numbers, worked calculations — the model proposes formulas, the code checks each input against the finding it cites (or takes it as a labelled assumption) and evaluates them |
-| `panel` | batched grounding judge (every finding judged against its cited quotes), coverage review, deterministic precision scan; routes to a gap wave, a targeted rewrite or the report |
-| `report_builder` | cuts rejected claims, compiles the TL;DR from kept findings, banners and degradation notes, Sources, PDF, `metadata.json`, `evidence.json` |
+| `panel` | batched grounding judge (every finding gets a verdict of its own against its cited quotes; it sees every source its sentence cites, and the claim behind each number in it; a rejected finding is judged once more, and only what both looks reject is cut), coverage review, deterministic precision scan; routes to a gap wave, a targeted rewrite or the report |
+| `report_builder` | cuts rejected claims, and entries of the block that say the same; draws the block and puts in the code samples; compiles the TL;DR from kept findings, banners and degradation notes, Sources, PDF, `metadata.json`, `evidence.json` |
 | **REPORT GATE** | Send / Extend / Revise / Cancel |
 | `deliver` | ends the run, or routes to Extend / Revise |
 
@@ -66,6 +70,35 @@ that v4 builds on.
 - A declared fallback is never silent: it is a `degrade:` / `skip:` line in
   the report's degradation notes and, past a threshold, a "⚠ Degraded run"
   banner.
+
+## Report formats
+
+A format is data, not a prompt: `graph/archetypes.py` holds for each its sections
+and the block it opens with, `report_formats.py` the names a user may give and the
+formats they keep. The user's choice (`compose.format`) wins over the words of the
+question, those over the brief's archetype, and that over the content step, which
+may change the format only while nobody has chosen one.
+
+- `graph/content.py` never lets a model write a table. A model names numbered
+  evidence lines and words a short value; code checks that the lines are about that
+  option and that every number stands in them, and the grounding judge reads each
+  entry. What fails is asked for once more, then left empty. No failure here ends a
+  run: the block steps down, a `format:` line in the report says why, and only an
+  exhausted quota pauses the run, as everywhere.
+- `graph/glance.py` draws what is left, last of all, after the panel's cuts: a
+  table no wider than a phone shows, or lists, or nothing.
+- `diagram.py` is the block for "how do the parts work together": numbered arrows
+  between the parts of a system, written as a `mermaid` flowchart and drawn from
+  it again in the PDF and the console. An arrow rests on a sentence that names
+  both its ends; the saved pages are read once more for such sentences.
+- `graph/samples.py` finds the blocks of code on the pages read, which the fetcher
+  keeps line by line. A model names one and its lines by number; the lines are
+  copied when they are whole statements.
+
+What code guarantees for an entry: a known source, a quote that is on its page,
+only numbers from there, and a visible gap where nothing was found. What it cannot
+guarantee: that a source is right, or that the sources found speak for both sides
+fairly.
 
 ## Formulas
 

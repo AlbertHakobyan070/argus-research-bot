@@ -19,7 +19,7 @@ from argus.config import get_settings
 from argus.graph import build_graph
 from argus.graph.nodes import _parse_json_obj
 
-from helpers import fake_llm, make_run_config
+from helpers import fake_llm, judge_reply, make_run_config
 
 
 def test_parse_json_obj_rejects_empty():
@@ -76,11 +76,10 @@ def test_panel_reflexion_revise_then_pass(monkeypatch, tmp_path):
                     '"source_ids": [1], "confidence": "high"}]}')
         if "grounding auditor" in system:
             judge_calls["grounding"] += 1
-            if judge_calls["grounding"] == 1:
+            if compose_calls["write"] == 1:                  # both looks at the first draft
                 ids = [line.split("]")[0][1:] for line in human.splitlines() if line.startswith("[f")]
-                return json.dumps({"flagged": [{"id": i, "reason": "no quote"} for i in ids],
-                                   "notes": ["quote the supporting evidence directly"]})
-            return '{"flagged": [], "notes": []}'
+                return judge_reply(human, ids, "no quote", ["quote the supporting evidence directly"])
+            return judge_reply(human)
         if "ANALYSIS part" in system:
             compose_calls["analyst"] += 1
             return "### Key takeaways\n\n- X is true [1]\n"
@@ -160,7 +159,7 @@ def test_panel_reflexion_revise_then_pass(monkeypatch, tmp_path):
     assert tuple(snap.next) == ("deliver",), snap.next
 
     # The panel loop ran: a rewrite, then a pass.
-    assert judge_calls["grounding"] == 2, judge_calls
+    assert judge_calls["grounding"] == 3, judge_calls
     assert compose_calls == {"write": 2, "analyst": 2}, compose_calls
     final = snap.values
     assert (final.get("review_verdict") or {}).get("verdict") == "pass"

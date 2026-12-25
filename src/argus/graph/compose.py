@@ -49,6 +49,7 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
+from itertools import dropwhile, groupby
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
@@ -56,9 +57,11 @@ from langgraph.runtime import Runtime
 from .. import llm, quarantine
 from ..formulas import autoformat, clip
 from . import run_config
+from .archetypes import TEMPLATES
 from .assemble import (ANALYSIS_SECTION, CITE_RE, assemble_draft, normalize_cite_markers, strip_duplicate_heading,
-                       strip_fences, strip_footnote_definitions)
-from .grounding import check_grounding, grounding_warning_prompt
+                       strip_drawings, strip_fences, strip_footnote_definitions, tables_as_lists, _code_lines)
+from .glance import HEADING, shown
+from .grounding import check_grounding, grounding_warning_prompt, namer
 from .jsonx import parse_json_obj
 from .outline import (OUTLINE_SYSTEM, _allocate, _ints, _keep_known, _merge_into, _merge_repeated,  # noqa: F401
                       _title_key, default_outline, outline_node, usable_notes)  # (re-export: moved to outline.py)
@@ -75,6 +78,7 @@ _DUP_RATIO = 0.85               # = bench.metrics.cross_section_duplicate_ratio'
 WRITER_NOTES_CHARS = 24_000     # chars of notes per writer prompt (spec §3 WP-C)
 WRITER_FORMULA_CHARS = 4_000    # and of their formulas on top of that
 EVIDENCE_ANALYSIS = "Evidence analysis"     # an outline section titled "Analysis" (a reserved title, §2.8)
+_FORMS = {"bullets": " (answer as a bulleted list)", "steps": " (answer as numbered steps)"}   # content.py's plan
 
 
 # ---------------------------------------------------------------------------
@@ -91,14 +95,17 @@ Rules:
 3. Every number, date, and name must come from a claim/quote in the
    evidence.
 4. Where sources conflict, present both sides with their citations.
-5. Write tight, information-dense prose. ### sub-headings allowed.
+5. Write tight, information-dense prose. ### sub-headings and lists are
+   allowed, tables and drawings are not, even if the topic asks for one:
+   the program draws what the evidence holds.
 6. Show a formula the section rests on (a definition, an objective, an
    estimator, a bound) instead of describing it: from the notes, in LaTeX,
    $…$ inside a sentence or $$…$$ on a line of its own for a main one,
    cited like any claim, its symbols explained. Where a note gives the
    formula, never write only that there is one ("has a closed form").
-   A symbol in a sentence is LaTeX too: $q_\\phi(z|x)$, not q_φ(z|x). No
-   \\tag, no \\label, and never a formula the notes do not give.
+   A symbol in a sentence is LaTeX too, never Unicode letters and
+   subscripts. No \\tag, no \\label, and never a formula the notes do not
+   give.
 7. Output RAW MARKDOWN for the section BODY ONLY. Do NOT start with a
    heading, title, or bolded restatement of the section name — it is
    rendered separately; begin directly with the first sentence of
@@ -116,12 +123,14 @@ Rules:
    evidence note. Every number/date/name must come from the evidence.
 3. Write the findings as short paragraphs or a numbered list, each point
    1-2 sentences with its citations. No headings (added automatically), no
-   summary paragraph, no Sources section (added automatically).
+   tables and no drawings, even if the question asks for one (the program
+   draws what the evidence holds), no summary paragraph, no Sources
+   section (added automatically).
 4. Show a formula the answer rests on instead of describing it or saying
    that there is one: from the notes, in LaTeX, $…$ inside a sentence or
    $$…$$ on a line of its own, cited like any claim, its symbols explained,
-   in LaTeX too ($q_\\phi(z|x)$, not q_φ(z|x)). Never one the notes do not
-   give.
+   in LaTeX too, never in Unicode letters and subscripts. Never one the
+   notes do not give.
 5. Output RAW MARKDOWN only — no JSON, no code fences.
 """
 
@@ -212,7 +221,10 @@ def _budget_lines(rnd: int, title: str, left_out: str) -> list[str]:
 
 def _cut_lines(rnd: int, title: str, res: llm.LLMResult) -> list[str]:
     cut = res.record.finish_reason == "length"                 # still, after the second call llm.complete makes for it
-    return [f'[r{rnd}] compose: section "{title}" — written from a reply cut off at the token limit'] if cut else []
+    lines = [f'[r{rnd}] compose: section "{title}" — written from a reply cut off at the token limit'] if cut else []
+    if strip_drawings(text := strip_fences(res.text)) != text:
+        lines.append(f'[r{rnd}] compose: section "{title}" — a drawing by the writer left out: nothing stands behind its arrows')
+    return lines
 
 
 def _footnote_lines(rnd: int, title: str, ids: list[int]) -> list[str]:
@@ -371,14 +383,76 @@ class _Ctx:
         self.n_sections = n_sections
         self.rnd = _round(state)
         self.grounding_warn = grounding_warning_prompt(check_grounding(state), state.get("user_request") or "")
+        self.block = block = shown(state.get("content"))
+        self.shown = (f"\n\nSHOWN ABOVE YOUR TEXT, under \"{HEADING}\" (the reader has read it: do not repeat it, "
+                      f"explain it, say what it rests on and where it does not hold, never write that the evidence lacks "
+                      f"what it states"
+                      + ("; what the revision notes ask of a table or a diagram is done there, write none" if revision_notes else "")
+                      + f"):\n{block}" if block else "")
+        if copied := (state.get("content") or {}).get("samples"):
+            ids = dict.fromkeys(f"[{s['source_id']}]" for s in copied)
+            self.shown += (f"\n\nBelow your text the program puts code from {' and '.join(ids)}: write no code yourself, and "
+                           "never that the evidence has none.")
+        self._forms = (state.get("content") or {}).get("forms") or {}
+
+    def ask(self, k: int) -> str:
+        """Sub-question ``k`` with the form its answer should take."""
+        return f"- {self.brief.sub_questions[k].q}{_FORMS.get(self._forms.get(str(k)), '')}"
 
 
-def _body(reply: str, title: str = "") -> tuple[str, list[int]]:
-    """A writer's reply after its clean-up — without a fence around it, a repeated ``title`` and footnote definitions —
-    and the definitions' ids. A cut-off reply and the second one are weighed after it, too."""
-    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(
-        strip_duplicate_heading(strip_fences(reply), title))))
-    return md.strip(), defs
+_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+
+
+def _uncopied(md: str, above: str) -> str:
+    """``md`` without a copy of the whole block ``above`` it. A part of it stays, and so does a list that the writer goes
+    on with: the labels in it are those of the writer's own points, too."""
+    def words(line: str) -> str:
+        return " ".join(re.findall(r"\w+", CITE_RE.sub("", _ITEM.sub("", line)).lower())) or line.strip()   # or a fence
+
+    block = above.split("\n")
+    said = {words(line) for line in ("", HEADING, *block)}
+    entries = {words(line) for line in block if CITE_RE.search(line)}
+    out: list[str] = []
+    for own, lines in groupby([*md.split("\n"), ""], key=lambda line: words(line) not in said):
+        run = list(lines)
+        after = next((i for i in range(len(run), 0, -1) if words(run[i - 1]) in entries), 0)      # the last entry's
+        whole = entries <= {words(line) for line in run} and after < len(run)
+        out += ["", *dropwhile(lambda line: not line.strip(), run[after:])] if whole and not own else run
+    return "\n".join(out).strip()
+
+
+def _body(reply: str, title: str = "", above: str = "") -> tuple[str, list[int]]:
+    """A writer's reply after its clean-up — without a fence around it, a repeated ``title`` and footnote definitions,
+    a table as a list, no drawing, no copy of the block ``above`` it, no loop (a small model can fall into one) — and
+    the definitions' ids. A cut-off reply and the second one are weighed after it, too."""
+    md, defs = strip_footnote_definitions(tables_as_lists(normalize_cite_markers(autoformat(
+        strip_duplicate_heading(strip_drawings(strip_fences(reply)), title)))))
+    if above:
+        md = _uncopied(md, _body(above)[0])                     # its tables are lists by now, as the copy's are
+    head, said = "", []                                         # the sentences, each with the heading it stands under
+    for b in quarantine._blocks(md := md.strip()):
+        head = b.lines[0] if b.kind == "heading" else head
+        said += [(head, s) for s in b.sentences]
+    if 2 * len(set(said)) <= len(said):                         # at least half of it is there a second time
+        md = quarantine.cut(md, [i for i, s in enumerate(said) if s in said[:i]])
+    return md, defs
+
+
+# How a whole sentence ends; a citation or a formula ends one that has no full stop.
+_ENDS = re.compile(r"(?:[.!?…。！？։]|\[\d{1,3}\]|(?<=\S)\$)[\"'”’»)*_`]*\Z")
+
+
+def _whole(md: str, res: llm.LLMResult) -> str:
+    """The text of a cut-off reply without the code, the sentence or the heading that the token limit broke off; of any other, ``md``."""
+    if res.record.finish_reason != "length":
+        return md
+    lines = md.split("\n")
+    while _code_lines([*lines, ""])[-1]:                        # in a block still open: it would go on through the report
+        lines.pop()
+    said = quarantine.sentences(md := "\n".join(lines).rstrip() or md)
+    if said and md.endswith(said[-1]) and not _ENDS.search(said[-1]):
+        md = quarantine.cut(md, [len(said) - 1]) or md
+    return re.sub(r"(?:\n+#{1,6} [^\n]*)+\Z", "", md)
 
 
 def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
@@ -386,8 +460,7 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
     """One ``compose.section`` write: ``(md | None, records, error lines, notes on the text)``."""
     mode = get_mode(ctx.rc.length)
     title = section.title
-    covered = "\n".join(f"- {ctx.brief.sub_questions[i].q}" for i in section.sub_qs
-                        if i < len(ctx.brief.sub_questions))
+    covered = "\n".join(ctx.ask(i) for i in section.sub_qs if i < len(ctx.brief.sub_questions))
     notes, left_out = _notes_within(ctx.notes, note_ids, pinned=ctx.pinned)
     lines = _budget_lines(ctx.rnd, title, left_out)
     human = (
@@ -396,13 +469,13 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
         f"Focus: {section.focus or '(general)'}\n"
         f"Sub-questions to answer here:\n{covered or '- (general coverage)'}\n"
         f"Target: ~{max(400, mode.target_chars_max // max(1, ctx.n_sections))} chars."
-        f"{_revision_block(ctx.revision_notes)}\n\n"
+        f"{_revision_block(ctx.revision_notes)}{ctx.shown}\n\n"
         f"EVIDENCE NOTES:\n{notes}\n\n"
         "Write the section body markdown now."
     )
 
     def chars(reply: str) -> int:                               # none for a reply too short to be the section
-        n = len(_body(reply, title)[0])
+        n = len(_body(reply, title, ctx.block)[0])
         return n if n >= _MIN_CHARS else 0
 
     try:
@@ -414,12 +487,12 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
     except llm.EngineSkipped as e:
         logger.warning("compose.section skipped for %r (%s)", title, e)
         return None, [a.model_dump() for a in e.attempts], [*lines, f"[r{ctx.rnd}] skip: compose.section {title} ({e})"], []
-    md, defs = _body(res.text, title)
+    md, defs = _body(res.text, title, ctx.block)
     if len(md) < _MIN_CHARS:
         res.record.ok, res.record.error = False, "empty reply"
         lines.append(f"[r{ctx.rnd}] skip: compose.section {title} (empty reply)")
         return None, [r.model_dump() for r in res.records], lines, []
-    return (md, [r.model_dump() for r in res.records], lines,
+    return (_whole(md, res), [r.model_dump() for r in res.records], lines,
             [*_cut_lines(ctx.rnd, title, res), *_footnote_lines(ctx.rnd, title, defs)])
 
 
@@ -427,15 +500,15 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
 # The dedupe pass
 # ---------------------------------------------------------------------------
 
-def _dedupe(order: list[str], mds: dict[str, str], found: dict[str, list[dict]], written: set[str]
-            ) -> list[str]:
+def _dedupe(order: list[str], mds: dict[str, str], found: dict[str, list[dict]], written: set[str],
+            named: quarantine.Namer) -> list[str]:
     """In place: a finding of a section written in this run whose claim
     nearly repeats (ratio ≥ 0.85) a finding of an earlier section, citing no
-    source that one does not, is cut from that section's md (its whole
-    sentences) and dropped — unless its sentences also state another finding
+    source that one does not and about no other of the run's names, is cut
+    from that section's md (its whole sentences) and dropped — unless its sentences also state another finding
     of that section, or cannot be located. The first occurrence wins; a reused
     section is never touched. Returns the written sections it emptied."""
-    seen: list[tuple[str, set[int]]] = []
+    seen: list[tuple[str, str, set[int]]] = []               # (claim, normalised, its sources)
     emptied: list[str] = []
     for title in order:
         mine = found.get(title) or []
@@ -444,7 +517,8 @@ def _dedupe(order: list[str], mds: dict[str, str], found: dict[str, list[dict]],
             # ponytail: every claim against every earlier one through difflib, O(n²) over one
             # report's findings (tens to a few hundred); an index if reports grow far past that.
             dup = [any(set(f.get("source_ids") or []) <= ids
-                       and SequenceMatcher(None, claim, s, autojunk=False).ratio() >= _DUP_RATIO for s, ids in seen)
+                       and SequenceMatcher(None, claim, s, autojunk=False).ratio() >= _DUP_RATIO
+                       and not quarantine.differ(f["claim"], text, named) for text, s, ids in seen)
                    for f, claim in zip(mine, claims)]
             where = [quarantine.locate(f.get("sentence") or f["claim"], mds[title]) or [] for f in mine]
             keep_at = {i for k, idx in enumerate(where) if not dup[k] for i in idx}
@@ -454,7 +528,7 @@ def _dedupe(order: list[str], mds: dict[str, str], found: dict[str, list[dict]],
                 found[title] = [f for k, f in enumerate(mine) if k not in gone]
                 if not mds[title].strip():
                     emptied.append(title)
-        seen.extend((quarantine.claim_norm(f["claim"]), set(f.get("source_ids") or []))
+        seen.extend((f["claim"], quarantine.claim_norm(f["claim"]), set(f.get("source_ids") or []))
                     for f in found.get(title) or [])
     return emptied
 
@@ -524,7 +598,7 @@ def _json_object(text: str) -> bool:
 _JSON_FENCE = re.compile(r"```json[ \t\r]*\n", re.IGNORECASE)            # a leading ```json fence line
 
 
-def _flat_body(text: str) -> tuple[str, list[int]]:
+def _flat_body(text: str, above: str = "") -> tuple[str, list[int]]:
     """``compose.flat``'s validate hook: the reply as a body without its
     footnote definitions (and their ids), at least as long as a section's and
     no JSON object — bare, or behind a leading ```json fence line, closed or
@@ -535,7 +609,7 @@ def _flat_body(text: str) -> tuple[str, list[int]]:
         obj = re.sub(r"\n[ \t]*```[ \t]*\Z", "", obj[fence.end():]).strip()
     if obj.startswith("{") and _json_object(obj):
         raise ValueError("a JSON object is no report body")
-    md, defs = _body(text)
+    md, defs = _body(text, above=above)
     if len(md) < _MIN_CHARS:
         raise ValueError(f"a {len(md)}-char reply is no report body (at least {_MIN_CHARS})")
     return md, defs
@@ -553,16 +627,21 @@ def _flat(state, ctx: _Ctx, pv: dict, runtime: Runtime | None) -> dict:
         mode = get_mode(rc.length)
         system = (TLDR_SYSTEM if rc.length == "tldr" else FLAT_SYSTEM) + ctx.grounding_warn
         notes, left_out = _notes_within(ctx.notes, None, pinned=ctx.pinned)
+        forms = "\n".join(ask for k in range(len(ctx.brief.sub_questions)) if (ask := ctx.ask(k)).endswith(tuple(_FORMS.values())))
         human = (f"Question: {state.get('user_request')}\n"
-                 f"Target length: {mode.target_chars_min}-{mode.target_chars_max} chars."
-                 f"{_revision_block(ctx.revision_notes)}\n\n"
+                 f"Target length: {mode.target_chars_min}-{mode.target_chars_max} chars.\n"
+                 f"Emphasis: {TEMPLATES[ctx.brief.archetype]['flat']['body_emphasis']}."
+                 + (f"\nForm of the answers:\n{forms}" if forms else "") +
+                 f"{_revision_block(ctx.revision_notes)}{ctx.shown}\n\n"
                  f"EVIDENCE NOTES:\n{notes}\n\n"
                  "Write the markdown now.")
         res = llm.complete("compose.flat", [SystemMessage(content=system), HumanMessage(content=human)],
                            engines=rc.engines, temperature=mode.temperature, max_tokens=mode.max_tokens,
-                           validate=_flat_body, size=lambda reply: len(_body(reply)[0]))
+                           validate=lambda text: _flat_body(text, ctx.block),
+                           size=lambda reply: len(_body(reply, above=ctx.block)[0]))
         calls = [r.model_dump() for r in res.records]
         md, defs = res.parsed
+        md = _whole(md, res)
         section = {"title": "Report", "md": md, "note_ids": [int(n["source_id"]) for n in ctx.notes]}
         found, ecalls, eerrors, all_skipped = _extract_all(ctx, {"Report": md}, 1)
         calls.extend(ecalls)
@@ -716,7 +795,7 @@ def compose_node(state, runtime: Runtime | None = None) -> dict:
                               role="compose.findings_extract", attempts=_records(ecalls))
     emptied: list[str] = []
     if rc.compose.dedupe_pass:
-        emptied = _dedupe(order, mds, found, written)
+        emptied = _dedupe(order, mds, found, written, namer([*brief.entities, *brief.options]))
         for title in emptied:
             errors.append(f'[r{ctx.rnd}] compose: section "{title}" dropped — the dedupe pass cut every sentence '
                           "(each repeats an earlier section)")

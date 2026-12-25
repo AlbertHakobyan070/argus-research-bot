@@ -10,6 +10,26 @@ const tgAtLeast = (v) => Boolean(tg()?.isVersionAtLeast?.(v));
 export const LENGTHS = { tldr: "TL;DR", short: "Short", medium: "Medium", long: "Long", lecture: "Lecture" };
 export const RECENCY = { "": "Auto (the brief decides)", d: "Past day", w: "Past week", m: "Past month", y: "Past year", any: "Any date" };
 
+const isBase = (f) => f.name === "auto" || f.name === "plain";
+const FORMAT_GROUPS = [["", (f) => !f.own && isBase(f)], ["With a table or lists", (f) => !f.own && !isBase(f) && f.block],
+  ["Prose with sections", (f) => !f.own && !isBase(f) && !f.block], ["Yours", (f) => f.own]];
+
+/** The options of a report format select, in groups; `selected` is a format's name. */
+export function formatOptions(formats, selected) {
+  const option = (f) => `<option value="${esc(f.name)}"${f.name === selected ? " selected" : ""}>${esc(f.label)}</option>`;
+  return FORMAT_GROUPS.map(([label, of]) => [label, formats.filter(of).map(option).join("")]).filter(([, html]) => html)
+    .map(([label, html]) => (label ? `<optgroup label="${label}">${html}</optgroup>` : html)).join("");
+}
+
+export const parts = (text, by) => text.split(by).map((x) => x.trim()).filter(Boolean);
+
+/** What the API takes for the format `f` with the criteria and sections typed: its name, or its parts once they differ. */
+export function formatChoice(f, criteria, sections) {
+  const typed = { format: f.format, criteria: parts(criteria, ","), sections: parts(sections, "\n") };
+  const same = JSON.stringify(typed) === JSON.stringify({ format: f.format, criteria: f.criteria, sections: f.sections });
+  return same ? f.name : typed;
+}
+
 export function when(iso) {
   if (!iso) return "—";
   const d = new Date(iso);

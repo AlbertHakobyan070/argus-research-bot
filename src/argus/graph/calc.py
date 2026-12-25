@@ -91,22 +91,25 @@ def wants_numbers(request: str) -> bool:
     return bool(_ASKS.search(request or ""))
 
 
-def stated_numbers(text: str) -> list[float]:
-    """Every number ``text`` states, with its scale word or percentage applied —
-    and the bare number too ("30.3%" → 0.303 and 30.3; "952 million" → 9.52e8 and 952)."""
-    out: list[float] = []
+def number_readings(text: str) -> list[tuple[str, list[float]]]:
+    """Every number ``text`` states: as written, and its values — bare, and with the scale word or
+    percentage after it ("30.3%" → 30.3 and 0.303; "952 million" → 952 and 9.52e8)."""
+    out: list[tuple[str, list[float]]] = []
     for m in _NUMBER.finditer(text or ""):
         try:
             value = float(m.group(0).replace(",", ""))
         except ValueError:
             continue
-        out.append(value)
         after = _SCALE_AFTER.match(text, m.end())
-        if after and after.group(1):
-            out.append(value * _SCALES[after.group(1).lower()])
-        elif after and after.group(2):
-            out.append(value / 100)
+        scaled = ([value * _SCALES[after.group(1).lower()]] if after and after.group(1)
+                  else [value / 100] if after and after.group(2) else [])
+        out.append((m.group(0), [value, *scaled]))
     return out
+
+
+def stated_numbers(text: str) -> list[float]:
+    """Every value of every number ``text`` states."""
+    return [value for _, values in number_readings(text) for value in values]
 
 
 def _matches(value: float, stated: list[float]) -> bool:
@@ -283,5 +286,6 @@ def render_appendix(calcs: list[dict], kept_finding_ids: set[str]) -> tuple[str,
         "\n".join(rows), "\n".join(notes)] if x), dropped
 
 
-__all__ = ["worked_numbers", "render_appendix", "evaluate", "check", "stated_numbers", "wants_numbers",
+__all__ = ["worked_numbers", "render_appendix", "evaluate", "check", "number_readings", "stated_numbers",
+           "wants_numbers",
            "CALC_SYSTEM", "ROLE"]

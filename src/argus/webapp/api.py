@@ -35,6 +35,7 @@ from pydantic import ValidationError
 from telegram.error import TelegramError
 
 from .. import __version__, updates
+from .. import report_formats as formats
 from ..engines import fetchers, registry
 from ..engines.registry import EngineConfigError
 from ..engines.schema import ProfileOverrides, TranscriberConfig
@@ -372,7 +373,8 @@ async def get_run(request: web.Request) -> web.Response:
                                                         exa_usd=row.get("exa_usd")),
             "panel_verdict": v.get("panel_verdict"),
             "report_paths": v.get("report_paths") or {},
-            "plan": await d.runs.plan_payload(run_id),    # the plan card's data: same knobs, same Exa estimate
+            # the plan card's data: same knobs, same Exa estimate
+            "plan": await d.runs.plan_payload(run_id, service=request[USER].service),
             "compose_runs": v.get("compose_runs") or 0,
             "gap_waves": v.get("gap_waves") or 0,
         },
@@ -455,6 +457,17 @@ async def send(request: web.Request) -> web.Response:
     return _ok({"outcome": "sent", "message": f"Sent {', '.join(sent)} to the chat.{note}", "sent": sent})
 
 
+async def _asked_format(request: web.Request, value: Any) -> formats.Choice:
+    """A format by its name or by its parts ({format, criteria, sections}); one that does not fit is a 400. A
+    service token knows the built-in names alone: those the owner keeps are the owner's."""
+    if not isinstance(value, (str, dict)):
+        raise _bad("format must be a name or an object")
+    try:
+        return formats.asked(value, {} if request[USER].service else await formats.kept(_deps(request).library))
+    except ValueError as e:
+        raise _bad(str(e)) from None
+
+
 async def start_run(request: web.Request) -> web.Response:
     d, body = _deps(request), await _body(request)
     topic = body.get("topic")
@@ -468,6 +481,9 @@ async def start_run(request: web.Request) -> web.Response:
     recency = _opt(body, "recency")
     if recency is not None:
         overrides["recency"] = recency                   # an overridable root of RunConfig
+    if body.get("format") is not None:
+        overrides.pop("compose.format", None)            # "auto" asks for none
+        overrides.update((await _asked_format(request, body["format"])).overrides())
     options = {k: _opt(body, k, kind) for k, kind in _START_OPTIONS.items()}
     if options["external_ref"] is not None and not _EXTERNAL_REF.fullmatch(options["external_ref"]):
         raise _bad("external_ref must be 1-128 characters of A-Z, a-z, 0-9, '.', '_', ':' or '-'")
@@ -485,6 +501,8 @@ async def plan_action(request: web.Request) -> web.Response:
     if action == "approve":
         _service_refuses(request, body, ("length", "depth", "engines_profile"), "approve")
         knobs = {k: _opt(body, k) for k in ("length", "depth", "engines_profile")}
+        if body.get("format") is not None:
+            knobs["report_format"] = dataclasses.asdict(await _asked_format(request, body["format"]))
         return _outcome(await d.runs.approve_plan(run_id, actor=_actor(request), **knobs))
     if action == "edit":
         feedback = _opt(body, "feedback")
@@ -617,9 +635,27 @@ async def post_update(request: web.Request) -> web.Response:
     return _ok({**result, "components": await updates.status()})
 
 
+async def put_format(request: web.Request) -> web.Response:
+    """Keep a report format of the user's own under the name in the path."""
+    d, body = _deps(request), await _body(request)
+    try:
+        name = await formats.keep(d.library, request.match_info["name"], formats.spelled_out(body))
+    except ValueError as e:
+        raise _bad(str(e)) from None
+    return _ok({"name": name, "formats": formats.listed(await formats.kept(d.library))})
+
+
+async def delete_format(request: web.Request) -> web.Response:
+    d, name = _deps(request), request.match_info["name"]
+    if not await formats.drop(d.library, name):
+        raise ApiError(404, "not_found", f"no report format {name!r} is kept")
+    return _ok({"formats": formats.listed(await formats.kept(d.library))})
+
+
 async def presets(request: web.Request) -> web.Response:
     exa = registry.current_config().pricing.exa
     return _ok({"presets": PRESETS, "default_depth": {n: RunConfig.default_depth(n) for n in VALID_LENGTHS},
+                "formats": formats.listed(await formats.kept(_deps(request).library)),
                 "exa_prices": exa.model_dump(mode="json") if exa is not None else None})
 
 
@@ -642,5 +678,7 @@ def setup(app: web.Application) -> None:
     r.add_put("/api/engines", put_engines)
     r.add_get("/api/engines/providers/{name}/models", provider_models)
     r.add_get("/api/config/presets", presets)
+    r.add_put("/api/formats/{name}", put_format)
+    r.add_delete("/api/formats/{name}", delete_format)
     r.add_get("/api/updates", get_updates)
     r.add_post("/api/updates/{name}", post_update)

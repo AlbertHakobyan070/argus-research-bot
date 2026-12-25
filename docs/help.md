@@ -38,6 +38,9 @@ live progress card (stage, counts, last event) follows the run while it works.
    - **Depth** (Quick / Standard / Deep / Exhaustive, or **Auto**, which
      follows the length) — how much research: waves, fetches, gap waves and
      rewrites. Deeper presets read more sources and take longer.
+   - **📐 Format** — what opens the report: a table, pros and cons, a
+     scorecard, a diagram, prose alone, or a format of your own (**Report
+     formats**, below). The card says what Argus plans.
    - **⚙ profile** — cycles the engines profiles (see `/engines`); a profile
      that cannot run is marked ⚠ and Approve refuses it with the reason.
    - **🕒 recency** — cycles auto (the brief decides) / past day / week /
@@ -61,10 +64,66 @@ live progress card (stage, counts, last event) follows the run while it works.
    - **📤 Send** — deliver the `.md` + `.pdf` (and finish the run).
    - **🔎 Extend** — another research pass to deepen it (capped rounds).
    - **🔁 Revise** — reply with what to change; Argus rewrites the report
-     from the same evidence with your notes (capped rounds).
+     from the same evidence with your notes (capped rounds). The table, the
+     diagram and the code samples follow plain English words: "make it a table", "add a column
+     for the price", "only Lion and Sophia, please", "the memory cost of
+     Sophia in the table is wrong", "turn it into pros and cons", "no table",
+     "draw it as a diagram", "the arrow from the broker to the consumer is
+     wrong", "add a code example". One about the code alone leaves the text as it is.
    - **❌ Cancel** — drop the report.
 
 Pre-pin the length without the keyboard: `/research /length long <topic>`.
+
+**Report formats.** Some questions want more than prose. Such a report opens
+with a block of its own under **At a glance**:
+
+| Format | What opens the report | What it needs |
+|---|---|---|
+| `comparison`, `decision` | a table: the options and what they are judged by | evidence on two options or more |
+| `pros-and-cons` | what speaks for and against each option | points on both sides |
+| `evaluation` | a scorecard: criterion, reading (strong, mixed, weak), evidence | criteria the sources say something about |
+| `system-map` | a diagram: the parts of a system, with a numbered arrow for each thing that passes between two of them | sentences on the pages that name two parts at once |
+| `plain` | nothing: prose alone | – |
+
+The other formats (an explainer, a how-to, a news update…) are prose with
+sections of their own; `/formats` lists them all.
+
+- **Argus decides**, unless you do. It takes the format from the question
+  ("compare…", "pros and cons of…", "evaluate…", "is it good enough for…", "with a diagram"),
+  then reads the evidence it found and settles the rows and columns, which parts read better as steps or
+  bullets, and whether you need code. The evidence may change the plan: a
+  comparison that finds only one thing to compare becomes an evaluation.
+- **You decide**: `/research /format pros-and-cons <topic>`, **📐 Format** on
+  the plan card, or the console's New research form. A format you chose stays,
+  but steps down where the evidence is too thin: from a table to lists to
+  prose, or from a comparison to an evaluation if only one option turns up.
+  The report says so.
+- **Keep your own**: `/formats save laptop evaluation by battery life, screen,
+  weight sections What it costs; Who it is for` keeps a format with your
+  criteria and section titles, and `/research /format laptop <topic>` uses it.
+  Named there, your sections also guide the search. Chosen later, on the plan
+  card, the plan's questions stay, and each is answered in one of your
+  sections. Either part may be left out; `/formats delete laptop` forgets it.
+
+Code draws the block, never a model. Every entry rests on a quote found on its
+source's page, goes to the same judge as the text, and carries its citation.
+Where the judge gave no answer, a line above the block says for how many.
+Where sources disagree, both stand there. There are no scores, no weights and
+no winner. A "–" means that the pages read say nothing about it, not that
+there is nothing to say: from **Standard** depth on, Argus searches once more
+for just these places, and **Extend** does so at any depth.
+
+**The diagram** is drawn in `report.pdf` and in the console, and Obsidian draws
+it from `report.md`. A chat message cannot hold one: there you get the list of
+connections alone. It shows what the pages read say, each arrow with its source,
+and not every connection there is; a part they say nothing checkable about is
+named below it.
+
+**Code samples.** When the answer is something to write, call or install, or
+your question says "with code examples", the report also shows a sample or two
+under **Code samples** ("without code" leaves them out). No model writes them:
+the lines are copied from the pages read, with the page cited. Argus has not
+run them.
 
 **Free web mode (no Exa).** `/research /free <topic>` (with a length too:
 `/research /free /length long <topic>`; in the console, **Web → Free web**)
@@ -89,9 +148,11 @@ build everything with scripts. Exa stays the default.
 
 **What the report guarantees**
 - **Cut, not flagged.** The grounding judge checks every finding against the
-  quotes of the notes it cites. A claim it rejects is removed from the body
-  (whole sentences) and listed under "⚠ Flagged claims (removed from the
-  body)"; one that cannot be located stays and is listed as such.
+  quotes of the notes it cites, and looks again at each one it rejects. A claim
+  rejected twice is removed from the body (whole sentences, and with them the
+  next one where it speaks of nothing without them) and listed under "⚠ Flagged
+  claims (removed from the body)"; one that cannot be located stays and is
+  listed as such.
 - **TL;DR from the report itself.** The TL;DR is compiled from the kept,
   judged takeaways (or each section's first kept finding), never written by a
   model on its own.
