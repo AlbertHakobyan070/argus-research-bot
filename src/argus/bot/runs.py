@@ -801,7 +801,8 @@ async def _failed(h: RunHandle, e: Exception) -> None:
     bus.publish(h.run_id, "stage", h.stage, {"status": "error", "summary": f"{type(e).__name__}: {e}"})
     await h.card.stop(f"⚠️ Failed at {h.stage or 'start'}.")
     await _status(h.run_id, "error")
-    await _say(h, f"⚠️ Research failed: {e}")
+    again = "" if h.quick else f"\nWhat it gathered before is kept: {_continue_hint(h.run_id, None, None)}."
+    await _say(h, f"⚠️ Research failed: {e}{again}")
 
 
 async def _paused(h: RunHandle, e: llm.QuotaExhausted) -> None:

@@ -490,16 +490,23 @@ async def test_drives_are_plain_tasks_not_application_tasks(env):
 # The driver reports its own failures; spend on every drive end (pointer 8)
 # ---------------------------------------------------------------------------
 
-async def test_a_drive_failure_is_reported_to_the_chat(env):
+async def test_a_drive_failure_is_reported_to_the_chat_and_continue_goes_on(env):
     env.state.research = Research(block=False, fail=RuntimeError("digest pool exploded"))
     run_id = await _at_plan_gate(env)
     assert (await runs.approve_plan(run_id)).code == "started"
     await common._inflight[run_id].task
     assert (await env.lib.get_run(run_id))["status"] == "error"
-    assert "⚠️ Research failed: digest pool exploded" in _sent(env)
+    assert (f"⚠️ Research failed: digest pool exploded\nWhat it gathered before is kept: /continue {run_id} resumes it."
+            in _sent(env))
     assert _events(run_id, "stage")[-1].data == {"status": "error",
                                                  "summary": "RuntimeError: digest pool exploded"}
     assert run_id not in common._inflight
+
+    env.state.research.fail = None
+    assert (await runs.continue_run(await env.lib.get_run(run_id), chat_id=CHAT)).code == "attached"
+    assert (await runs.approve_plan(run_id)).code == "started"
+    await common._inflight[run_id].task
+    assert (await env.lib.get_run(run_id))["status"] == "awaiting_report"
 
 
 async def test_an_exhausted_quota_pauses_the_run_and_continue_reruns_the_node(env):
