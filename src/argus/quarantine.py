@@ -19,7 +19,9 @@ values, then compose's dedupe ratio on ``claim_norm`` with no negation
 between them, or ≥ 2 values and a shared source; never two claims that each name
 a thing of the run the other does not) into finding
 statuses (kept / cut / unlocated) — a finding stated in a cut sentence goes
-with it unless the cut body still states it — the cut bodies and the two
+with it unless the cut body still states it, and so does the next sentence when
+it leans on the cut one ("Its update rule …" would speak of something else) —
+the cut bodies and the two
 appendix listings (judge reasons with their square brackets escaped);
 ``strip_unknown_ids`` drops an unknown id cited beside known ones, in the
 sentence's own block.
@@ -66,6 +68,13 @@ _OPENERS = "\"'“‘([*_`"
 # in other languages appear.
 _ABBREV = frozenset("e.g i.e vs al fig figs no nos dr mr mrs ms prof st jr sr approx cf eq u.s u.k w.r.t s.t i.i.d"
                     .split())
+# A sentence that stands for the one before it: "It …" for what that named, "This makes …" for what it said; "This design
+# …" says what it means. ponytail: English, a verb known by its form; a language-aware one with the splitter above
+_VERB = (r"(?:is|are|was|were|ha[sd]|have|can|could|may|might|will|would|should|must|do(?:es)?|did|make|made|mean|meant|give|gave"
+         r"|let|lead|led|allow(?:ed)?|enabled?|caused?|helped|include|show)")
+_LEANS = re.compile(rf"""[\"'“‘(\[*_`]*(?:(?P<thing>it|its|they|their|he|his|she|her)"""
+                    rf"|th(?:is|at)\s(?:also\s|in\sturn\s|\w+ly\s)?(?:{_VERB}|\w+(?<![aisu])s)"
+                    rf"|th(?:ese|ose)\s(?:also\s|\w+ly\s)?{_VERB})\b", re.I)
 _WINDOW = 3
 _MIN_RATIO = 0.85
 _TWIN_RATIO = 0.85             # = compose._DUP_RATIO: the dedupe rule's near-duplicate
@@ -254,6 +263,24 @@ def cut(md: str, indices: Iterable[int]) -> str:
     return "\n".join(out)
 
 
+def _leaning(md: str, gone: set[int]) -> list[int]:
+    """The sentences that would say something else without the cut one before them (``gone``, into
+    ``sentences(md)``): "This makes …" stands for what that said; "It …" for what it named, unless it began
+    with "It" itself and what both mean still stands."""
+    out, k = [], 0
+    for b in _blocks(md):
+        after_cut = unnamed = False
+        for s in b.sentences:
+            m = _LEANS.match(s)
+            of_a_thing = bool(m and m["thing"])
+            if k not in gone and after_cut and m and (unnamed or not of_a_thing):
+                out.append(k)
+            after_cut = k in gone or k in out[-1:]
+            unnamed = after_cut and (unnamed or not of_a_thing)
+            k += 1
+    return out
+
+
 def _strip_unknown(text: str, n_sources: int) -> str:
     return re.sub(r"\s*\[(\d{1,3})\]", lambda m: m.group(0) if 0 < int(m.group(1)) <= n_sources else "", text)
 
@@ -356,7 +383,9 @@ def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[st
     for a legacy finding without one): status ``cut`` when found, else
     ``unlocated`` (still in the body); then a kept finding whose sentence lies
     inside a cut span and no longer occurs in the cut body is cut with it,
-    reason "stated in a cut sentence (f<n>)" (on that span's row).
+    reason "stated in a cut sentence (f<n>)" (on that span's row). A sentence
+    that leans on a cut one before it is cut too, reason "refers to a cut
+    sentence (f<n>)".
     Returns (findings with their status, the cut bodies, the cut rows, the
     unlocated rows); a row is ``{section, text, reason}`` with unknown ``[n]``
     markers stripped, one row per section and text whatever the number of
@@ -406,6 +435,15 @@ def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[st
             rows.append(reason)
         for i in idx:
             owner.setdefault((section, i), (str(f.get("id")), key))
+    leaning: set[tuple[str, str]] = set()
+    for section, gone in plan.items():
+        texts = sentences(mds[section])
+        for i in _leaning(mds[section], gone):
+            fid, key = owner[(section, i - 1)][0], (section, _strip_unknown(texts[i], n_sources))
+            spans.setdefault(key, [f"refers to a cut sentence ({fid})"])
+            owner[(section, i)] = (fid, key)
+            leaning.add(key)
+            gone.add(i)
     bodies = {t: cut(md, plan.get(t, ())) for t, md in mds.items()}
     for k, f in enumerate(out):
         section = f.get("section") or ""
@@ -417,7 +455,7 @@ def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[st
             fid, key = owner[(section, idx[0])]
             f["status"] = "cut"
             reason = f"stated in a cut sentence ({fid})"
-            if reason not in spans[key]:
+            if key not in leaning and reason not in spans[key]:
                 spans[key].append(reason)
     rows = [{"section": s, "text": text, "reason": "; ".join(r)} for (s, text), r in spans.items()]
     return out, bodies, rows, unlocated

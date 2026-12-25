@@ -119,10 +119,41 @@ def test_a_finding_stated_in_a_cut_sentence_is_cut_too():                       
     s = "Model A has 70B parameters and was released in May [1]."
     findings, mds, rows, _ = apply_cuts([_f("f1", s, [1], claim="Model A has 70B parameters"),
                                          _f("f2", s, [1], claim="Model A came out in May"),
-                                         _f("f3", "It is open weights [2].", [2])],
-                                        {"S": f"{s} It is open weights [2]."}, {"f1": "no such size"}, 3)
-    assert [f["status"] for f in findings] == ["cut", "cut", "kept"] and mds["S"] == "It is open weights [2]."
+                                         _f("f3", "Model B is open weights [2].", [2])],
+                                        {"S": f"{s} Model B is open weights [2]."}, {"f1": "no such size"}, 3)
+    assert [f["status"] for f in findings] == ["cut", "cut", "kept"] and mds["S"] == "Model B is open weights [2]."
     assert rows == [{"section": "S", "text": s, "reason": "no such size; stated in a cut sentence (f1)"}]
+
+
+def test_a_sentence_that_leans_on_a_cut_one_goes_with_it():
+    lion, rule = "Lion is the fastest of all [2].", "Its update rule keeps one moment only [4]."
+    md = f"AdamW is the usual default [4]. {lion} {rule} This makes it cheap. Sophia estimates the Hessian [5]."
+    findings, mds, rows, _ = apply_cuts([_f("f1", lion, [2]), _f("f2", rule, [4]),
+                                         _f("f3", "Sophia estimates the Hessian [5].", [5])],
+                                        {"S": md}, {"f1": "not the fastest"}, 5)
+    assert mds["S"] == "AdamW is the usual default [4]. Sophia estimates the Hessian [5].", "one moment only: not AdamW"
+    assert [f["status"] for f in findings] == ["cut", "cut", "kept"]
+    assert rows == [{"section": "S", "text": lion, "reason": "not the fastest"},
+                    {"section": "S", "text": rule, "reason": "refers to a cut sentence (f1)"},
+                    {"section": "S", "text": "This makes it cheap.", "reason": "refers to a cut sentence (f1)"}]
+
+
+@pytest.mark.parametrize("after,stays", [
+    ("It scales out [3].", True),                      # "it" is Kafka, whose sentence stands
+    ("This made it the oldest of the three [3].", False),
+    ("This also makes it the oldest [3].", False),
+    ("These are early dates [3].", False),
+    ("This design is still in use [3].", True),        # says what it means
+    ("This process is slow [3].", True),
+    ("These results are old [3].", True),
+    ("That said, RabbitMQ is older [3].", True),
+    ("RabbitMQ is older [3]. It is written in Erlang [3].", True),
+    ("\n\nIt scales out [3].", True),                  # a paragraph of its own
+])
+def test_what_does_not_lean_on_the_cut_sentence_stays(after, stays):
+    cut_one = "It was born in 2009 [2]."
+    _, mds, _, _ = apply_cuts([_f("f1", cut_one, [2])], {"S": f"Kafka is a log [1]. {cut_one} {after}"}, {"f1": "2011"}, 3)
+    assert mds["S"].split() == ("Kafka is a log [1]. " + (after if stays else "")).split()
 
 
 def test_a_kept_near_duplicate_of_a_cut_finding_takes_the_stricter_verdict():

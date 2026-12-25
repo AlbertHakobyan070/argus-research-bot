@@ -406,10 +406,10 @@ _spec.loader.exec_module(live_check)
 
 def test_a_finding_stated_in_a_cut_sentence_is_cut_everywhere(monkeypatch, tmp_path):     # reviewer B's P4
     s = "Model A has 70B parameters and was released in May [1]."
-    state = _state(sections=[{"title": "Mechanism", "md": f"{s} It is open weights [2].", "note_ids": [1, 2]}],
+    state = _state(sections=[{"title": "Mechanism", "md": f"{s} Model B is open weights [2].", "note_ids": [1, 2]}],
                    findings=[_f("f0", "Mechanism", s, [1], claim="Model A has 70B parameters"),
                              _f("f1", "Mechanism", s, [1], claim="Model A came out in May"),
-                             _f("f2", "Mechanism", "It is open weights [2].", [2])],
+                             _f("f2", "Mechanism", "Model B is open weights [2].", [2])],
                    panel_verdict={"verdict": "pass", "flagged_finding_ids": ["f0"], "judged": 3, "total": 3,
                                   "judge_verdicts": {"grounding": "revise", "flag_reasons": {"f0": "no such size"}}})
     out, md, meta, evidence, run = _report(monkeypatch, tmp_path, state)
