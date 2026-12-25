@@ -197,6 +197,22 @@ async def test_request_fields_of_a_role_do_not_pin_it(fetches):
         assert (moved.primary.model, moved.primary.extra_body, moved.on_exhausted) == (engine["model"], extra, "skip_item")
 
 
+async def test_an_override_of_the_tier_replaces_the_tiers_own_request_fields(fetches):
+    data = copy.deepcopy(BASE)
+    main = data["profiles"]["main"]
+    main["tiers"]["cheap"]["extra_body"] = {"reasoning_effort": "high"}
+    digest = main["roles"]["research.digest"]["primary"]
+    for own, before, after in (({"reasoning_effort": "high"}, "high", "low"),       # repeats the tier: goes where it goes
+                               ({"reasoning_effort": "minimal"}, "minimal", "minimal"), ({}, None, "low")):       # sends none
+        digest["extra_body"] = own
+        for overrides, effort, unbound in (({}, before, "high"), ({"main": {"tiers": {"cheap": {
+                "provider": "proxy", "model": "s1", "extra_body": {"reasoning_effort": "low"}}}}}, after, "low")):
+            data["overrides"] = overrides
+            roles = (await registry.resolve_snapshot(_cfg(data), "main")).roles
+            assert roles["research.digest"].primary.extra_body.get("reasoning_effort") == effort
+            assert roles["intake.classify"].primary.extra_body == {"reasoning_effort": unbound}, "a role without a binding"
+
+
 # ---------------------------------------------------------------------------
 # static validation (startup): no I/O
 # ---------------------------------------------------------------------------

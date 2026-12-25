@@ -316,10 +316,10 @@ def bindings(cfg: EnginesConfig, profile: str) -> dict[str, tuple[str, RoleBindi
     for role in ROLES:
         tier = _tier(role)
         b = configured_binding(cfg, profile, role)
-        fields, engine = b.primary.extra_body, tiers[tier]
-        if b.primary.model_copy(update={"extra_body": p.tiers[tier].extra_body}) == p.tiers[tier]:   # it follows the tier
-            if engine.provider == b.primary.provider:
-                engine = engine.model_copy(update={"extra_body": {**engine.extra_body, **fields}})
+        spec, engine = p.tiers[tier], tiers[tier]
+        if engine != spec and b.primary.model_copy(update={"extra_body": spec.extra_body}) == spec:   # it follows the tier
+            if engine.provider == spec.provider and b.primary != spec:                                # with fields of its own
+                engine = engine.model_copy(update={"extra_body": {**engine.extra_body, **b.primary.extra_body}})
             b = b.model_copy(update={"primary": engine})
         out[role] = (tier, b)
     return out
