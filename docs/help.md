@@ -100,7 +100,9 @@ sections of their own; `/formats` lists them all.
 - **Keep your own**: `/formats save laptop evaluation by battery life, screen,
   weight sections What it costs; Who it is for` keeps a format with your
   criteria and section titles, and `/research /format laptop <topic>` uses it.
-  Either part may be left out; `/formats delete laptop` forgets it.
+  Named there, your sections also guide the search. Chosen later, on the plan
+  card, the plan's questions stay, and each is answered in the section closest
+  to it. Either part may be left out; `/formats delete laptop` forgets it.
 
 Code draws the block, never a model. Every entry rests on a quote found on its
 source's page, passes the same judge as the text, and carries its citation.
