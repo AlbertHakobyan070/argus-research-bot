@@ -440,6 +440,7 @@ _FOOTNOTE = re.compile(r"\[\d+\](?:\([^)\]]*\))?")        # a footnote marker, [
 _MD_LINK = re.compile(r"!?\[([^\[\]]*)\]\([^)\]]*\)")     # a markdown link or image → its text
 _LIST_MARKER = re.compile(r"^[ \t]*\d+[.)][ \t]+", re.M)  # an ordered-list marker at a line start
 _BLOCKQUOTE = re.compile(r"^[ \t]*(?:>[ \t]?)+", re.M)    # blockquote markers at a line start: ">", ">>", "> >"
+_FENCE = re.compile(r"`{3,}[\w+#.-]*(?=\s|$)")            # a code fence and its language
 # whole numbers (a sign only when no word character precedes it, . , : only between digits, a trailing %),
 # the comparison symbols, words: "0.5%" ≠ "5%", "-5%" ≠ "5%", "≤" ≠ "≥"; a number glued to letters is one
 # word ("50m", "2nd", "10x"), so "$50" ≠ "$50M" — a decimal too, never split at its separator: "2.5ghz"
@@ -463,9 +464,9 @@ def _words(text: str, token: re.Pattern[str] = _TOKEN) -> str:
     """``text`` normalised — ``<=`` ``>=`` ``!=`` as ``≤`` ``≥`` ``≠`` (first, so a
     ``>=`` opening a line is no blockquote marker), markdown links and images
     (their text), footnote markers, blockquote and ordered-list markers at line
-    starts, quote marks, dashes, case — as its tokens (``_TOKEN``), one space before
+    starts, code fences, quote marks, dashes, case — as its tokens (``_TOKEN``), one space before
     each and after the last. A ``>`` anywhere else stays a symbol token."""
-    text = _MD_LINK.sub(r"\1", _FOOTNOTE.sub("", text.replace("<=", "≤").replace(">=", "≥").replace("!=", "≠")))
+    text = _MD_LINK.sub(r"\1", _FOOTNOTE.sub("", _FENCE.sub(" ", text).replace("<=", "≤").replace(">=", "≥").replace("!=", "≠")))
     text = _LIST_MARKER.sub("", _BLOCKQUOTE.sub("", text))    # blockquote markers first: "> 1. x" is a list item
     return " " + "".join(t + " " for t in token.findall(text.translate(_QUOTE_FOLD).lower()))
 

@@ -10,6 +10,7 @@ it beside the code. ``draw`` writes the section, page cited, at build time.
 from __future__ import annotations
 
 import re
+from itertools import starmap
 
 from .jsonx import parse_json_obj
 
@@ -39,6 +40,9 @@ _CODE = re.compile(r"""\s*(?:
   )\s*""", re.X)
 _COMMENT = re.compile(r"\s*(?:#(?![#\[])|//|/\*|\*/|--\s)")
 _LIST = re.compile(r"\s*(?:[-*+•]|\d+[.)])\s")
+_LEAD_IN = re.compile(r"(?:[A-Z][a-z]+(?: [a-z]+){1,4}|Examples?|Usage|Output|Note): (?=\S)")      # "Supported example: ("
+_PROMPT = re.compile(r"\s*(?:>>>|In \[\d+\]:)(?: |$)")
+_MORE = re.compile(r"\s*\.\.\.:?(?: |$)")
 _PROSE = re.compile(r"\s*[A-Z][a-z]+(?: [\w'’,()-]+){5,}")
 _BETWEEN = 3                                       # blank or comment lines inside one block
 _STRING = re.compile(r"""(\"\"\"|''').*?\1|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n()\[\]{}])*'|'(?:\\.|[^\\\n])'""", re.S)
@@ -56,8 +60,8 @@ Return ONLY JSON:
               "shows": "<what these lines do, at most {SHOWS_CHARS} characters>"}}, ...]}}
 
 - At most {MAX_SAMPLES}, the most useful first: the shortest that show the reader how to do
-  what the question is about. Two only if they show different things. [] if none
-  helps.
+  what the question is about, in the language it is about. Two only if they show
+  different things: the same in a second language is not. [] if none helps.
 - "first" and "last": whole statements, at most {MAX_LINES} lines. No statement begins
   before "first", and every bracket and body that opens also ends.
 - No program output, no logs, no licence text, and nothing the page shows as
@@ -106,9 +110,21 @@ def _fenced(lines: list[str]) -> list[tuple[str, list[str]]]:
         start = k
         while k < len(lines) and not ((m := _FENCE.match(lines[k])) and not m[2] and m[1].startswith(opening[1])):
             k += 1
-        out.append((opening[2].lower(), lines[start:k]))
+        out.append((re.sub(r"^(?:i?python3?|pycon|py3?)$", "python", opening[2].lower()), lines[start:k]))
         k += 1
     return [(language, block) for language, block in out if language not in _NO_CODE]
+
+
+def _typed(language: str, lines: list[str]) -> tuple[str, list[str]]:
+    """Of an interactive session what was typed, without its prompts; any other block as it is."""
+    if not any(map(_PROMPT.match, lines)):
+        return language, lines
+    out, typing = [], False
+    for ln in lines:
+        prompt = _PROMPT.match(ln) or (_MORE.match(ln) if typing else None)
+        if typing := bool(prompt):
+            out.append(ln[prompt.end():])
+    return "python", out
 
 
 def _label(line: str, block: list[str]) -> bool:
@@ -118,18 +134,24 @@ def _label(line: str, block: list[str]) -> bool:
     return not (line.isascii() or _OPENS.fullmatch(before) or _GOES_ON.match(line))
 
 
+def _is_code(line: str) -> bool:
+    return bool(_CODE.fullmatch(line)) and line.isascii() and not _PROSE.match(line) and not _LIST.match(line)
+
+
 def _bare(lines: list[str]) -> list[tuple[str, list[str]]]:
-    """Runs of lines that are code by their form, with what is indented, commented or blank between them."""
-    code = [bool(_CODE.fullmatch(ln)) and ln.isascii() and not _PROSE.match(ln) and not _LIST.match(ln) for ln in lines]
+    """Runs of lines that are code by their form, with what is indented, commented or blank between them. The
+    words that lead into one on its first line are the page's, and begin a new one."""
+    led = [m.end() if (m := _LEAD_IN.match(ln)) and _is_code(ln[m.end():]) else 0 for ln in lines]
+    code = [_is_code(ln[at:]) for ln, at in zip(lines, led)]
     out, k = [], 0
     while k < len(lines):
         if not code[k]:
             k += 1
             continue
-        start = end = k
+        start = end = first = k
         while start and _COMMENT.match(lines[start - 1]):
             start -= 1
-        while k < len(lines) and k - end <= _BETWEEN:
+        while k < len(lines) and k - end <= _BETWEEN and (k == first or not led[k]):
             ln = lines[k]
             if code[k] or (ln.startswith("  ") and ln.strip() and not _LIST.match(ln) and not _PROSE.match(ln)
                            and not _label(ln, lines[start:k])):
@@ -139,7 +161,7 @@ def _bare(lines: list[str]) -> list[tuple[str, list[str]]]:
             k += 1
         k = end + 1
         if sum(code[start:k]) >= 2:
-            out.append(("", lines[start:k]))
+            out.append(("", [*lines[start:first], lines[first][led[first]:], *lines[first + 1:k]]))
     return out
 
 
@@ -147,7 +169,7 @@ def find(text: str) -> list[tuple[str, list[str]]]:
     """The blocks of code in a page's saved text as ``(language or "", lines)``: its fenced ones, or
     where the page has lost its fences the lines that are code by their form."""
     lines = text.expandtabs(4).split("\n")
-    blocks = _fenced(lines) if any(map(_FENCE.match, lines)) else _bare(lines)
+    blocks = starmap(_typed, _fenced(lines) if any(map(_FENCE.match, lines)) else _bare(lines))
     return [(language, tidy) for language, block in blocks if (tidy := _tidy(block)) and _prints(tidy)]
 
 

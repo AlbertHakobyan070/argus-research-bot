@@ -15,12 +15,14 @@ import pypdfium2 as pdfium
 from argus import llm
 from argus.bot.rich import report_html
 from argus.graph import samples
+from argus.graph.compose import SECTION_SYSTEM
 from argus.graph.content import FILL_SYSTEMS, PLAN_SYSTEM, content_node
 from argus.graph.panel import GROUNDING_SYSTEM
 from argus.tools import markdown_to_pdf
 
 from helpers import fake_llm, judge_reply, make_run_config
 from test_cut_not_flag import _report, _state as _cut_state
+from test_glance_report import _compose_state, _content, _prompts
 
 FENCED = """# Lion
 
@@ -101,12 +103,35 @@ def test_prose_lists_and_formulas_are_no_code(prose):
     assert _found(prose) == []
 
 
+def test_of_a_session_only_what_was_typed_is_code():
+    """As the copy button of a documentation gives it: no prompts, and nothing that came back."""
+    session = '>>> lf = pl.scan_csv(\n...     "a.csv",\n... )\n>>> lf.collect()\nshape: (3, 2)\n>>>\n>>> def f(x):\n...     return x\n...'
+    typed = 'lf = pl.scan_csv(\n    "a.csv",\n)\nlf.collect()\n\ndef f(x):\n    return x'
+    assert _found(f"```\n{session}\n```") == [("python", typed)]
+    assert _found("```\nIn [1]: df = f()\n\nIn [2]: df.g(\n   ...:     1)\nOut[2]: 3\n```") == [("python", "df = f()\ndf.g(\n    1)")]
+
+
+@pytest.mark.parametrize("said, language", [("python3", "python"), ("ipython3", "python"), ("py", "python"), ("pycon", "python"),
+                                            ("Python", "python"), ("toml", "toml"), ("pyrex", "pyrex")])
+def test_every_name_of_python_is_the_one_a_reader_app_colours(said, language):
+    assert _found(f"```{said}\nx = 1\n```") == [(language, "x = 1")]
+
+
 def test_a_pages_label_between_two_blocks_ends_the_first():
     """The tabs of a guide, Python and Rust, come out as one text."""
     python, rust = 'q = pl.scan_csv("a.csv")\ndf = q.collect()', 'let q = LazyCsvReader::new(path);\nlet df = q.collect()?;'
     assert _found(f"{python}\n  LazyCsvReader ·  Available on feature csv\n{rust}") == [("", python), ("", rust)]
     inside = 'def f(x):\n    """Doubles — once."""\n    return x * 2\ny = f(1)'
     assert _found(inside) == [("", inside)]
+
+
+def test_the_words_that_lead_into_a_block_are_the_pages():
+    """An issue: "Supported example: (" and the statement goes on below."""
+    code = '(\n    pl.scan_csv("a.csv")\n    .sink_parquet("b.parquet")\n)'
+    assert _found(f"Supported example: {code}") == [("", code)]
+    assert _found(f"Example: q = {code}\nq.show()") == [("", f"q = {code}\nq.show()")]
+    typed = "Vector: TypeAlias = list[float]\nx: Vector = [1.0]"
+    assert _found(typed) == [("", typed)], "a name with its type"
 
 
 def test_a_block_the_report_cannot_show_is_left_out():
@@ -346,6 +371,14 @@ def test_code_asked_for_and_not_found_is_said(monkeypatch, tmp_path):
 # ---------------------------------------------------------------------------
 # In the report
 # ---------------------------------------------------------------------------
+
+def test_the_writers_are_told_of_the_code_and_given_nothing_to_copy(monkeypatch):
+    """A live run: the hint's heading and captions stood in the text as a section of their own."""
+    content = _content(block=None, entries=[], samples=[{"source_id": 3, "language": "", "code": "x = 1", "shows": "Sets x to one"}])
+    human = _prompts(monkeypatch, _compose_state(content=content))[SECTION_SYSTEM][0]
+    assert "code from [3]" in human and "write no code" in human
+    assert samples.HEADING not in human and "Sets x" not in human and "x = 1" not in human
+
 
 CODE = """x = data[1]  # not a citation
 cost = "$5 and $x$, a [link](https://nowhere.example/x) and **bold**"
