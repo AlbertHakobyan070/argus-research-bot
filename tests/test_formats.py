@@ -1,0 +1,134 @@
+"""Report formats (docs/superpowers/specs/2026-12-25-report-formats-design.md): which one a run
+gets — the user's choice, then plain words in the request, then the brief's own reading — and what
+the brief plans for it: the options and the criteria.
+
+Run with:
+    PYTHONPATH='' ./venv/Scripts/python.exe -m pytest tests/test_formats.py -q
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from argus.graph.archetypes import TEMPLATES
+from argus.graph.brief import BRIEF_SYSTEM, asked_format, brief_node
+from argus.graph.run_config import RunConfig
+
+from helpers import fake_engines_snapshot, fake_llm, make_run_config
+
+BLOCKS = {"comparison": "table", "decision": "table", "tradeoffs": "sides", "evaluation": "scorecard"}
+
+
+def test_four_formats_have_a_block_of_their_own():
+    assert {name: t["block"] for name, t in TEMPLATES.items() if t["block"]} == BLOCKS
+    assert all(t["label"].strip() for t in TEMPLATES.values())
+
+
+@pytest.mark.parametrize("request_,expected", [
+    ("LangGraph vs CrewAI for agents", "comparison"),
+    ("compare DuckDB and Polars for analytics", "comparison"),
+    ("How does SQLite compare to DuckDB?", "comparison"),
+    ("What is the difference between TCP and UDP", "comparison"),
+    ("a comparison of vector databases", "comparison"),
+    ("pros and cons of microservices", "tradeoffs"),
+    ("Kafka vs RabbitMQ: pros and cons", "tradeoffs"),           # the more specific wish wins
+    ("Advantages and disadvantages of remote work", "tradeoffs"),
+    ("the trade-offs between Kafka and RabbitMQ", "tradeoffs"),
+    ("Evaluate DuckDB for embedded analytics", "evaluation"),
+    ("please assess the Framework laptop 16", "evaluation"),
+    ("evaluate Kafka vs RabbitMQ", "comparison"),
+    ("how attention works", None),
+    ("LLM evaluation methods", None),                            # a topic, not a wish
+    ("how did inflation change compared to last year", None),
+    ("the CAP theorem and its trade-offs explained", None),
+    ("evaluate the integral of x^2 from 0 to 1", None),
+    ("the history of comparison shopping sites", None),
+    ("", None),
+])
+def test_plain_words_in_the_request_name_the_format(request_, expected):
+    assert asked_format(request_) == expected
+
+
+# ---------------------------------------------------------------------------
+# The brief
+# ---------------------------------------------------------------------------
+
+DRAFT = {"sub_questions": [{"q": "How do they order messages?"}, {"q": "What throughput do they reach?"},
+                           {"q": "What speaks against each of them?"}],
+         "must_have_keywords": ["Kafka", "RabbitMQ"], "summary": "s", "success_criteria": []}
+
+
+def _brief(monkeypatch, request, *, config=None, state=None, **reply):
+    seen = fake_llm(monkeypatch, lambda system, human: json.dumps({**DRAFT, **reply}))
+    out = brief_node({"user_request": request, "run_config": make_run_config("short", **(config or {})), **(state or {})})
+    return out["brief"], seen
+
+
+def test_the_request_beats_the_model_and_the_users_choice_beats_the_request(monkeypatch):
+    brief, seen = _brief(monkeypatch, "Kafka vs RabbitMQ", archetype="explainer")
+    assert brief["archetype"] == "comparison" and 'archetype "comparison"' in seen[0][1]
+    brief, seen = _brief(monkeypatch, "Kafka vs RabbitMQ", archetype="explainer", config={"compose.format": "tradeoffs"})
+    assert brief["archetype"] == "tradeoffs" and 'archetype "tradeoffs"' in seen[0][1]
+    brief, seen = _brief(monkeypatch, "Kafka internals", archetype="decision")
+    assert brief["archetype"] == "decision" and "archetype" not in seen[0][1], "nothing asked for: the brief decides"
+
+
+def test_the_users_own_words_count_when_intake_rewrote_the_request(monkeypatch):
+    brief, _ = _brief(monkeypatch, "Analysis of Kafka and RabbitMQ for event streaming", archetype="explainer",
+                      state={"messages": [{"role": "user", "content": "kafka or rabbitmq, pros and cons"}]})
+    assert brief["archetype"] == "tradeoffs"
+
+
+def test_options_are_the_things_the_request_names_in_its_own_spelling(monkeypatch):
+    brief, _ = _brief(monkeypatch, "Compare Apache Kafka, RabbitMQ and NATS", archetype="comparison",
+                      options=["apache kafka", "RabbitMQ", "rabbitmq", "Pulsar", 7])
+    assert brief["options"] == ["Apache Kafka", "RabbitMQ"], "Pulsar is named nowhere, RabbitMQ counts once"
+    brief, _ = _brief(monkeypatch, "Compare Apache Kafka and RabbitMQ", archetype="comparison",
+                      entities=["Apache Kafka", "RabbitMQ"])
+    assert brief["options"] == ["Apache Kafka", "RabbitMQ"], "a reply without options: the entities"
+    brief, _ = _brief(monkeypatch, "How Apache Kafka works", archetype="explainer", entities=["Apache Kafka"],
+                      options=["Apache Kafka"], criteria=["speed"])
+    assert brief["options"] == [] == brief["criteria"], "only a format with a block has them"
+
+
+def test_criteria_are_short_distinct_names(monkeypatch):
+    brief, _ = _brief(monkeypatch, "Kafka vs RabbitMQ", options=["Kafka", "RabbitMQ"], criteria=[
+        " Message  ordering ", "message ordering", "Throughput | latency", "", None, "x" * 80, "License", "Cost",
+        "Ease of use", "Clients", "Community"])
+    assert brief["criteria"] == ["Message ordering", "Throughput / latency", "License", "Cost", "Ease of use", "Clients"]
+
+
+def test_an_option_added_in_a_plan_edit_survives_the_next_one(monkeypatch):
+    brief, _ = _brief(monkeypatch, "Kafka vs RabbitMQ", options=["Kafka", "RabbitMQ", "NATS", "Redis"],
+                      state={"plan_feedback": "shorter", "brief": {"summary": "old", "options": ["Kafka", "RabbitMQ", "NATS"]}})
+    assert brief["options"] == ["Kafka", "RabbitMQ", "NATS"]
+
+
+def test_the_prompt_asks_for_options_criteria_and_the_new_formats():
+    for word in ('"tradeoffs"', '"evaluation"', '"options"', '"criteria"'):
+        assert word in BRIEF_SYSTEM
+
+
+# ---------------------------------------------------------------------------
+# The user's choice in the run configuration
+# ---------------------------------------------------------------------------
+
+def _config(**overrides):
+    return RunConfig.from_preset(length="short", engines=fake_engines_snapshot(), origin="telegram", overrides=overrides)
+
+
+def test_a_run_is_on_auto_until_the_user_chooses():
+    assert _config().compose.format == "auto"
+    for name in ("auto", "plain", *TEMPLATES):
+        assert _config(**{"compose.format": name}).compose.format == name
+    with pytest.raises(ValueError, match="listicle"):
+        _config(**{"compose.format": "listicle"})
+
+
+def test_the_choice_survives_a_change_of_length_and_an_old_checkpoint_has_auto():
+    rc = _config(**{"compose.format": "tradeoffs"}).rebuild(length="long", engines=fake_engines_snapshot())
+    assert (rc.length, rc.compose.format) == ("long", "tradeoffs")
+    old = _config().model_dump()
+    del old["compose"]["format"]
+    assert RunConfig.model_validate(old).compose.format == "auto"

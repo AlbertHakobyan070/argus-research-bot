@@ -86,6 +86,9 @@ class ResearchBrief(BaseModel):
     recency_hint: str | None = None
     is_academic_topic: bool = False
     entities: list[str] = Field(default_factory=list)
+    # report formats (docs/superpowers/specs/2026-12-25-report-formats-design.md); empty without a block
+    options: list[str] = Field(default_factory=list)     # what is compared, weighed or judged, spelled as in the request
+    criteria: list[str] = Field(default_factory=list)    # what it is judged by
 
 
 class EvidenceClaim(BaseModel):

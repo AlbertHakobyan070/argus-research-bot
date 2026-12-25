@@ -58,7 +58,17 @@ Rules:
   "forecast" (outlook, prediction, future prices or trends), "sota_review"
   (state of the art: approaches and results), "howto" (steps to do or
   build something), "news_update" (what happened recently), "decision"
-  (which option to choose for a goal).
+  (which option to choose for a goal), "tradeoffs" (what speaks for and
+  against one thing or several: pros and cons), "evaluation" (how good
+  something is, judged by criteria).
+- options: for "comparison", "decision", "tradeoffs" and "evaluation" the
+  1-6 things that are compared, weighed or judged, spelled as in the
+  request ("pros and cons of microservices" → ["microservices"]); [] when
+  the request names none ("best vector database for search").
+- criteria: for the same four, 3-6 short names of what to judge the
+  options by ("memory use", "license", "cost per month"), those that
+  matter for this request. The sub_questions together must ask for each of
+  them, for every option, and for what speaks AGAINST each option too.
 - time_sensitive: true when the answer depends on recent events or data
   (prices, news, releases, "latest", "this month"), else false.
 - recency_hint: when time_sensitive, how recent the sources must be —
@@ -89,11 +99,27 @@ Return ONLY JSON:
   "time_sensitive": <true|false>,
   "recency_hint": <"d"|"w"|"m"|"y"|null>,
   "is_academic_topic": <true|false>,
-  "entities": ["<proper name>", ...]
+  "entities": ["<proper name>", ...],
+  "options": ["<thing compared or judged>", ...],
+  "criteria": ["<what it is judged by>", ...]
 }
 """
 
 _MAX_ENTITIES = 6
+MAX_OPTIONS = MAX_CRITERIA = 6
+NAME_CHARS = 40
+# Plain words that ask for a format, the more specific wish first. A topic that only contains the word ("LLM
+# evaluation methods", "compared to last year") is no wish.
+_ASKED = (
+    ("tradeoffs", re.compile(r"\bpros\b.{0,20}\bcons\b|\badvantages\b.{0,20}\b(?:disadvantages|drawbacks)\b"
+                             r"|\bstrengths\b.{0,20}\bweaknesses\b|\bbenefits\b.{0,20}\b(?:drawbacks|risks|downsides)\b"
+                             r"|\bupsides?\b.{0,20}\bdownsides?\b|\btrade-?offs? (?:of|between)\b", re.I | re.S)),
+    ("comparison", re.compile(r"\bvs\b|\bversus\b|\bcompar(?:e|ing)\b|\bcomparison (?:of|between)\b"
+                              r"|\bdifferences? between\b", re.I)),
+    ("evaluation", re.compile(r"\A\W*(?:please |can you |could you )?(?:evaluate|assess|rate)\b"
+                              r"(?! (?:the |this )?(?:integral|limit|expression|sum|product|derivative)\b)"
+                              r"|\bscore ?card\b", re.I)),
+)
 # A normalised token that names a period or a number, never a thing (spec §3 WP-I).
 _PERIOD_TOKEN = re.compile(r"q[1-4]|h[12]|fy\d{2,4}|\d+(?:\.\d+)*|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?"
                            r"|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?"
@@ -161,12 +187,37 @@ def _entities(raw, asked: str) -> list[str]:
     return out[:_MAX_ENTITIES]
 
 
-def _parse_brief(text: str, asked: str = "") -> ResearchBrief:
+def asked_format(request: str) -> str | None:
+    """The format that plain words in ``request`` ask for ("A vs B", "pros and cons", "evaluate …"), else None."""
+    return next((name for name, wish in _ASKED if wish.search(request or "")), None)
+
+
+def short_names(raw, ok=lambda name: True) -> list[str]:
+    """The strings of ``raw`` as short distinct names (compared the way the grounding check normalises them), those
+    that are too long, empty or not ``ok`` left out. No "|": they become the heads of a table."""
+    out: dict[str, str] = {}
+    for item in raw if isinstance(raw, list) else []:
+        name = " ".join(item.replace("|", "/").split()) if isinstance(item, str) else ""
+        if normalise(name) and len(name) <= NAME_CHARS and ok(name):
+            out.setdefault(normalise(name), name)
+    return list(out.values())
+
+
+def _spelled(name: str, asked: str) -> str | None:
+    """``name`` as ``asked`` spells it, None when it does not name it."""
+    m = re.search(r"(?<!\w)" + r"[\W_]*".join(map(re.escape, normalise(name).split())) + r"(?!\w)", asked, re.I)
+    return " ".join(m.group(0).split()) if m and normalise(name) else None
+
+
+def _parse_brief(text: str, asked: str = "", fixed: str | None = None) -> ResearchBrief:
     """The ``brief.draft`` reply as a ResearchBrief — the validate hook: a
     reply without a ``sub_questions`` list raises (and is retried). The v4
     fields take their deterministic defaults when missing or malformed: an
     unknown archetype → ``DEFAULT_ARCHETYPE``; a recency hint is passed on as
-    given (``resolve_recency`` ignores an unusable one with a note)."""
+    given (``resolve_recency`` ignores an unusable one with a note). ``fixed``
+    is the archetype whatever the reply says; one without a block has no
+    options and no criteria, and an option the request does not name is left
+    out (``content.py`` finds those in the evidence)."""
     data = parse_json_obj(text, require_any=("sub_questions",))
     raw_subs = data.get("sub_questions")
     if not isinstance(raw_subs, list):
@@ -181,7 +232,10 @@ def _parse_brief(text: str, asked: str = "") -> ResearchBrief:
         if kind not in ("paper", "repo", "web", "mixed"):
             kind = "mixed"
         sub_qs.append(SubQuestion(q=sq["q"].strip(), kind=kind))
-    archetype = str(data.get("archetype") or "").strip().lower()
+    archetype = fixed or str(data.get("archetype") or "").strip().lower()
+    archetype = archetype if archetype in TEMPLATES else DEFAULT_ARCHETYPE
+    block = TEMPLATES[archetype]["block"]
+    named = [_spelled(n, asked) for n in short_names(data.get("options")) or short_names(data.get("entities"))]
     hint = data.get("recency_hint")
     hint = hint.strip().lower() if isinstance(hint, str) else ""
     return ResearchBrief(
@@ -191,11 +245,13 @@ def _parse_brief(text: str, asked: str = "") -> ResearchBrief:
         summary=str(data.get("summary") or "")[:600],
         success_criteria=[str(c) for c in
                           (data.get("success_criteria") or []) if c][:4],
-        archetype=archetype if archetype in TEMPLATES else DEFAULT_ARCHETYPE,
+        archetype=archetype,
         time_sensitive=_flag(data.get("time_sensitive")),
         recency_hint=hint if hint not in ("", "null", "none") else None,
         is_academic_topic=_flag(data.get("is_academic_topic")),
         entities=_entities(data.get("entities"), asked),
+        options=short_names(named)[:MAX_OPTIONS] if block else [],
+        criteria=short_names(data.get("criteria"))[:MAX_CRITERIA] if block else [],
     )
 
 
@@ -242,8 +298,8 @@ def brief_node(state) -> dict:
     user_request = state.get("user_request") or ""
     feedback = (state.get("plan_feedback") or "").strip()
     prev = state.get("brief") if feedback else None
-    # what the entity phrases must come from: an entity of an earlier plan edit survives the next one
-    asked = "\n".join([user_request, feedback, *((prev or {}).get("entities") or [])])
+    # what the entities and options must come from: one of an earlier plan edit survives the next one
+    asked = "\n".join([user_request, feedback, *((prev or {}).get("options") or []), *((prev or {}).get("entities") or [])])
     calls: list[dict] = []
     # the user's own links, read before drafting (a re-draft keeps those already read) — from the user's
     # own words too: intake's refined request may drop a link ("…from the provided GitHub URL", run e02ea8b8)
@@ -253,6 +309,11 @@ def brief_node(state) -> dict:
                                                    known=state.get("anchors"))
     context = brief_context(anchors)
     context = f"\n{context}\n" if context else ""
+    # the user's choice, else the words they used, in the request as sent or as intake refined it
+    fixed = (rc.compose.format if rc.compose.format in TEMPLATES
+             else asked_format(feedback) or asked_format(raw) or asked_format(user_request))
+    if fixed:
+        context += f'\nThe user wants the report as: {TEMPLATES[fixed]["label"]} (archetype "{fixed}").\n'
 
     def _draft(extra: str = "") -> ResearchBrief:
         if feedback:
@@ -267,8 +328,8 @@ def brief_node(state) -> dict:
                      "Draft the research brief as JSON.")
         res = llm.complete("brief.draft", [SystemMessage(content=BRIEF_SYSTEM),
                                            HumanMessage(content=human[:14000])],
-                           engines=rc.engines, temperature=0.2, max_tokens=1200,
-                           validate=lambda text: _parse_brief(text, asked))
+                           engines=rc.engines, temperature=0.2, max_tokens=1500,
+                           validate=lambda text: _parse_brief(text, asked, fixed))
         calls.extend(r.model_dump() for r in res.records)
         return res.parsed
 

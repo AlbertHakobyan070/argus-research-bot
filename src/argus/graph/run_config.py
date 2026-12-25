@@ -12,9 +12,10 @@ from collections.abc import Iterator, Mapping
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from ..engines.schema import EnginesSnapshot, ExaPrices
+from .archetypes import TEMPLATES
 from .state import Length
 
 Depth = Literal["quick", "standard", "deep", "exhaustive"]
@@ -84,6 +85,14 @@ class ComposeConfig(BaseModel):
     section_min_notes: int = 2
     analyst: bool = True
     calculations: Literal["auto", "off"] = "auto"   # graph/calc.py: worked numbers when the request asks for them
+    format: str = "auto"                            # the user's report format; "auto": Argus decides, "plain": prose only
+
+    @field_validator("format")
+    @classmethod
+    def _known_format(cls, value: str) -> str:
+        if value not in ("auto", "plain", *TEMPLATES):
+            raise ValueError(f"unknown report format {value!r} (expected auto, plain, {', '.join(TEMPLATES)})")
+        return value
 
 
 class PanelConfig(BaseModel):
