@@ -49,7 +49,7 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
-from itertools import groupby
+from itertools import dropwhile, groupby
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
@@ -404,18 +404,21 @@ _ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 
 
 def _uncopied(md: str, above: str) -> str:
-    """``md`` without what it copies of the block ``above`` it: two entries or more in a row, and the labels that lead to
-    them. A single one may lead to what the writer has to say about it."""
+    """``md`` without a copy of the whole block ``above`` it. A part of it stays, and so does a list that the writer goes
+    on with: the labels in it are those of the writer's own points, too."""
     def words(line: str) -> str:
-        return " ".join(re.findall(r"\w+", CITE_RE.sub("", _ITEM.sub("", line)).lower()))
+        return " ".join(re.findall(r"\w+", CITE_RE.sub("", _ITEM.sub("", line)).lower())) or line.strip()   # or a fence
 
-    said = {words(line): bool(CITE_RE.search(line)) for line in ("", HEADING, *above.split("\n"))}    # an entry has a source
+    block = above.split("\n")
+    said = {words(line) for line in ("", HEADING, *block)}
+    entries = {words(line) for line in block if CITE_RE.search(line)}
     out: list[str] = []
-    for own, lines in groupby(md.split("\n"), key=lambda line: words(line) not in said):
+    for own, lines in groupby([*md.split("\n"), ""], key=lambda line: words(line) not in said):
         run = list(lines)
-        copied = [i for i, line in enumerate(run) if said.get(words(line))]
-        out += run if own or len(copied) < 2 else ["", *run[copied[-1] + 1:]]
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+        after = next((i for i in range(len(run), 0, -1) if words(run[i - 1]) in entries), 0)      # the last entry's
+        whole = entries <= {words(line) for line in run} and after < len(run)
+        out += ["", *dropwhile(lambda line: not line.strip(), run[after:])] if whole and not own else run
+    return "\n".join(out).strip()
 
 
 def _body(reply: str, title: str = "", above: str = "") -> tuple[str, list[int]]:

@@ -791,14 +791,19 @@ OWN = "- **Producers** map events to partitions [1].\n- **Brokers** keep the log
 @pytest.mark.parametrize("block, reply, kept", [
     (FLOW, "**At a glance**\n\n{block}\n\n{own}", "{own}"),
     (FLOW, "{own}\n\n## At a Glance\n{block}", "{own}"),
-    (FLOW, "- The producer sends records to the leader.\n- **The broker** hands them out in order [2].\n\n{own}", "{own}"),
+    (FLOW, "- The producer sends records to the leader.\n- **The broker** hands them out in order [2].\n- The consumer commits its offset\n\n{own}", "{own}"),
     (SPEEDS, "### At a glance\n\n{block}\n\n{own}", "{own}"),
     (POINTS, "{block}\n\n**Against**\n\n{own}", "**Against**\n\n{own}"),
+    (FLOW, "```sh\nls\n```\n\n{block}\n\n```\npwd\n```\n\n{own}", "```sh\nls\n```\n\n```\npwd\n```\n\n{own}"),
+    (FLOW, "```python\ndef a(): ...\n\n\ndef b(): ...\n```\n\n{own}", None),
+    (POINTS, "**For**\n\n- Small binaries [1]\n- Few pauses [2]\n- It compiles to C [4]\n\n**Against**\n\n- Few libraries [3]", None),
+    (POINTS, "{block}\n- No debugger [4]", None),
     (FLOW, "1. The producer sends records to the leader [1]\n   It waits for the acks [1].\n2. The broker hands them out in order [2]\n"
            "   One partition, one order [2].", None),
     (FLOW, "At a glance, the producer sends records to the leader [1].\n\n{own}", None),
     (POINTS, "**For**\n\n{own}\n\n**Against**\n\n- Few libraries [3]", None)],
-    ids=["above", "below", "without-numbers", "table", "a-label-of-its-own", "one-by-one-to-explain-it", "a-sentence", "its-labels"])
+    ids=["above", "below", "without-numbers", "table", "a-label-of-its-own", "between-code", "blank-lines-in-code",
+         "a-part-to-go-on-from", "the-whole-to-go-on-from", "one-by-one-to-explain-it", "a-sentence", "its-labels"])
 def test_a_writer_does_not_say_the_block_above_its_text_again(block, reply, kept):
     reply, kept = (t and t.format(block=shown(block), own=OWN) for t in (reply, kept))
     assert _body(reply, above=shown(block))[0] == (kept or reply)
