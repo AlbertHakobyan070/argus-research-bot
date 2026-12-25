@@ -17,10 +17,10 @@ from argus.graph.run_config import RunConfig
 
 from helpers import fake_engines_snapshot, fake_llm, make_run_config
 
-BLOCKS = {"comparison": "table", "decision": "table", "tradeoffs": "sides", "evaluation": "scorecard"}
+BLOCKS = {"comparison": "table", "decision": "table", "tradeoffs": "sides", "evaluation": "scorecard", "system": "diagram"}
 
 
-def test_four_formats_have_a_block_of_their_own():
+def test_five_formats_have_a_block_of_their_own():
     assert {name: t["block"] for name, t in TEMPLATES.items() if t["block"]} == BLOCKS
     assert all(t["label"].strip() for t in TEMPLATES.values())
 
@@ -40,7 +40,14 @@ def test_four_formats_have_a_block_of_their_own():
     ("evaluate Kafka vs RabbitMQ", "comparison"),
     ("Critically assess the DecisionRAG paper. Check its results versus the baselines.", "evaluation"),
     ("I need a database. Compare DuckDB and Polars.", "comparison"),
+    ("architecture diagram of Kubernetes", "system"),
+    ("Draw me how OAuth 2.0 works as a diagram", "system"),
+    ("Explain Kafka with a diagram", "system"),
+    ("Kafka vs RabbitMQ, with a diagram", "comparison"),
     ("how attention works", None),
+    ("Venn diagrams in probability", None),
+    ("how to draw a diagram in Figma", None),
+    ("the architecture of the Louvre", None),
     ("LLM evaluation methods", None),                            # a topic, not a wish
     ("how did inflation change compared to last year", None),
     ("the CAP theorem and its trade-offs explained", None),
@@ -63,6 +70,10 @@ def test_plain_words_in_the_request_name_the_format(request_, expected):
     ("add pros and cons", None, "tradeoffs"),
     ("pros/cons please", None, "tradeoffs"),
     ("rate them on a scorecard", None, "evaluation"),
+    ("add a diagram", None, "system"),
+    ("Draw the architecture, please", None, "system"),
+    ("show it as a flowchart", None, "system"),
+    ("explain what the phase diagram says", None, None),
     ("compare it with Kafka", None, None),                              # in the text, as always
     ("explain what a hash table does", None, None),
     ("say how the tables are partitioned", None, None),
@@ -82,17 +93,26 @@ def test_plain_words_in_the_request_name_the_format(request_, expected):
     ("drop the con about the price", "sides", ""),
     ("add another advantage", "sides", ""),
     ("the second drawback is wrong", "sides", ""),
+    ("add ZooKeeper to the diagram", "diagram", ""),
+    ("the arrow from the broker to the consumer is wrong", "diagram", ""),
+    ("make the diagram bigger, with the controller in it", "diagram", ""),
     # another one in its place
     ("turn the table into pros and cons", "table", "tradeoffs"),
     ("pros and cons instead of a table", "table", "tradeoffs"),
     ("make it a scorecard", "table", "evaluation"),
     ("as a table, please", "sides", "comparison"),
+    ("turn the table into a diagram", "table", "system"),
+    ("a diagram instead of the pros and cons", "sides", "system"),
+    ("make it a table", "diagram", "comparison"),
+    ("turn the diagram into pros and cons", "diagram", "tradeoffs"),
     ("add a comparison table", "sides", "comparison"),                  # no writer can add one, and one block is shown
     # none
     ("drop the table", "table", "plain"),
     ("No table, please", "table", "plain"),
     ("get rid of the whole table", "table", "plain"),
     ("remove the pros and cons", "sides", "plain"),
+    ("no diagram, please", "diagram", "plain"),
+    ("turn the diagram into a list", "diagram", "plain"),
     ("write it as prose", "table", "plain"),
     ("turn the table into bullet points", "table", "plain"),
     ("I don't want the table", "table", "plain"),
@@ -112,6 +132,8 @@ def test_plain_words_in_the_request_name_the_format(request_, expected):
     ("no fluff, just the facts", "table", None),
     ("use bullet points instead of long paragraphs", "table", None),
     ("remove the section about history", "table", None),
+    ("say more about the architecture", "table", None),
+    ("explain the architecture in more depth", None, None),
     ("make it shorter", "table", None),
     ("add the pros and cons of each as well", "table", None),
     ("assess the risks more critically", "table", None),
@@ -176,6 +198,12 @@ def test_the_request_beats_the_model_and_the_users_choice_beats_the_request(monk
     assert brief["archetype"] == "tradeoffs" and 'archetype "tradeoffs"' in seen[0][1]
     brief, seen = _brief(monkeypatch, "Kafka internals", archetype="decision")
     assert brief["archetype"] == "decision" and "archetype" not in seen[0][1], "nothing asked for: the brief decides"
+
+
+def test_a_system_is_asked_for_its_parts_and_compares_nothing(monkeypatch):
+    brief, seen = _brief(monkeypatch, "How does Kafka work?", config={"compose.format": "system"}, options=["Kafka"], criteria=["speed"])
+    assert (brief["archetype"], brief["options"], brief["criteria"]) == ("system", [], [])
+    assert "which parts it has and what each part does with which other one" in seen[0][1]
 
 
 def test_the_users_own_words_count_when_intake_rewrote_the_request(monkeypatch):

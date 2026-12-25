@@ -4,19 +4,24 @@
 ``content.py`` fills ``state["content"]`` with entries: what the evidence says
 about one option on one criterion (or for and against it), each resting on
 claims whose quote was found on its page. Only here do they become a table, two
-lists or a scorecard, so no model writes a table and none can break one. The
-layout follows from what is left when it is drawn: under half of the cells, or a
-single option, gives a list per option; fewer than two entries give nothing, and
-the prose stands alone. ``draw`` says what it stepped down from and why.
+lists, a scorecard or a diagram, so no model writes a table and none can break
+one. The layout follows from what is left when it is drawn: under half of the
+cells, a single option or too few arrows give a list; fewer than two entries give
+nothing, and the prose stands alone. ``draw`` says what it stepped down from and
+why.
 
 An entry: ``{"option", "criterion", "side": "" | "for" | "against", "reading",
 "value", "evidence": [{"source_id", "claim", "quote"}], "judged": True | None}``.
+One of a diagram is an arrow: from the part "option" to the part "criterion", its
+"side" is "to" and its value a sentence that names both.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from math import ceil
 
+from .. import diagram
 from ..formulas import in_cell, mask, unmask
 
 HEADING = "At a glance"
@@ -91,18 +96,27 @@ def _lists(options: list[str], criteria: list[str], at: dict, block: str, headed
     return "\n\n".join(parts), bare
 
 
+def _system(parts: list[str], entries: list[dict]) -> str:
+    """The parts with numbered arrows between them, and the list that says what each stands for and on which source."""
+    says = {(parts.index(e["option"]), parts.index(e["criterion"])): _cited(e) for e in entries}
+    links = diagram.numbered(parts, list(says))
+    return f"{diagram.markdown(parts, links)}\n\n" + "\n".join(f"{k}. {says[link]}" for k, link in enumerate(links, 1))
+
+
 def draw(content: dict | None, *, keep: Callable[[dict], bool] = lambda entry: True,
          table: bool = True) -> tuple[str, list[str]]:
     """The block of ``content`` without its heading ("" for none) and the notes on what it could
     not show. ``keep``: which entries still stand; ``table=False``: as a list, whatever it could
-    carry (the table was damaged on its way into the report)."""
+    carry (the table or the diagram was damaged on its way into the report)."""
     block = (content or {}).get("block")
     if not block:
         return "", []
     entries = [e for e in content["entries"] if keep(e)]
     if len(entries) < _MIN_ENTRIES:
         return "", [f"{block} → prose: {'only 1' if entries else 'no'} entry passed the checks"]
-    options = [o for o in content["options"] if any(e["option"] == o for e in entries)]
+    over = len(entries) - diagram.MAX_LINKS if block == "diagram" else 0
+    entries = entries[:-over] if over > 0 else entries
+    options = [o for o in content["options"] if any(o in (e["option"], e["criterion"]) for e in entries)]
     criteria = [c for c in content["criteria"] if any(e["criterion"] == c for e in entries)]
     at: dict[tuple[str, str], list[dict]] = {}
     for e in entries:
@@ -114,9 +128,20 @@ def draw(content: dict | None, *, keep: Callable[[dict], bool] = lambda entry: T
                 else "each entry was checked against them."))
     if block == "scorecard":
         label += " The readings (strong, mixed, weak) are Argus's own."
+    drawn = block == "diagram" and table and len(entries) >= diagram.MIN_LINKS
+    if drawn:
+        label += " The numbers in the diagram are those of the list."
     parts, notes, shown = [f"_{label}_"], [], block
     cells = len(options) * len(criteria)
-    if block != "sides":
+    if over > 0:
+        notes.append(f"left out of the diagram for lack of room: {over} connections")
+    if block == "diagram" and not drawn:
+        shown = "list"
+        notes.append("diagram → list: " + (f"checked evidence for {len(entries)} connections" if table
+                                           else "the diagram did not survive the report's formatting"))
+        if table:
+            parts.append(f"_Planned as a diagram, but the checked evidence holds only {len(entries)} connections._")
+    elif block not in ("sides", "diagram"):
         alone = [names[0] for names in (options, criteria) if len(names) == 1]
         if block == "scorecard" and len(options) == 1 < len(criteria):
             alone = []
@@ -129,7 +154,9 @@ def draw(content: dict | None, *, keep: Callable[[dict], bool] = lambda entry: T
         if why and table:
             parts.append(f"_Planned as a {block}, but the checked evidence "
                          + (f"is on {alone[0]} only._" if alone else f"fills only {len(at)} of its {cells} cells._"))
-    if shown in ("table", "scorecard"):
+    if block == "diagram":
+        parts.append(_system(options, entries) if drawn else "\n".join(f"- {_cited(e)}" for e in entries))
+    elif shown in ("table", "scorecard"):
         parts.append(_table(options, criteria, at, block))
         if len(at) < cells:
             parts.append("_“–”: the sources read say nothing about it._")
@@ -148,15 +175,17 @@ def draw(content: dict | None, *, keep: Callable[[dict], bool] = lambda entry: T
 
 
 def shown(content: dict | None) -> str:
-    """The block for a prompt: what the reader sees, without the lines in italics about it."""
-    return "\n\n".join(part for part in draw(content)[0].split("\n\n") if not part.startswith("_"))
+    """The block for a prompt: what the reader sees, without the lines in italics about it, and a drawing in words."""
+    return "\n\n".join("(A diagram of these parts, its arrows numbered as below.)" if part.startswith("```") else part
+                       for part in draw(content)[0].split("\n\n") if not part.startswith("_"))
 
 
 def stands(md: str, text: str) -> bool:
     """The finished report ``text`` holds the tables of the block ``md`` as they were drawn: as
-    many rows under the heading, each with as many cells."""
-    def shape(part: str) -> list[int]:
-        return [line.count("|") for line in part.splitlines() if line.startswith("|")]
+    many rows under the heading, each with as many cells; and its diagram."""
+    def shape(part: str) -> tuple:
+        drawing = re.search(r"^```mermaid\n(.*?)^```$", part, re.S | re.M)
+        return [line.count("|") for line in part.splitlines() if line.startswith("|")], drawing and diagram.parse(drawing[1])
 
     section = text.partition(f"## {HEADING}\n")[2].partition("\n## ")[0]
     return shape(section) == shape(md)

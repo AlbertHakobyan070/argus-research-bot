@@ -26,6 +26,7 @@ from html.parser import HTMLParser
 import markdown
 from markdown.inlinepatterns import SubstituteTagInlineProcessor
 
+from .. import diagram
 from ..formulas import _BRACES, PLACEHOLDER, SIGNS, Formula, autoformat, mask, unmask
 from ..graph.assemble import CITE_RE, _code_lines
 from ..graph.glance import HEADING
@@ -213,8 +214,12 @@ def fits(doc: str) -> bool:
             and m.columns <= MAX_COLUMNS)
 
 
+_DRAWN = re.compile(r"^```mermaid\n(.+?)\n```$", re.M | re.S)
+_ELSEWHERE = "*The drawing of it is in report.pdf and in the console.*"        # no message can hold one
+
+
 def md_to_rich_html(md: str) -> str:
-    masked, found = mask(autoformat(md))
+    masked, found = mask(autoformat(_DRAWN.sub(lambda m: _ELSEWHERE if diagram.parse(m[1]) else m[0], md)))
     parser = _Rich(found)
     parser.feed(_MD.reset().convert(masked))
     return re.sub(r"<p>\s*</p>", "", parser.result()).strip()       # what a formula block left of its paragraph

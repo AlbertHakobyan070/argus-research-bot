@@ -37,6 +37,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 
+from . import diagram
 from .formulas import PLACEHOLDER, SIGNS, Formula, autoformat, mask, unmask
 
 logger = logging.getLogger("argus.tools")
@@ -841,6 +842,39 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         ]))
         return [tbl, Spacer(1, 8)]
 
+    def _diagram_card(text: str) -> list:
+        """The drawing of a block that ``diagram.markdown`` wrote; nothing for any other."""
+        from reportlab.graphics import shapes
+        if not (ours := diagram.parse(text)):
+            return []
+        d = diagram.layout(*ours, lambda t: stringWidth(t, fonts["body"], diagram.SIZE))
+
+        def up(points) -> list[float]:              # a page's y grows upwards
+            return [d.height - v if k % 2 else v for k, v in enumerate(points)]
+
+        def words(x: float, y: float, text: str, font: str, size: float, ink) -> None:
+            art.add(shapes.String(*up((x, y)), text, fontName=fonts[font], fontSize=size, fillColor=ink, textAnchor="middle"))
+
+        art = shapes.Drawing(d.width, d.height)
+        for a in d.arrows:
+            way = shapes.Path(strokeColor=GOLD, strokeWidth=1, fillColor=None)
+            way.moveTo(*up(a.start))
+            for step in a.steps:
+                (way.lineTo if len(step) == 2 else way.curveTo)(*up(step))
+            art.add(way)
+            art.add(shapes.Polygon(up([v for point in a.head() for v in point]), fillColor=GOLD, strokeColor=None))
+        for b in d.boxes:
+            art.add(shapes.Rect(*up((b.x, b.y + b.h)), b.w, b.h, rx=5, ry=5, fillColor=QUALITY_BG, strokeColor=GOLD, strokeWidth=0.8))
+            for x, y, line in b.text():
+                words(x, y, line, "body", diagram.SIZE, INK)
+        for k, a in enumerate(d.arrows, 1):
+            x, y = a.badge
+            art.add(shapes.Circle(*up((x, y)), diagram.BADGE, fillColor=PAPER, strokeColor=ACCENT, strokeWidth=0.8))
+            words(x, y + 3, str(k), "body_bold", 8.5, ACCENT)
+        art.renderScale = min(1, (PAGE_H - 2 * MARGIN - 40) / d.height)
+        # in a table: a heading above keeps it as it keeps any other block
+        return [Table([[art]], style=[("ALIGN", (0, 0), (0, 0), "CENTER")]), Spacer(1, 8)]
+
     # ---- page background + hairline frame -----------------------------
     def _draw_page(canvas, _doc):
         canvas.saveState()
@@ -980,7 +1014,7 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
             in_quote = False
         if line.strip().startswith("```"):
             if in_code:
-                flow.extend(_code_card("\n".join(code_buf)))
+                flow.extend(_diagram_card("\n".join(code_buf)) or _code_card("\n".join(code_buf)))
                 code_buf = []
                 in_code = False
             else:
@@ -1052,8 +1086,8 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
     if in_code and code_buf:
         flow.extend(_code_card("\n".join(code_buf)))
 
-    for above, under in zip(flow, flow[1:]):        # a heading takes its rule and the blank lines under it along
-        if above.getKeepWithNext() and isinstance(under, (Spacer, HRFlowable)):
+    for above, under in zip(flow, flow[1:]):        # a heading takes its rule, the blank lines and a line in italics under it along
+        if above.getKeepWithNext() and (isinstance(under, (Spacer, HRFlowable)) or getattr(under, "style", None) is meta):
             under.keepWithNext = 1
 
     problems = [f"formula `{tex[:80].replace('`', chr(39))}`: {problem}" for problem, tex in undrawn.items()]

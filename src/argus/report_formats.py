@@ -23,8 +23,9 @@ _NAME = re.compile(r"[a-z0-9][a-z0-9-]{1,23}")
 LABELS = {"auto": "Auto", "plain": "Prose only", **{name: t["label"] for name, t in TEMPLATES.items()}}
 SHOWS = {"auto": "Argus reads the question and the evidence and decides", "plain": "no table, no lists of its own",
          "comparison": "a table, options by criteria", "decision": "the same table, when you have to choose one",
-         "tradeoffs": "what speaks for and against each option", "evaluation": "a scorecard: criterion, reading, evidence"}
-_ROUND = ("comparison", "tradeoffs", "evaluation")        # the plan card's button: these, the user's own, prose, Auto
+         "tradeoffs": "what speaks for and against each option", "evaluation": "a scorecard: criterion, reading, evidence",
+         "system": "a diagram: its parts and what passes between them"}
+_ROUND = ("comparison", "tradeoffs", "evaluation", "system")      # the plan card's button: these, the user's own, prose, Auto
 
 
 def _key(text: str) -> str:
@@ -33,7 +34,8 @@ def _key(text: str) -> str:
 
 _BUILT_IN = {**{_key(label): name for name, label in LABELS.items()}, **{_key(name): name for name in LABELS},
              "compare": "comparison", "vs": "comparison", "table": "comparison", "pros": "tradeoffs", "pros-cons": "tradeoffs",
-             "trade-offs": "tradeoffs", "evaluate": "evaluation", "sota": "sota_review", "news": "news_update", "prose": "plain"}
+             "trade-offs": "tradeoffs", "evaluate": "evaluation", "sota": "sota_review", "news": "news_update", "prose": "plain",
+             "diagram": "system", "architecture": "system", "topology": "system"}
 
 
 @dataclass(frozen=True)

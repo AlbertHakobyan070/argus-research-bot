@@ -39,8 +39,8 @@ live progress card (stage, counts, last event) follows the run while it works.
      follows the length) — how much research: waves, fetches, gap waves and
      rewrites. Deeper presets read more sources and take longer.
    - **📐 Format** — what opens the report: a table, pros and cons, a
-     scorecard, prose alone, or a format of your own (**Report formats**,
-     below). The card says what Argus plans.
+     scorecard, a diagram, prose alone, or a format of your own (**Report
+     formats**, below). The card says what Argus plans.
    - **⚙ profile** — cycles the engines profiles (see `/engines`); a profile
      that cannot run is marked ⚠ and Approve refuses it with the reason.
    - **🕒 recency** — cycles auto (the brief decides) / past day / week /
@@ -64,11 +64,12 @@ live progress card (stage, counts, last event) follows the run while it works.
    - **📤 Send** — deliver the `.md` + `.pdf` (and finish the run).
    - **🔎 Extend** — another research pass to deepen it (capped rounds).
    - **🔁 Revise** — reply with what to change; Argus rewrites the report
-     from the same evidence with your notes (capped rounds). The table and the
-     code samples follow plain English words: "make it a table", "add a column
+     from the same evidence with your notes (capped rounds). The table, the
+     diagram and the code samples follow plain English words: "make it a table", "add a column
      for the price", "only Lion and Sophia, please", "the memory cost of
      Sophia in the table is wrong", "turn it into pros and cons", "no table",
-     "add a code example". One about the code alone leaves the text as it is.
+     "draw it as a diagram", "the arrow from the broker to the consumer is
+     wrong", "add a code example". One about the code alone leaves the text as it is.
    - **❌ Cancel** — drop the report.
 
 Pre-pin the length without the keyboard: `/research /length long <topic>`.
@@ -81,13 +82,14 @@ with a block of its own under **At a glance**:
 | `comparison`, `decision` | a table: the options and what they are judged by | evidence on two options or more |
 | `pros-and-cons` | what speaks for and against each option | points on both sides |
 | `evaluation` | a scorecard: criterion, reading (strong, mixed, weak), evidence | criteria the sources say something about |
+| `system-map` | a diagram: the parts of a system, with a numbered arrow for each thing that passes between two of them | sentences on the pages that name two parts at once |
 | `plain` | nothing: prose alone | – |
 
 The other formats (an explainer, a how-to, a news update…) are prose with
 sections of their own; `/formats` lists them all.
 
 - **Argus decides**, unless you do. It takes the format from the question
-  ("compare…", "pros and cons of…", "evaluate…"), then reads the evidence it
+  ("compare…", "pros and cons of…", "evaluate…", "with a diagram"), then reads the evidence it
   found and settles the rows and columns, which parts read better as steps or
   bullets, and whether you need code. The evidence may change the plan: a
   comparison that finds only one thing to compare becomes an evaluation.
@@ -106,6 +108,12 @@ Where sources disagree, both stand there. There are no scores, no weights and
 no winner. A "–" means that the pages read say nothing about it, not that
 there is nothing to say: from **Standard** depth on, Argus searches once more
 for just these places, and **Extend** does so at any depth.
+
+**The diagram** is drawn in `report.pdf` and in the console, and Obsidian draws
+it from `report.md`. A chat message cannot hold one: there you get the list of
+connections alone. It shows what the pages read say, each arrow with its source,
+and not every connection there is; a part they say nothing checkable about is
+named below it.
 
 **Code samples.** When the answer is something to write, call or install, the
 report also shows a sample or two under **Code samples**. No model writes them:

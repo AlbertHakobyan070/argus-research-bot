@@ -35,7 +35,7 @@ OWN = {"db-check": CHECK, "vendor": REVIEW}
 @pytest.mark.parametrize("asked,means", [
     ("comparison", "comparison"), ("Compare", "comparison"), ("table", "comparison"), ("pros-and-cons", "tradeoffs"),
     ("trade-offs", "tradeoffs"), ("pros", "tradeoffs"), ("evaluate", "evaluation"), ("how-to", "howto"), ("news", "news_update"),
-    ("sota_review", "sota_review"), ("auto", "auto"), ("plain", "plain"),
+    ("sota_review", "sota_review"), ("diagram", "system"), ("architecture", "system"), ("auto", "auto"), ("plain", "plain"),
 ])
 def test_a_format_is_found_by_its_names(asked, means):
     assert formats.resolve(asked, OWN) == formats.Choice(means)
@@ -44,7 +44,7 @@ def test_a_format_is_found_by_its_names(asked, means):
 @pytest.mark.parametrize("typed,means,topic", [
     ("pros and cons Kafka vs RabbitMQ", "tradeoffs", "Kafka vs RabbitMQ"), ("pros & cons Kafka", "tradeoffs", "Kafka"),
     ("how to cook rice", "howto", "cook rice"), ("Comparison table formats", "comparison", "table formats"),
-    ("prose only", "plain", ""),
+    ("prose only", "plain", ""), ("system map OAuth 2.0", "system", "OAuth 2.0"),
 ])
 def test_a_format_of_several_words_is_taken_whole(typed, means, topic):
     choice, rest = formats.take(typed.split(), OWN)
@@ -66,10 +66,10 @@ def test_an_unknown_name_is_refused_with_those_there_are():
 
 def test_the_plan_cards_button_goes_round_the_formats_with_a_block_and_the_users_own():
     at, seen = formats.Choice(), []
-    for _ in range(7):
+    for _ in range(8):
         at = formats.after(at, OWN)
         seen.append(formats.label(at, OWN))
-    assert seen == ["Comparison", "Pros and cons", "Evaluation", "db-check", "vendor", "Prose only", "Auto"]
+    assert seen == ["Comparison", "Pros and cons", "Evaluation", "System map", "db-check", "vendor", "Prose only", "Auto"]
     assert formats.after(formats.Choice("howto"), OWN) == formats.Choice(), "one that is not on the round goes to Auto"
     assert formats.label(formats.Choice("comparison", ("speed",)), OWN) == "Comparison by speed"
     assert formats.label(formats.Choice("howto", (), ("Setup", "Use")), OWN) == "How-to with its own sections"

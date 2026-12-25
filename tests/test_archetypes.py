@@ -13,7 +13,7 @@ from argus.graph import archetypes
 from argus.graph.archetypes import TEMPLATES
 
 ARCHETYPES = {"explainer", "definition", "comparison", "forecast", "sota_review", "howto",
-              "news_update", "decision", "tradeoffs", "evaluation"}
+              "news_update", "decision", "tradeoffs", "evaluation", "system"}
 
 
 def test_the_archetype_set_and_its_default():

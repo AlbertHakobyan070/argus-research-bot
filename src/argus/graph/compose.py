@@ -379,7 +379,7 @@ class _Ctx:
         self.shown = (f"\n\nSHOWN ABOVE YOUR TEXT, under \"{HEADING}\" (the reader has read it: do not repeat it, "
                       f"explain it, say what it rests on and where it does not hold, never write that the evidence lacks "
                       f"what it states"
-                      + ("; what the revision notes ask of a table is done there, write none" if revision_notes else "")
+                      + ("; what the revision notes ask of a table or a diagram is done there, write none" if revision_notes else "")
                       + f"):\n{block}" if block else "")
         if copied := (state.get("content") or {}).get("samples"):
             ids = dict.fromkeys(f"[{s['source_id']}]" for s in copied)

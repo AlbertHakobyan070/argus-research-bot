@@ -20,8 +20,8 @@ research (waves: rerank → parallel fetch → per-source LLM digest
   │
   ▼
 content (what stands beside the prose — a table, for and against, a
-         scorecard or nothing — decided from the evidence, its entries
-         filled and checked)
+         scorecard, a diagram or nothing — decided from the evidence, its
+         entries filled and checked)
   ├── research ──► content (once, for what the table lacks, while the gap
   │                reserve lasts)
   │

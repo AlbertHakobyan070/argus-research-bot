@@ -2,14 +2,18 @@
 
 Runs between research and outline. One ``content.plan`` call reads the evidence
 that came back and decides which block opens the report — a table, for and
-against, a scorecard or none —, what is compared by which criteria, and the form
-of each answer; a format the user asked for stands. ``content.fill`` proposes the
-entries, one call per option, and each entry must pass two checks:
+against, a scorecard, a diagram or none —, what is compared by which criteria,
+and the form of each answer; a format the user asked for stands. ``content.fill``
+proposes the entries, one call per option, and each entry must pass two checks:
 
 - code: it rests on 1-3 evidence lines about that option (claims whose quote was
   found on the page), every number in it is in those lines, it is short enough
   for its place and holds no link;
 - the panel's grounding judge reads it beside those lines and nothing else.
+
+The options of a diagram are the parts of one system, and one call asks for all
+of its arrows. The value of an arrow is a sentence that names the part that acts
+and then the other one, and one of its lines names both.
 
 What either rejects is asked for once more with the reason; what fails again
 stays empty and is kept under ``rejected``. ``glance.py`` draws what is left when
@@ -27,14 +31,17 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
+from itertools import zip_longest
 from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 
-from .. import llm
+from .. import llm, quarantine
+from ..diagram import MAX_LINKS, MAX_PARTS, MIN_PARTS
 from ..engines.roles import DEGRADABLE_ROLES
 from ..formulas import clip, mask
 from . import run_config, samples
@@ -57,7 +64,7 @@ _ROUNDS = 2                         # a fill and one repair
 _PLAN_CHARS, _PLAN_LINE = 12_000, 160
 _ASKED_CHARS = 600                  # of a Revise request
 _FILL_CHARS, _FILL_LINE = 14_000, 320
-_VALUE_CHARS = {"table": 60, "scorecard": 90, "sides": 140}
+_VALUE_CHARS = {"table": 60, "scorecard": 90, "sides": 140, "diagram": 110}
 _SLACK = 1.5                        # small models miss the length they are told by a few characters: no reason to lose an entry
 _MAX_BULLETS = 2                    # sub-questions answered as a list: a report is prose
 _MAX_LINES, _MAX_SOURCES = 3, 2     # what an entry may rest on (the judge is shown three claims of a note)
@@ -90,10 +97,15 @@ Return ONLY JSON:
   "decision": the same table, when the user has to choose one of them;
   "tradeoffs": what speaks for and against one thing or several;
   "evaluation": how good one thing or several are, criterion by criterion;
-  "none": prose alone. Take it for a history, a mechanism, a definition, a
-  procedure or news, and whenever the evidence measures nothing twice.
+  "system": a drawing of the parts of one thing and of what passes between them,
+  for how it is built or how it works, when the evidence says which part sends
+  to, calls, reads or controls which other one;
+  "none": prose alone. Take it for a history, a definition, a procedure or news,
+  and whenever the evidence measures nothing twice and names no such parts.
 - options: the 1-{MAX_OPTIONS} things, those of the plan first and spelled as there;
-  others only if the plan names none, or just one for a table. "also":
+  others only if the plan names none, or just one for a table. For "system" its
+  {MIN_PARTS}-{MAX_PARTS} parts, by the plain names the evidence has for them ("broker"), never a step,
+  a property or a result. "also":
   abbreviations or longer names the evidence uses for exactly that thing, never
   a version, a variant or a part of it; [] if there are none.
 - criteria: 3-{MAX_CRITERIA} names of at most four words, those of the plan first. The
@@ -103,9 +115,10 @@ Return ONLY JSON:
   or asks to see code. Lines of it are then copied from the sources.
 """
 
-_RULES = """- Use only what the lines say about this option. A line about something else
+_OF_ONE = """- Use only what the lines say about this option. A line about something else
   proves nothing.
-- "lines": the numbers of the 1-3 lines the entry rests on. Everything the value
+"""
+_RULES = """- "lines": the numbers of the 1-3 lines the entry rests on. Everything the value
   says must be in them.
 - Copy a number as the line states it, with its unit and condition. No rounding,
   no arithmetic.
@@ -128,7 +141,7 @@ Return ONLY JSON:
   or quantity does not.
 - Only where another source states a different value for the same thing, add that
   as a second entry with "differs": true.
-{_RULES}""",
+{_OF_ONE}{_RULES}""",
     "scorecard": f"""You rate one option criterion by criterion from numbered evidence
 lines.
 
@@ -143,7 +156,7 @@ Return ONLY JSON:
   place or quantity does not.
 - "reading": how good that result is for the user's question. Leave it out if the
   lines do not allow one.
-{_RULES}""",
+{_OF_ONE}{_RULES}""",
     "sides": f"""You list what speaks for and against one option from numbered evidence
 lines.
 
@@ -157,6 +170,22 @@ Return ONLY JSON:
   point each, no point twice.
 - "value": one sentence of at most {_VALUE_CHARS["sides"]} characters, with the condition it
   holds under if the lines name one.
+{_OF_ONE}{_RULES}""",
+    "diagram": f"""You list what the parts of one system do with each other, from numbered
+evidence lines.
+
+Return ONLY JSON:
+{{"entries": [{{"from": 1, "to": 2, "value": "<one sentence>", "lines": [3]}}, ...]}}
+
+- "from": the number of the part that acts: it sends, calls, reads, writes, starts
+  or controls. "to": the number of the part it acts on.
+- One entry for each connection a line states, the main way through the system
+  first, at most {MAX_LINKS}. The line must name both parts. Two parts that merely stand
+  in one line are not connected, and what a part is or does by itself is no
+  connection.
+- "value": one sentence of at most {_VALUE_CHARS["diagram"]} characters that names the acting part first,
+  then what it does, then the other part: "The producer sends records to the
+  broker in batches". Call each part by its name in the list, not by a shorter one.
 {_RULES}""",
 }
 
@@ -188,19 +217,76 @@ def _lines(state, rc: run_config.RunConfig) -> list[dict]:
             for n in notes for c in n.get("claims") or [] if c.get("quote_verified") is True and c.get("text")]
 
 
+def _singular(text: str) -> str:
+    """``text`` as names are compared, each word without its plural: "Brokers" and "broker", "caches" and "cache"."""
+    return re.sub(r"y\b", "i", re.sub(r"(?<=ss)es\b|(?<=[^\Ws])(?:es?|s)\b", "", normalise(text)))
+
+
+def _ends(name: str) -> list[str]:
+    """"kube controller manager" → "controller manager", "manager"."""
+    words = name.split()
+    return [" ".join(words[k:]) for k in range(1, len(words))]
+
+
+def _named(content: dict) -> Callable[[str], set[str]]:
+    """A function from a text to the options it names, by any of their names; the parts of a system in the plural
+    too, and by the end of a name that no other part shares ("the scheduler" is the kube-scheduler)."""
+    diagram = content["block"] == "diagram"
+    like = _singular if diagram else str
+    owner = {like(name): o for o in content["options"] for name in (o, *content["also"].get(o, []))}
+    ends = Counter(end for o in content["options"] for end in _ends(like(o))) if diagram else {}
+    for o in content["options"] if diagram else ():
+        owner |= {end: o for end in _ends(like(o)) if ends[end] == 1 and end not in owner}
+    found = namer(owner)
+    return lambda text: {owner[n] for n in found(like(text))}
+
+
+def _pages(state, ids: Iterable[int], what: str, rnd: int) -> tuple[dict[int, str], list[str]]:
+    """The saved pages of the sources ``ids`` (id → text). One that cannot be read costs only what was wanted of it,
+    with a note."""
+    fetched, pages, notes = state.get("fetched") or [], {}, []
+    for i in ids:
+        path = fetched[i - 1].get("markdown_path") if i <= len(fetched) else None
+        try:
+            if path and Path(path).is_file():
+                pages[i] = Path(path).read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            notes.append(f"[r{rnd}] format: no {what} from source {i}: its saved page could not be read ({e.strerror})")
+    return pages, notes
+
+
+def _said(state, content: dict, lines: list[dict], rnd: int) -> tuple[list[dict], list[str]]:
+    """What the pages behind ``lines`` say in one sentence about two parts of a system, word for word, and the notes on
+    pages that could not be read: the evidence keeps a few claims of a page, and an arrow needs one that names both its
+    ends. Each pair of parts has its turn."""
+    named, of = _named(content), {ln["source_id"]: ln for ln in lines}
+    pages, notes = _pages(state, of, "sentences", rnd)
+    pairs: dict[frozenset, list[dict]] = {}
+    for i, page in pages.items():
+        for sentence in quarantine.sentences(page):
+            text = " ".join(sentence.split())
+            pair = frozenset(named(text)) if 30 <= len(text) <= 300 else frozenset()
+            if 2 <= len(pair) <= 3:
+                pairs.setdefault(pair, []).append({**of[i], "claim": text, "quote": text})
+    for some in pairs.values():
+        some.sort(key=lambda ln: (-ln["relevance"], len(ln["claim"])))
+    return [ln for turn in zip_longest(*pairs.values()) for ln in turn if ln], notes
+
+
 def _about(lines: list[dict], content: dict) -> dict[str, list[dict]]:
     """The lines about each option: those that name it, else those on a page whose title names it
-    and no other. With a single option the research was about nothing else."""
-    options = content["options"]
+    and no other. With a single option the research was about nothing else. For a diagram, under "",
+    those that name two of its parts."""
+    options, named = content["options"], _named(content)
+    if content["block"] == "diagram":
+        return {"": [ln for ln in lines if len(named(f"{ln['claim']} {ln['quote']}")) > 1]}
     if len(options) == 1:
         return {options[0]: lines}
-    owner = {name: o for o in options for name in (o, *content["also"].get(o, []))}
-    named = namer(owner)
     out: dict[str, list[dict]] = {o: [] for o in options}
     for ln in lines:
-        here = {owner[n] for n in named(f"{ln['claim']} {ln['quote']}")}
+        here = named(f"{ln['claim']} {ln['quote']}")
         if not here:
-            titled = {owner[n] for n in named(ln["title"])}
+            titled = named(ln["title"])
             here = titled if len(titled) == 1 else here
         for o in here:
             out[o].append(ln)
@@ -249,37 +335,53 @@ def _distinct(criteria: list[str]) -> list[str]:
     return [name for name, _ in out]
 
 
+def _planned(brief: ResearchBrief, block: str | None) -> list[str]:
+    """The options of the plan; what a table compares is no part of a system, and a part is nothing to compare."""
+    return brief.options if (block == "diagram") == (_BLOCKS.get(brief.archetype) == "diagram") else []
+
+
+def _heads(name, split: bool) -> list:
+    """``name``; ``split``: "Broker (leader)" as "Broker" and "leader"."""
+    m = re.fullmatch(r"(.+?)\s+\((.+)\)\s*", name) if split and isinstance(name, str) else None
+    return [m[1], m[2]] if m else [name]
+
+
 def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[dict], asked: str) -> tuple[list[str], dict]:
     """What is compared or judged, and the other names of each. The request's options stand; where
     it names none (for a table: fewer than two) those of the planner that two evidence lines name,
-    by any of their names. A Revise request (``asked``) adds those it names, or lets some go."""
-    said = [f"{ln['claim']} {ln['quote']}" for ln in lines]
-    options = list(brief.options)
+    by any of their names. A Revise request (``asked``) adds those it names, or lets some go.
+    For a diagram: the parts, of which one line is enough, and "Broker" is none of "Broker leader"."""
+    diagram = block == "diagram"
+    like, same = (_singular, lambda a, b: _singular(a) == _singular(b)) if diagram else (str, _same)
+    said = [like(f"{ln['claim']} {ln['quote']}") for ln in lines]
+    options = list(_planned(brief, block))
     groups = [names for o in offered
-              if (names := short_names([o.get("name"), *(o["also"] if isinstance(o.get("also"), list) else [])]))]
+              if (names := short_names([*_heads(o.get("name"), diagram), *(o["also"] if isinstance(o.get("also"), list) else [])]))]
     if _LETS_GO.search(asked):
-        options = [o for o in options if any(_same(names[0], o) for names in groups)] or options
-    named = [names[0] for names in groups if namer(names)(asked) and not any(_same(names[0], o) for o in options)]
-    if named:
-        options = [*options, *named][:MAX_OPTIONS]
+        options = [o for o in options if any(same(names[0], o) for names in groups)] or options
+    named = [names[0] for names in groups if namer(map(like, names))(like(asked)) and not any(same(names[0], o) for o in options)]
+    most = MAX_PARTS if diagram else MAX_OPTIONS
+    if named and (options or not diagram):
+        options = [*options, *named][:most]
     elif _ADDS.search(asked) or not options or (block == "table" and len(options) < 2):
-        heads = {normalise(n) for n in (*options, *(names[0] for names in groups))}
+        heads = {normalise(like(n)) for n in (*options, *(names[0] for names in groups))}
         for name, *more in groups:
-            mentions = namer([name, *(n for n in more if normalise(n) not in heads)])
-            if len(options) < MAX_OPTIONS and not any(_same(name, o) for o in options) and sum(
-                    bool(mentions(text)) for text in said) >= 2:
+            mentions = namer([like(name), *(like(n) for n in more if normalise(like(n)) not in heads)])
+            if len(options) < most and not any(same(name, o) for o in options) and sum(
+                    bool(mentions(text)) for text in said) >= (1 if diagram else 2):
                 options.append(name)
     also: dict[str, list[str]] = {}
-    taken = set(map(normalise, options))
+    taken = {normalise(like(o)) for o in options}
     for names in groups:
         mine = (next((o for o in options if normalise(o) == normalise(names[0])), None)      # "e-cigarettes", not "cigarettes"
-                or next((o for o in options if _same(o, names[0])), None))
+                or next((o for o in options if same(o, names[0])), None))
         for n in names if mine else []:
             # a plain word of its own ("the broker") would claim lines about anything; "Lion-VR" is a kind of Lion
-            proper = any(ch.isupper() or ch.isdigit() for ch in n) or set(normalise(n).split()) & set(normalise(mine).split())
-            if normalise(n) not in taken and proper and not namer([mine])(n) and any(map(namer([n]), said)):
+            proper = (diagram or any(ch.isupper() or ch.isdigit() for ch in n)
+                      or set(normalise(n).split()) & set(normalise(mine).split()))
+            if normalise(like(n)) not in taken and proper and not namer([like(mine)])(like(n)) and any(map(namer([like(n)]), said)):
                 also.setdefault(mine, []).append(n)
-                taken.add(normalise(n))
+                taken.add(normalise(like(n)))
     return options, also
 
 
@@ -303,15 +405,16 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
     request about it; the brief then holds what it shows now."""
     chosen = rc.compose.format if rc.compose.format in TEMPLATES else ""
     name, fixed = chosen or brief.archetype, bool(chosen or brief.fixed or asked)
+    planned = _planned(brief, _BLOCKS.get(name))
     subs = "\n".join(f"{k}. {sq.q}" for k, sq in enumerate(brief.sub_questions)) or "(none)"
     evidence = "\n".join(f"[{ln['source_id']}] {clip(ln['claim'], _PLAN_LINE)}" for ln in _pick(lines, _PLAN_CHARS, _PLAN_LINE))
     human = (f"Question: {state.get('user_request') or ''}\n"
              + (f"The user asked for this format, keep it: {name}\n" if fixed
                 else f"Format planned before the research: {name if name in _BLOCKS else 'none'}. Change it if the evidence "
                      "calls for another.\n")
-             + f"Options of the plan: {'; '.join(brief.options) or '(none)'}"
+             + f"Options of the plan: {'; '.join(planned) or '(none)'}"
              + (" (a table needs at least two: name what it is compared with)\n"
-                if _BLOCKS.get(name) == "table" and len(brief.options) == 1 else "\n") +
+                if _BLOCKS.get(name) == "table" and len(planned) == 1 else "\n") +
              (f"Criteria the user set, keep exactly these: {'; '.join(rc.compose.criteria)}" if rc.compose.criteria and not asked
               else f"Criteria of the plan: {'; '.join(brief.criteria) or '(none)'}")
              + (f'\nThe reader of the report now asks: "{asked}"\nReturn the options and the criteria it should show after '
@@ -348,6 +451,8 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
         errors.append(f"[r{rnd}] format: {fmt} → evaluation: only {options[0]} is named in the evidence")
         fmt, block = "evaluation", "scorecard"
     missing = ("" if not block
+               else "" if block == "diagram" and len(options) >= MIN_PARTS
+               else "fewer than three parts are named in the evidence" if block == "diagram"
                else f"nothing to {'compare' if block == 'table' else 'judge'} is named in the evidence" if not options
                else "no criterion to judge by" if block != "sides" and not criteria else "")
     if missing:
@@ -369,8 +474,14 @@ def _slot(entry: dict) -> str:
     return entry["criterion"] or entry["side"]
 
 
+def _place(entry: dict) -> str:
+    return f"{entry['option']} → {entry['criterion']}" if entry["side"] == "to" else _slot(entry)
+
+
 def _open(content: dict, option: str) -> list[str]:
-    """The criteria (or sides) of ``option`` that still want an entry."""
+    """The criteria (or sides) of ``option`` that still want an entry; the parts of a diagram while it has room for arrows."""
+    if content["block"] == "diagram":
+        return content["options"] if len(content["entries"]) < MAX_LINKS else []
     have = Counter(_slot(e) for e in content["entries"] if e["option"] == option)
     return ([s for s in _SIDES if have[s] < _ENOUGH] if content["block"] == "sides"
             else [c for c in content["criteria"] if not have[c]])
@@ -378,7 +489,11 @@ def _open(content: dict, option: str) -> list[str]:
 
 def _gaps(content: dict) -> list[str]:
     """The places without an entry as questions for a search, those of the best-filled criteria first:
-    what the sources tell of the others they will tell of these."""
+    what the sources tell of the others they will tell of these. Of a diagram, the parts no arrow touches."""
+    if content["block"] == "diagram":
+        drawn = {part for e in content["entries"] for part in (e["option"], e["criterion"])}
+        return [f"What does the {o} send to or get from the other parts ({', '.join(p for p in content['options'] if p != o)})?"
+                for o in content["options"] if o not in drawn][:_GAPS]
     options, have = content["options"], {(e["option"], _slot(e)) for e in content["entries"]}
     if content["block"] == "sides":
         return [ask.format(o) for side, ask in _SIDES.items() for o in options if (o, side) not in have][:_GAPS]
@@ -405,7 +520,12 @@ def _entry(raw: dict, content: dict, option: str, slots: list[str], lines: list[
     """A raw entry of a reply as ``(entry, why it cannot stand or "")``; None when it is for no
     place that was asked for."""
     criterion = side = ""
-    if content["block"] == "sides":
+    if content["block"] == "diagram":
+        ends = [content["options"][k - 1] for end in ("from", "to") for k in _ints([raw.get(end)], lambda i: 0 < i <= len(slots))]
+        if len(ends) < 2 or ends[0] == ends[1]:
+            return None
+        option, criterion, side = *ends, "to"
+    elif content["block"] == "sides":
         side = str(raw.get("side") or "").strip().lower()
     else:
         number = _ints([raw.get("criterion")], lambda i: 0 < i <= len(content["criteria"]))
@@ -423,13 +543,17 @@ def _entry(raw: dict, content: dict, option: str, slots: list[str], lines: list[
              "reading": reading if content["block"] == "scorecard" and reading in _READINGS else "", "value": value,
              "evidence": [{k: ln[k] for k in ("source_id", "claim", "quote")} for ln in rests], "judged": None}
     limit, length = _VALUE_CHARS[content["block"]], len(mask(value)[0])
-    names = "|".join(map(re.escape, (option, *content["also"].get(option, []))))
+    names, named = "|".join(map(re.escape, (option, *content["also"].get(option, [])))), _named(content)
     unstated = _unstated(value, " ".join([option, criterion, *(f"{ln['claim']} {ln['quote']}" for ln in rests)]))
     why = ("no value: leave out what the lines do not say" if not value or _NOTHING.fullmatch(value)
            else "names no evidence line of the list" if not rests
            else "holds a link or markup" if _LINK.search(value)
            else f"too long: {length} characters, at most {limit}" if length > _SLACK * limit
            else f"{', '.join(unstated)} is in none of the lines it names" if unstated
+           else f"must begin with {option}, the part that acts, and then name {criterion}" if side == "to" and not (
+               criterion in named(value) and any(named(value[:m.end()]) == {option} for m in re.finditer(r"\S+", value)))
+           else "none of the lines it names speaks of both parts" if side == "to" and not any(
+               {option, criterion} <= named(f"{ln['claim']} {ln['quote']}") for ln in rests)
            # "AdamW generalizes better than Adam" speaks for AdamW
            else f"compares something else with {option}: no point for it" if side == "for" and re.search(
                rf"\b(?:than|beats?|outperform(?:s|ed|ing)?) (?:the |plain |standard )?(?:{names})(?!\w)", value, re.I) else "")
@@ -462,6 +586,8 @@ def _room(content: dict) -> int:
 
 
 def _sentence(e: dict) -> str:
+    if e["side"] == "to":
+        return e["value"]
     if e["side"]:
         return f"{'An advantage' if e['side'] == 'for' else 'A drawback'} of {e['option']}: {e['value']}"
     return f"{e['option']} — {e['criterion']}: {e['value']}"
@@ -487,24 +613,31 @@ def _judge(entries: list[dict], state, rc: run_config.RunConfig, calls: list[dic
 
 
 def _prompt(request: str, content: dict, option: str, slots: list[str], lines: list[dict], rejected: list[dict]) -> str:
-    also = content["also"].get(option)
-    there = [f"- {_slot(e)}: {e['value']}" for e in content["entries"] if e["option"] == option and e["side"]]
+    def called(name: str) -> str:
+        return name + (f" (also called {', '.join(also)})" if (also := content["also"].get(name)) else "")
+
+    diagram = content["block"] == "diagram"
+    there = [f"- {_place(e)}: {e['value']}" for e in content["entries"] if diagram or e["option"] == option and e["side"]]
     return "\n\n".join(x for x in [
-        f"Question: {request}\nOption: {option}" + (f" (also called {', '.join(also)})" if also else ""),
-        f"Sides: {', '.join(slots)} (at most {_room(content)} points each)" if content["block"] == "sides"
+        f"Question: {request}" + ("" if diagram else f"\nOption: {called(option)}"),
+        "Parts:\n" + "\n".join(f"{k}. {called(o)}" for k, o in enumerate(content["options"], start=1)) if diagram
+        else f"Sides: {', '.join(slots)} (at most {_room(content)} points each)" if content["block"] == "sides"
         else "Criteria:\n" + "\n".join(f"{content['criteria'].index(c) + 1}. {c}" for c in slots),
         "Already listed, do not repeat:\n" + "\n".join(there) if there else "",
         "Evidence lines:\n" + "\n".join(f"[{k}] {clip(ln['claim'], _FILL_LINE)}" for k, ln in enumerate(lines, start=1)),
         "Rejected before. Correct each from the lines, or leave it out:\n" + "\n".join(
-            f'- {_slot(r)}: "{r["value"]}" — {r["reason"]}' for r in rejected) if rejected else "",
+            f'- {_place(r)}: "{r["value"]}" — {r["reason"]}' for r in rejected) if rejected else "",
         "Return the entries JSON."] if x)
 
 
 def _names(e: dict, content: dict, asked: str, former: list[str]) -> bool:
     """A Revise request names this entry ("the throughput of Kafka is wrong"). A point for or against has no name:
-    it shares a word with the request, the names of the options (and of the ``former`` ones, those before it) aside."""
+    it shares a word with the request, the names of the options (and of the ``former`` ones, those before it) aside.
+    An arrow is named where both its ends are."""
     options = list(dict.fromkeys([*content["options"], *former]))
-    named = namer(options)(asked) if len(options) > 1 else set(options)
+    named = _named({**content, "options": options})(asked) if len(options) > 1 else set(options)
+    if e["side"] == "to":
+        return {e["option"], e["criterion"]} <= named
     if not e["side"]:
         return e["option"] in named and bool(_words(e["criterion"]) & _words(asked))
     names = _words(" ".join([*options, *(n for also in content["also"].values() for n in also)]))
@@ -513,12 +646,12 @@ def _names(e: dict, content: dict, asked: str, former: list[str]) -> bool:
 
 def _meant(e: dict, content: dict, asked: str, former: list[str]) -> bool:
     """The request takes this entry away or has it looked up again; one that adds points or keeps some touches no point."""
-    spares = e["side"] and (_SPARES.search(asked) or (_ADDS.search(asked) and not _REMOVES.search(asked)))
+    spares = e["side"] in _SIDES and (_SPARES.search(asked) or (_ADDS.search(asked) and not _REMOVES.search(asked)))
     return not spares and _names(e, content, asked, former)
 
 
 def _gone(e: dict, content: dict) -> bool:
-    """A point the reader had removed: the last request that names it did so, now or in an earlier Revise."""
+    """A point or an arrow the reader had removed: the last request that names it did so, now or in an earlier Revise."""
     last = next((r for r in reversed(content.get("requests") or []) if _names(e, content, r["asked"], r["options"])), None)
     return bool(e["side"] and last and _REMOVES.search(last["asked"]) and _meant(e, content, last["asked"], last["options"]))
 
@@ -532,6 +665,13 @@ def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd
              for o, mine in _about(lines, content).items()}
     calls: list[dict] = []
     errors: list[str] = []
+    if block == "diagram":
+        said, errors = _said(state, content, lines, rnd)
+        used = sum(len(ln["claim"]) + 8 for ln in about[""])
+        for ln in said:
+            if (used := used + len(ln["claim"]) + 8) > _FILL_CHARS:
+                break
+            about[""].append(ln)
     rejected: dict[str, list[dict]] = {}
 
     def ask(option: str):
@@ -547,10 +687,11 @@ def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd
             return slots, e
 
     for turn in range(_ROUNDS):
-        jobs = [o for o in content["options"] if about[o] and _open(content, o) and (turn == 0 or rejected.get(o))]
+        jobs = [o for o in about if about[o] and _open(content, o) and (turn == 0 or rejected.get(o))]
         with ThreadPoolExecutor(max_workers=_POOL, thread_name_prefix="argus-content") as ex:
             replies = list(ex.map(ask, jobs))
         proposed: list[dict] = []
+        of: list[str] = []                      # the job each of them came from
         for option, (slots, res) in zip(jobs, replies):
             if isinstance(res, llm.EngineError):
                 calls += [a.model_dump() for a in res.attempts]
@@ -562,23 +703,25 @@ def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd
                 entry, why = _entry(raw, content, option, slots, about[option]) or (None, "")
                 if entry is None:
                     continue
-                there = [e for e in (*content["entries"], *proposed) if e["option"] == option and _slot(e) == _slot(entry)]
+                there = [e for e in (*content["entries"], *proposed) if e["option"] == entry["option"] and _slot(e) == _slot(entry)]
                 if _gone(entry, content):
                     continue
                 if why:
                     rejected[option].append({**entry, "reason": why})
                 elif not _repeats(entry, there, block, str(raw.get("differs")).lower() == "true", _room(content)):
                     proposed.append(entry)
+                    of.append(option)
         verdicts, jcalls, jerrors = _judge(proposed, state, rc, calls, rnd)
         calls += jcalls
         errors += jerrors
         for k, entry in enumerate(proposed):
             if (why := verdicts.get(k)) is not None:
-                rejected[entry["option"]].append({**entry, "reason": why})
+                rejected[of[k]].append({**entry, "reason": why})
             else:
                 content["entries"].append({**entry, "judged": True if k in verdicts else None})
+    drawn = {_place(e) for e in content["entries"] if e["side"] == "to"}
     content["rejected"] += [{k: r[k] for k in ("option", "criterion", "side", "value", "reason")}
-                            for o in content["options"] for r in rejected.get(o, []) if _slot(r) in _open(content, o)]
+                            for o, left in rejected.items() for r in left if _slot(r) in _open(content, o) and _place(r) not in drawn]
     return calls, errors
 
 
@@ -590,16 +733,8 @@ def _samples(state, rc: run_config.RunConfig, sources: dict[int, str], shown: li
              rnd: int) -> tuple[list[dict], list[dict], list[str]]:
     """Code from the pages of ``sources`` (id → title), chosen by number and copied: ``(samples, model calls, notes)``.
     What a sample shows is said only where the grounding judge finds it in the code itself."""
-    fetched, pages = state.get("fetched") or [], []
-    errors: list[str] = []
-    for i, title in sources.items():
-        path = fetched[i - 1].get("markdown_path")
-        try:
-            if path and Path(path).is_file():
-                pages.append((i, title, Path(path).read_text(encoding="utf-8", errors="replace")))
-        except OSError as e:
-            errors.append(f"[r{rnd}] format: no code from source {i}: its saved page could not be read ({e.strerror})")
-    blocks = samples.offer(request, pages)
+    pages, errors = _pages(state, sources, "code", rnd)
+    blocks = samples.offer(request, [(i, sources[i], page) for i, page in pages.items()])
     found: list[dict] = []
     calls: list[dict] = []
     rejected: list[str] = []
@@ -646,7 +781,8 @@ def _emit(runtime: Runtime | None, data: dict) -> None:
 def _still(before: dict, content: dict, asked: str) -> list[dict]:
     """The entries of ``before`` that stand after a Revise request: their place is still there, and it is not
     about them (those are looked up again)."""
-    return [e for e in before["entries"] if e["option"] in content["options"] and (e["side"] or e["criterion"] in content["criteria"])
+    there = content["options"] if content["block"] == "diagram" else content["criteria"]
+    return [e for e in before["entries"] if e["option"] in content["options"] and (e["side"] in _SIDES or e["criterion"] in there)
             and not _meant(e, content, asked, before["options"])]
 
 

@@ -274,6 +274,8 @@ def test_the_plan_card_says_what_the_report_will_show():
     assert "Format: vendor" in text and "Judges Kafka, Rabbit\\_MQ by speed, cost" in text
     text = _format_plan({**plan, "format": "plain", "format_label": "Prose only"})
     assert "Format: Prose only" in text and "Kafka" not in text
+    text = _format_plan({**plan, "format": "system", "format_label": "System map"})
+    assert "Format: System map" in text and "Kafka" not in text, "what the brief compares are no parts"
     assert "Compares" not in _format_plan({**plan, "options": []}), "nothing named yet: the evidence decides"
 
 

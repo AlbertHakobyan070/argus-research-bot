@@ -118,19 +118,28 @@ _ASKED = (
     ("evaluation", re.compile(r"\A\W*(?:please |can you |could you )?(?:\w+ly )?(?:evaluate|assess|rate)\b"
                               r"(?! (?:the |this )?(?:integral|limit|expression|sum|product|derivative)\b)"
                               r"|\bscore ?card\b", re.I)),
+    ("system", re.compile(r"\b(?:with|as|plus|including|and) (?:an? |one )(?:(?:simple|small|clear|architecture|system|block|flow) )*"
+                          r"(?:diagrams?|flow ?charts?)\b"
+                          r"|\b(?:architecture|system|block|component|network|topology|data ?flow) (?:diagram|map) (?:of|for)\b"
+                          r"|\A\W*(?:please |can you |could you )?(?:draw|sketch) (?:me |us )?(?:how|the|its|an?)\b"
+                          r"|\A\W*(?:an? |the )?(?:diagram|flow ?chart) of\b", re.I)),
 )
 # The words of a Revise request for the block under "At a glance" (content.py).
 _TABLE = r"(?<!hash )(?<!truth )(?<!lookup )(?<!routing )(?<!database )(?:tables?|matrix)\b(?! of contents| \d)"
 _CARD = r"score ?cards?\b"
+_DIAGRAM = r"(?<!phase )(?<!venn )(?:diagrams?|flow ?charts?|topology|system map)\b"
 _SIDES = r"(?:pros\b.{0,8}\bcons|advantages\b.{0,20}\b(?:disadvantages|drawbacks))\b"
 _NO_BLOCK = (r"(?<!there )(?<!there is )(?<!there's )(?<!there’s )\b(?:no|without|remove|drop|delete|skip|omit|leave out|get rid of"
              r"|(?:don['’]?t|do not) (?:use|want|need|show|include|put|make|add|give(?: me)?)) (?:(?:an?|any|all|the|that|this|whole|entire"
-             rf"|comparison|summary) )*(?:{_TABLE}|{_CARD}|{_SIDES})(?!'?s? (?:row|column|cell|head))"
-             rf"|\b(?:{_TABLE}|{_CARD})[^.!?\n]{{0,20}}\b(?:into|to|as) (?:an? )?(?:\w+ )?(?:lists?|bullets?|text|prose|paragraphs?)\b"
+             rf"|comparison|summary) )*(?:{_TABLE}|{_CARD}|{_SIDES}|{_DIAGRAM})(?!'?s? (?:row|column|cell|head))"
+             rf"|\b(?:{_TABLE}|{_CARD}|{_DIAGRAM})[^.!?\n]{{0,20}}\b(?:into|to|as) (?:an? )?(?:\w+ )?(?:lists?|bullets?|text|prose|paragraphs?)\b"
              r"|\b(?:as|in|into|only|just) (?:(?:plain|running|normal) )?prose\b|\b(?:as|into) (?:(?:plain|running|normal) )?text\b")
-_A_TABLE = (rf"\A\W*(?:an? )?(?:(?:comparison|summary) )?{_TABLE}|\b(?:make|put|turn|convert|show|present|format|add|use|include"
-            rf"|give|want|like|need|prefer|draw|create|should be|there(?: is|['’]s) no|is there no)\b[^.!?\n]{{0,50}}?\b{_TABLE}|\b(?:as|in(?:to)?) (?:an? |one )?(?:\w+ )?{_TABLE}"
+_WANTS = (r"\b(?:make|put|turn|convert|show|present|format|add|use|include|give|want|like|need|prefer|draw|create|should be"
+          r"|there(?: is|['’]s) no|is there no)\b[^.!?\n]{0,50}?\b")
+_A_TABLE = (rf"\A\W*(?:an? )?(?:(?:comparison|summary) )?{_TABLE}|{_WANTS}{_TABLE}|\b(?:as|in(?:to)?) (?:an? |one )?(?:\w+ )?{_TABLE}"
             r"|\bside[- ]by[- ]side\b|\badd (?:an? |another |one )?(?:\w+ )?(?:column|row)\b")
+_A_DIAGRAM = (rf"\A\W*(?:an? )?(?:\w+ )?{_DIAGRAM}|{_WANTS}{_DIAGRAM}|\b(?:as|with|in(?:to)?) (?:an? |one )?(?:\w+ )?{_DIAGRAM}"
+              r"|\b(?:draw|sketch) (?:me |us )?(?:how|the|its|it|an?)\b")
 _INTO_SIDES = rf"\b(?:into|as|to|use|make (?:it|this|that|them)) (?:an? |the )?(?:list of )?{_SIDES}"
 _PARTS = r"\b(?:columns?|rows?|cells?|criteri(?:on|a))\b|\bat a glance\b"
 
@@ -214,26 +223,29 @@ def asked_format(request: str) -> str | None:
 
 
 def asked_block(note: str, block: str | None) -> str | None:
-    """What a Revise request wants of the ``block`` under "At a glance" ("table", "scorecard", "sides" or None),
+    """What a Revise request wants of the ``block`` under "At a glance" ("table", "scorecard", "sides", "diagram" or None),
     by its words: another format, "plain" (no block), "" (this one with other rows, columns or values) or None
     (its words name no block: the writers' business, as ever)."""
     unwanted = " ".join(m.group(0) for m in re.finditer(_NO_BLOCK, note, re.I | re.S))
     wanted = re.sub(_NO_BLOCK, " ", note, flags=re.I | re.S)
-    own = r"\b(?:pros|cons?|(?:dis)?advantages?|drawbacks?)\b" if block == "sides" else rf"\b{_TABLE}|\bcomparison\b" + (rf"|{_CARD}" if block == "scorecard" else "")
+    own = (r"\b(?:pros|cons?|(?:dis)?advantages?|drawbacks?)\b" if block == "sides" else rf"\b{_DIAGRAM}|\barrows?\b" if block == "diagram"
+           else rf"\b{_TABLE}|\bcomparison\b" + (rf"|{_CARD}" if block == "scorecard" else ""))
 
     def says(pattern: str, text: str = wanted) -> bool:
         return re.search(pattern, text, re.I | re.S) is not None
 
-    # a writer can add two lists, but no table: only for those does the block there is have to go by its words
+    # a writer can add two lists, but no table and no drawing: only for those does the block there is have to go by its words
     if block != "sides" and says(_SIDES) and (not block or says(_INTO_SIDES) or says(r"\binstead\b|\brather than\b")):
         return "tradeoffs"
     if block != "scorecard" and says(_CARD):
         return "evaluation"
-    if block in (None, "sides") and says(_A_TABLE):
+    if block in (None, "sides", "diagram") and says(_A_TABLE):
         return "comparison"
+    if block != "diagram" and says(_A_DIAGRAM):
+        return "system"
     if block and says(rf"{own}|\b(?:prose|text)\b", unwanted):
         return "plain"
-    if block and (says(own) or says(_PARTS) or asked_format(wanted) == "comparison"):
+    if block and (says(own) or block != "diagram" and (says(_PARTS) or asked_format(wanted) == "comparison")):
         return ""
     return None
 
@@ -288,7 +300,7 @@ def _parse_brief(text: str, asked: str = "", fixed: str | None = None) -> Resear
     given (``resolve_recency`` ignores an unusable one with a note). ``fixed``
     is the archetype whatever the reply says; one without a block has no
     options and no criteria, and an option the request does not name is left
-    out (``content.py`` finds those in the evidence)."""
+    out (``content.py`` finds those in the evidence, and the parts of a system)."""
     data = parse_json_obj(text, require_any=("sub_questions",))
     raw_subs = data.get("sub_questions")
     if not isinstance(raw_subs, list):
@@ -305,7 +317,7 @@ def _parse_brief(text: str, asked: str = "", fixed: str | None = None) -> Resear
         sub_qs.append(SubQuestion(q=sq["q"].strip(), kind=kind))
     archetype = fixed or str(data.get("archetype") or "").strip().lower()
     archetype = archetype if archetype in TEMPLATES else DEFAULT_ARCHETYPE
-    block = TEMPLATES[archetype]["block"]
+    weighs = TEMPLATES[archetype]["block"] in ("table", "scorecard", "sides")
     prose = _LINK.sub(" ", asked)                       # "github" in a link is nothing to judge
     bare = re.sub(r"\([^()]*\)", " ", prose)            # "MCP (Model Context Protocol) servers" names MCP servers
     named = [_spelled(n, prose) or _spelled(n, bare)
@@ -324,8 +336,8 @@ def _parse_brief(text: str, asked: str = "", fixed: str | None = None) -> Resear
         recency_hint=hint if hint not in ("", "null", "none") else None,
         is_academic_topic=_flag(data.get("is_academic_topic")),
         entities=_entities(data.get("entities"), asked),
-        options=short_names(named)[:MAX_OPTIONS] if block else [],
-        criteria=short_names(data.get("criteria"))[:MAX_CRITERIA] if block else [],
+        options=short_names(named)[:MAX_OPTIONS] if weighs else [],
+        criteria=short_names(data.get("criteria"))[:MAX_CRITERIA] if weighs else [],
     )
 
 
@@ -389,6 +401,8 @@ def brief_node(state) -> dict:
     fixed = rc.compose.format if rc.compose.format in TEMPLATES else worded
     if fixed:
         context += f'\nThe user wants the report as: {TEMPLATES[fixed]["label"]} (archetype "{fixed}").\n'
+        if TEMPLATES[fixed]["block"] == "diagram":
+            context += "The sub-questions must ask which parts it has and what each part does with which other one.\n"
     if rc.compose.criteria:
         context += f"It is judged by exactly these criteria: {'; '.join(rc.compose.criteria)}. The sub-questions must cover each.\n"
     if rc.compose.sections:

@@ -7,12 +7,13 @@ Run with:
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
 from argus import llm
 from argus.graph import content as content_mod
-from argus.graph.content import FILL_SYSTEMS, PLAN_SYSTEM, content_node
+from argus.graph.content import FILL_SYSTEMS, PLAN_SYSTEM, _named, content_node
 from argus.graph.panel import GROUNDING_SYSTEM
 
 from helpers import fake_llm, judge_reply, make_run_config
@@ -733,3 +734,194 @@ def test_the_graph_searches_once_more_and_goes_on(monkeypatch):
     assert visited[3:] == ["research", "content", "research", "content", "outline", "compose", "analyst", "panel", "report_builder"]
     done = g.get_state(cfg)
     assert done.next == ("deliver",) and _values({"content": done.values["content"]})["RabbitMQ", LICENSE] == "MPL 2.0"
+
+
+# ---------------------------------------------------------------------------
+# The parts of a system and what passes between them
+# ---------------------------------------------------------------------------
+
+SYSTEM = [
+    _note(1, "Producers send records to the brokers in batches", "The broker appends each record to a log"),
+    _note(2, "Followers fetch new records from the broker", "Consumers poll the broker for records every 500 ms"),
+    _note(3, "The controller tells each broker which partitions it leads", "Kafka was written at LinkedIn"),
+]
+PARTS = [{"name": "Producer"}, {"name": "Broker"}, {"name": "Follower replica", "also": ["follower"]}, {"name": "Consumer"},
+         {"name": "Controller"}, {"name": "ZooKeeper"}]
+LINKS = [("Producer", "Broker", "The producer sends records to the broker in batches", "Producers send"),
+         ("Broker", "Consumer", "The broker hands out records to consumers on a poll every 500 ms", "Consumers poll"),
+         ("Controller", "Broker", "The controller tells each broker which partitions it leads", "controller tells")]
+
+
+def _links(*links):
+    """A fill reply: (from, to, value, words of the line it rests on), by the numbers of the prompt."""
+    def fill(human):
+        number = {m[2]: int(m[1]) for m in re.finditer(r"^(\d+)\. (.+?)(?: \(also called .*\))?$", human, re.M)}
+        return json.dumps({"entries": [{"from": number.get(a), "to": number.get(b), "value": value, "lines": [_line(human, words)]}
+                                       for a, b, value, words in links if words in human]})
+    return fill
+
+
+def _system(monkeypatch, evidence=SYSTEM, *, links=LINKS, parts=PARTS, config=None, brief=None, **extra):
+    state = _state(evidence, config={"compose.format": "system", **(config or {})},
+                   brief={"archetype": "system", "options": [], "criteria": [], **(brief or {})}, **extra)
+    return _run(monkeypatch, {**state, "user_request": "How does Kafka work?"}, fill=_links(*links),
+                plan={"format": "system", "options": parts})
+
+
+def _arrows(out) -> list[tuple]:
+    return [(e["option"], e["criterion"], e["side"]) for e in out["content"]["entries"]]
+
+
+def test_a_system_is_its_parts_and_what_passes_between_them(monkeypatch):
+    out, seen = _system(monkeypatch)
+    content = out["content"]
+    assert (content["format"], content["block"], content["criteria"]) == ("system", "diagram", [])
+    assert content["options"] == ["Producer", "Broker", "Follower replica", "Consumer", "Controller"], "ZooKeeper is on no page"
+    assert _arrows(out) == [("Producer", "Broker", "to"), ("Broker", "Consumer", "to"), ("Controller", "Broker", "to")]
+    entry = content["entries"][1]
+    assert entry["value"].endswith("on a poll every 500 ms") and entry["judged"] is True
+    assert [e["source_id"] for e in entry["evidence"]] == [2]
+    assert len(seen["fill"]) == 1, "one call for all links"
+    assert ") The broker hands out records to consumers on a poll every 500 ms\n" in seen["judge"][0], "a plain sentence"
+    assert out["brief"]["archetype"] == "system" and out["brief"]["options"] == content["options"]
+
+
+def test_only_lines_that_name_two_parts_are_offered(monkeypatch):
+    _, seen = _system(monkeypatch)
+    assert "Followers fetch new records" in seen["fill"][0], "by another name, and in the plural"
+    assert "appends each record" not in seen["fill"][0] and "LinkedIn" not in seen["fill"][0]
+
+
+def test_a_link_rests_on_a_line_that_names_both_of_its_parts(monkeypatch):
+    wrong = ("Producer", "Controller", "The producer asks the controller for the leader", "Producers send")
+    out, seen = _system(monkeypatch, links=[*LINKS, wrong])
+    assert ("Producer", "Controller", "to") not in _arrows(out) and len(_arrows(out)) == 3
+    assert len(seen["fill"]) == 2 and "Producer → Controller" in seen["fill"][1] and "speaks of both parts" in seen["fill"][1]
+    assert [(r["option"], r["criterion"]) for r in out["content"]["rejected"]] == [("Producer", "Controller")]
+
+
+@pytest.mark.parametrize("a,b,value", [
+    ("Producer", "Broker", "sends records in batches"),                                 # to whom?
+    ("Producer", "Broker", "The producer sends records in batches"),
+    ("Broker", "Producer", "The producer sends records to the broker in batches"),      # an arrow the wrong way round
+])
+def test_the_sentence_of_a_link_names_who_acts_first_and_then_the_other(monkeypatch, a, b, value):
+    out, seen = _system(monkeypatch, links=[(a, b, value, "Producers send"), *LINKS[1:]])
+    assert _arrows(out) == [("Broker", "Consumer", "to"), ("Controller", "Broker", "to")]
+    assert f"must begin with {a}, the part that acts, and then name {b}" in seen["fill"][1]
+
+
+def test_what_a_parts_name_has_in_brackets_is_another_name_of_it(monkeypatch):
+    evidence = [_note(1, "Producers send records to the leader", "The controller elects a leader"),
+                _note(2, "Consumers fetch records from the broker", "Consumers wait in poll()")]
+    parts = [{"name": "Producer"}, {"name": "Broker (leader)"}, {"name": "Controller"}, {"name": "Consumer"}, {"name": "poll()"}]
+    out, seen = _system(monkeypatch, evidence, parts=parts, links=[
+        ("Producer", "Broker", "Producers send records to the leader", "Producers send"),
+        ("Controller", "Broker", "The controller elects the leader", "elects"),
+        ("Consumer", "Broker", "Consumers fetch records from the broker", "Consumers fetch")])
+    assert out["content"]["options"] == ["Producer", "Broker", "Controller", "Consumer", "poll()"] and len(_arrows(out)) == 3
+    assert "2. Broker (also called leader)" in seen["fill"][0]
+
+
+@pytest.mark.parametrize("parts,text,named", [
+    (["kube-scheduler", "kube-apiserver", "etcd"], "The scheduler asks the API servers", {"kube-scheduler", "kube-apiserver"}),
+    (["Partition leader", "Producer"], "Producers write to the leader", {"Partition leader", "Producer"}),
+    (["Access controller", "Quorum controller", "Broker"], "The controller tells the broker", {"Broker"}),      # which of them?
+    (["Leader", "Partition leader", "Broker"], "The leader runs on a broker", {"Leader", "Broker"}),
+])
+def test_a_part_is_known_by_the_end_of_its_name(parts, text, named):
+    assert _named({"block": "diagram", "options": parts, "also": {}})(text) == named
+
+
+def test_an_arrow_can_rest_on_a_sentence_of_the_page(monkeypatch, tmp_path):
+    """The notes keep a few claims of a page. What it says of two parts in one sentence is offered word for word."""
+    page = tmp_path / "3.md"
+    page.write_text("# Kafka\n\nThe follower asks the controller\nfor the new leader. Consumers commit offsets.\n\n"
+                    "```\nproducer broker consumer\n```\n", encoding="utf-8")
+    fetched = [{}, {}, {"markdown_path": str(page)}]
+    out, seen = _system(monkeypatch, fetched=fetched, links=[
+        *LINKS, ("Follower replica", "Controller", "A follower asks the controller for the new leader", "asks the controller")])
+    assert "Consumers commit" not in seen["fill"][0] and "producer broker consumer" not in seen["fill"][0]
+    assert ("Follower replica", "Controller", "to") in _arrows(out)
+    said = "The follower asks the controller for the new leader."
+    assert [(e["source_id"], e["claim"], e["quote"]) for e in out["content"]["entries"][-1]["evidence"]] == [(3, said, said)]
+
+
+def test_a_part_inside_another_ones_name_is_told_apart(monkeypatch):
+    evidence = [_note(1, "The API server stores every object in etcd", "The API is versioned"),
+                _note(2, "The scheduler asks the API server for new pods", "The kubelet reports to the API server")]
+    out, _ = _system(monkeypatch, evidence, parts=[{"name": n} for n in ("API", "API server", "etcd", "Scheduler", "kubelet")],
+                     links=[("API server", "etcd", "The API server stores every object in etcd", "stores every"),
+                            ("Scheduler", "API server", "Schedulers ask the API server for new pods", "asks the API")])
+    assert _arrows(out) == [("API server", "etcd", "to"), ("Scheduler", "API server", "to")]
+
+
+def test_a_link_is_drawn_once_and_never_from_a_part_to_itself(monkeypatch):
+    out, _ = _system(monkeypatch, links=[*LINKS, ("Producer", "Broker", "The producer pushes messages to the broker", "Producers send"),
+                                         ("Broker", "Producer", "The broker acknowledges the batch to the producer", "Producers send"),
+                                         ("Broker", "Broker", "The broker talks to the broker", "Producers send"),
+                                         ("Broker", "ZooKeeper", "The broker registers with ZooKeeper", "Producers send")])
+    assert _arrows(out) == [("Producer", "Broker", "to"), ("Broker", "Consumer", "to"), ("Controller", "Broker", "to"),
+                            ("Broker", "Producer", "to")]
+
+
+def test_fewer_than_three_parts_are_no_system(monkeypatch):
+    out, seen = _system(monkeypatch, parts=PARTS[:2] + PARTS[-1:])
+    assert out["content"]["block"] is None and not seen["fill"]
+    assert out["errors"] == ["[r1] format: diagram → prose: fewer than three parts are named in the evidence"]
+
+
+def test_a_part_without_an_arrow_is_searched_for(monkeypatch):
+    out, _ = _system(monkeypatch, length="medium")
+    assert out["content"]["gaps"] == ["What does the Follower replica send to or get from the other parts (Producer, Broker, Consumer, Controller)?"]
+    assert out["content"]["next"] == "research"
+    more = ("Follower replica", "Broker", "Followers fetch new records from the broker", "Followers fetch")
+    out, _ = _system(monkeypatch, length="medium", links=[*LINKS, more])
+    assert out["content"]["gaps"] == [] and out["content"]["next"] == "outline"
+
+
+def test_a_later_pass_adds_links_from_the_new_notes_alone(monkeypatch):
+    first, _ = _system(monkeypatch)
+    more = [*SYSTEM, _note(4, "The controller moves a partition from the broker to a follower")]
+    out, seen = _system(monkeypatch, more, links=[
+        ("Controller", "Follower replica", "The controller moves a partition to a follower", "moves a partition"),
+        ("Controller", "Broker", "The controller takes a partition from the broker", "moves a partition")],
+                        content=first["content"], brief=first["brief"])
+    assert _arrows(out)[:3] == _arrows(first) and _arrows(out)[3:] == [("Controller", "Follower replica", "to")]
+    assert not seen["plan"] and "Producers send" not in seen["fill"][0]
+    assert "- Producer → Broker: The producer sends records" in seen["fill"][0], "what is there already"
+
+
+def test_the_things_a_table_compares_are_no_parts(monkeypatch):
+    table, _ = _run(monkeypatch, _state())
+    out, seen = _system(monkeypatch, [*EVIDENCE, *(dict(n, source_id=n["source_id"] + 3) for n in SYSTEM)],
+                        brief={"archetype": "comparison", "options": ["Kafka", "RabbitMQ"], "criteria": [ORDER]},
+                        content={**table["content"], "asked": "turn the table into a diagram"})
+    assert out["content"]["block"] == "diagram" and out["content"]["options"][:2] == ["Producer", "Broker"]
+    assert "RabbitMQ" not in out["content"]["options"]
+
+
+def test_a_revise_looks_an_arrow_up_again(monkeypatch):
+    first, _ = _system(monkeypatch)
+    out, _ = _system(monkeypatch, links=[("Consumer", "Broker", "Consumers poll the broker", "Consumers poll")], brief=first["brief"],
+                     content={**first["content"], "asked": "the arrow between the broker and the consumer is wrong"})
+    assert _arrows(out) == [("Producer", "Broker", "to"), ("Controller", "Broker", "to"), ("Consumer", "Broker", "to")]
+
+
+def test_an_arrow_the_reader_wants_gone_stays_away(monkeypatch):
+    first, _ = _system(monkeypatch)
+    again = ("Controller", "Broker", "The controller tells the brokers which partitions they lead", "controller tells")
+    out, _ = _system(monkeypatch, links=[*LINKS, again], brief=first["brief"],
+                     content={**first["content"], "asked": "remove the arrow from the controller to the broker"})
+    assert _arrows(out) == [("Producer", "Broker", "to"), ("Broker", "Consumer", "to")]
+    note = _note(4, "The controller tells the brokers when a leader changes", "The controller names a new leader to the follower")
+    later, _ = _system(monkeypatch, [*SYSTEM, note], brief=first["brief"], content=out["content"], links=[
+        ("Controller", "Broker", "The controller tells the broker when a leader changes", "a leader changes"),
+        ("Controller", "Follower replica", "The controller names a new leader to the follower", "a new leader")])
+    assert _arrows(later) == [*_arrows(out), ("Controller", "Follower replica", "to")], "an Extend finds others, not that one"
+
+
+def test_the_planner_can_draw_an_explainer(monkeypatch):
+    out, _ = _system(monkeypatch, config={"compose.format": "auto"}, brief={"archetype": "explainer", "fixed": False})
+    assert out["content"]["block"] == "diagram"
+    assert out["errors"] == ["[r1] format: explainer → system (w)"]

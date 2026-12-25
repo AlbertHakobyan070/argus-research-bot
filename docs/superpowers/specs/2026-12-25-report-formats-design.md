@@ -17,25 +17,27 @@ This is the design as built. Limits are named by their constants; the code holds
 - The first step of a run rewrote the question in its own words, and lost parts of it.
 
 ## The verdict
-1. **A format is data, a table is data.** The model proposes, code decides, and only code writes a table, a scorecard
-   or a list of pros and cons into the report.
+1. **A format is data, a table is data.** The model proposes, code decides, and only code writes a table, a scorecard,
+   a list of pros and cons or a diagram into the report.
 2. **Nothing unchecked gets in.** Every entry rests on evidence claims whose quote was found on the page.
 3. **A format can step down, never lie.** Too little evidence for a table gives lists, then prose, and the report says
    so and why.
 4. **A run always ends with a report**, or a pause that can be resumed. No failure of this step may stop one.
 
 ## Formats
-Every archetype is a format (`graph/archetypes.py`). Two are new: `tradeoffs` (pros and cons) and `evaluation`.
+Every archetype is a format (`graph/archetypes.py`). Three are new: `tradeoffs` (pros and cons), `evaluation` and
+`system` (a diagram).
 
 | Format | Block | Needs |
 |---|---|---|
 | comparison, decision | table: options and criteria | two options with evidence |
 | tradeoffs | for and against, per option | points; a side without any is named |
 | evaluation | scorecard: criterion, reading, evidence | one option, two criteria |
+| system | diagram: the parts of one thing and what passes between them | `MIN_PARTS` parts, `MIN_LINKS` arrows |
 | all others | none of their own | – |
 
 Who chooses, strongest first: the user (`compose.format`: `/research /format`, the plan card, the console, a Revise),
-plain words in the request ("A vs B", "pros and cons", "evaluate"), the brief's archetype, and last the content step,
+plain words in the request ("A vs B", "pros and cons", "evaluate", "with a diagram"), the brief's archetype, and last the content step,
 which may change the format only while nobody has chosen one. A chosen format is never swapped, it can only step down;
 the one exception is a comparison left with a single option, which becomes an evaluation of it.
 
@@ -70,8 +72,9 @@ repeat or contradict it; a table a writer makes on its own becomes list lines, w
 Words decide, in code (`brief.asked_block`, `brief.asked_code`; English only). A request about the block sends the plan
 through the step again with the user's words, keeps every entry it does not name, and looks up the rest anew; one that
 names a format sets it as the plan card does. A point for or against has no name of its own: a request means those that
-share a word with it, unless it adds points or keeps some. One it removes stays away in every later pass, until another
-request names it. A request about the code alone writes no text anew and keeps the verdict on it.
+share a word with it, unless it adds points or keeps some. An arrow is meant where the request names both its ends. What
+it removes stays away in every later pass, until another request names it. A request about the code alone writes no text
+anew and keeps the verdict on it.
 
 ## The layout, decided last
 `graph/glance.py` draws the block in the report builder, after the panel's cuts: an entry goes when a rejected claim, or
@@ -89,6 +92,8 @@ a near-duplicate of one, says the same as its evidence. What is left decides.
 | under half of the cells filled, or one option or criterion left | a list per option |
 | fewer than `_MIN_ENTRIES` entries | prose only |
 | no point on one side of an option | a line that says so, not silence |
+| fewer than `MIN_LINKS` arrows | the list of connections, without a drawing |
+| a part without an arrow | it is left out of the drawing and named below it |
 | the plan call fails | the format from the brief |
 | a fill call fails | that option's places stay empty |
 | the judge fails | the block stays, and says how many of its entries were not checked |
@@ -96,6 +101,24 @@ a near-duplicate of one, says the same as its evidence. What is left decides.
 | an engine's quota is empty | the run pauses, as at every other step |
 
 Each of these is a `format:` note in the report and in `evidence.json`.
+
+## The diagram
+It shows the parts of one system and what passes between them. An entry is an arrow from the part that acts to the one it
+acts on, with a sentence that names both in this order. Code checks the order, and that one of the lines it rests on
+names both parts; the other checks and the judge are those of every entry.
+
+- **Evidence.** The notes keep a few claims of a page, and few of these speak of two parts at once. So code reads the
+  saved pages behind the notes once more, and offers every sentence that names two or three of the parts word for word,
+  each pair of parts in its turn, as far as the prompt has room. A part goes by its other names, by the plural, and by
+  the end of its name where no other part shares it ("the scheduler" is the `kube-scheduler`).
+- **Gaps.** A part that no arrow touches is an empty place like any other: from standard depth on it is searched for
+  once more, and Extend asks for it at any depth.
+- **Drawing.** `diagram.py` writes a `mermaid` flowchart with numbered arrows, which Obsidian and GitHub draw, and reads
+  it back from the report's file: the PDF and the console draw it themselves, in one layout, without a new package. Rows
+  run from the top down, at most `_ACROSS` parts in each, so that a phone can show them; no arrow crosses a box and no
+  number covers another. The list below says what each number stands for and on which source. A mermaid block of any
+  other shape is none of ours and stays a block of code.
+- **Chat.** No Telegram message can hold a drawing: it has the list, and a line that says where the drawing is.
 
 ## Code samples
 Only where the plan finds that the reader will write, call or install something, or a Revise asks. `graph/samples.py`
@@ -116,7 +139,8 @@ source, `$x$` no formula.
 Guaranteed for every entry: a known source, a quote that is on that source's page, evidence about that option, only
 numbers from that evidence, and a visible gap where nothing was found. Guaranteed for every run: a bounded number of
 extra calls and searches, and a report or a pause. **Not** guaranteed: that a source is right, that the sources found
-cover both sides fairly, that a small model picks the best line, or that copied code still runs.
+cover both sides fairly, that a diagram shows every connection there is, that a small model picks the best line, or that
+copied code still runs.
 
 ## Repairs of the judge that came with it
 Each was found in a real run and measured before and after.

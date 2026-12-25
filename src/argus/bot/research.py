@@ -261,11 +261,11 @@ _SHOWS = {"table": "Compares {}", "sides": "For and against {}", "scorecard": "J
 
 def _planned_format(p: dict) -> tuple[str, str]:
     """The report's format, and what its table, its scorecard or its for and against is about ("" when it has none
-    or the brief names nothing: the evidence decides then)."""
+    or the brief names nothing: the evidence decides then, as it does for the parts of a diagram)."""
     auto, planned = (p.get("format") or "auto") == "auto", p.get("archetype") or ""
     shape = TEMPLATES.get(planned if auto else p["format"], {})
     name = f"{shape.get('label', planned)} (auto)" if auto and planned else p.get("format_label") or "Auto"
-    if not (shape.get("block") and p.get("options")):
+    if shape.get("block") not in _SHOWS or not p.get("options"):
         return name, ""
     by = f" by {', '.join(p['criteria'])}" if shape["block"] != "sides" and p.get("criteria") else ""
     return name, _SHOWS[shape["block"]].format(", ".join(p["options"])) + by

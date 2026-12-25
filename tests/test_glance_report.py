@@ -143,7 +143,7 @@ def test_a_writer_is_told_that_the_table_a_revise_asks_for_is_made(monkeypatch):
     state = _compose_state(content=_content())
     assert "write none" not in _prompts(monkeypatch, state)[SECTION_SYSTEM][0]
     human = _prompts(monkeypatch, {**state, "revision_notes": ["USER REVISION REQUEST: make it a table"]})[SECTION_SYSTEM][0]
-    assert "what the revision notes ask of a table is done there, write none):\n" in human
+    assert "what the revision notes ask of a table or a diagram is done there, write none):\n" in human
 
 
 def test_the_flat_writer_sees_them_too_and_its_formats_emphasis(monkeypatch):

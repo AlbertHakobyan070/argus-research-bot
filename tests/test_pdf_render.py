@@ -36,6 +36,7 @@ import pypdf
 import pytest
 import reportlab.platypus
 
+from argus import diagram
 from argus.graph.assemble import build_sources_block
 from argus.graph.nodes import _integrity
 from argus.tools import _register_report_fonts, _strip_emoji, markdown_to_pdf
@@ -772,6 +773,8 @@ _UNDER_A_HEADING = {
     "quote": "> Text {n}. Words.\n" + "> More.\n" * 4,
     "code": "```\nText {n}.\n" + "x = 1\n" * 4 + "```",
     "equation": r"$$\frac{{\text{{Text {n}.}}}}{{\frac{{a}}{{b}}}}$$ [1]",
+    "label": "_A line about it._\n\n_And one more._\n\n| Text {n}. | b |\n|---|---|\n| words | more |",
+    "drawing": "_A line about it._\n\n" + diagram.markdown(["Text 0.", "B", "C"], [(0, 1), (1, 2), (0, 2)]).replace("0.", "{n}."),
 }
 
 

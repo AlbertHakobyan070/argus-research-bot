@@ -37,7 +37,7 @@ the run.
 | `scout` | one live discovery wave per sub-question across the search providers; decides the recency window |
 | **PLAN GATE** | Approve / Edit / Cancel over the real found sources, with length, depth, engines-profile and recency knobs |
 | `research` | waves of rerank → fetch (an SSRF-guarded native fetcher, Exa text, optional intel-stack rungs) → digest (an LLM reads each document into claims with verbatim-checked quotes) under one spend ledger; gap waves and Extend passes are targeted and budgeted |
-| `content` | what the report shows besides prose, settled on the evidence: its format, the options and criteria of the block under "At a glance", which answers are steps or bullets, whether code is needed. Each entry of the block names numbered evidence lines, is checked by code, then judged; places left empty are searched for once more |
+| `content` | what the report shows besides prose, settled on the evidence: its format, the options and criteria (or the parts of a diagram) of the block under "At a glance", which answers are steps or bullets, whether code is needed. Each entry of the block names numbered evidence lines, is checked by code, then judged; places left empty are searched for once more |
 | `outline` | sections with allocated evidence notes, shaped by the archetype; an Extend keeps the titles |
 | `compose` | parallel section writers over their own notes (plain markdown), then finding extraction per section |
 | `analyst` | takeaways with confidence labels, disagreements and scenarios, from the findings; for a question that asks for numbers, worked calculations — the model proposes formulas, the code checks each input against the finding it cites (or takes it as a labelled assumption) and evaluates them |
@@ -87,6 +87,10 @@ may change the format only while nobody has chosen one.
   exhausted quota pauses the run, as everywhere.
 - `graph/glance.py` draws what is left, last of all, after the panel's cuts: a
   table no wider than a phone shows, or lists, or nothing.
+- `diagram.py` is the block for "how do the parts work together": numbered arrows
+  between the parts of a system, written as a `mermaid` flowchart and drawn from
+  it again in the PDF and the console. An arrow rests on a sentence that names
+  both its ends; the saved pages are read once more for such sentences.
 - `graph/samples.py` finds the blocks of code on the pages read, which the fetcher
   keeps line by line. A model names one and its lines by number; the lines are
   copied when they are whole statements.

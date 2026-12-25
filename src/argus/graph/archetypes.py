@@ -6,8 +6,9 @@ The brief classifies the request into one, or the user picks it
 
 - ``label``: its name for the user. ``block``: what stands under "At a glance"
   — "table" (options by criteria), "sides" (for and against, per option),
-  "scorecard" (criteria with a reading) or None. Code draws it from checked
-  entries (``content.py``, ``glance.py``); no writer is asked for a table.
+  "scorecard" (criteria with a reading), "diagram" (parts and what passes
+  between them) or None. Code draws it from checked entries (``content.py``,
+  ``glance.py``); no writer is asked for a table.
 - ``sectioned``: (title, focus) pairs the outline offers as a hint, inside the
   length's section budget; a lecture keeps its Part I–IV names and applies
   these focuses inside the parts.
@@ -157,6 +158,18 @@ TEMPLATES: dict[str, dict] = {
         ],
         "flat": {"body_emphasis": "go criterion by criterion: what was measured, by whom and how good the result is",
                  "analyst_emphasis": "say for which purpose the results are good enough and which rest on one source"},
+        "analyst_sections": ANALYST_CORE,
+    },
+    "system": {
+        "label": "System map", "block": "diagram",
+        "sectioned": [
+            ("What it is made of", "each part, what it is for and what it keeps"),
+            ("How the parts work together", "what passes between them, which part starts it and what it waits for"),
+            ("One case from end to end", "the way of a single request, message or item through the parts, in order"),
+            ("Limits and failure cases", "what happens when a part is slow, full or gone, and what the whole depends on"),
+        ],
+        "flat": {"body_emphasis": "name the parts first, then follow one case through them from start to end",
+                 "analyst_emphasis": "say which part the whole depends on and where the sources describe it differently"},
         "analyst_sections": ANALYST_CORE,
     },
 }
