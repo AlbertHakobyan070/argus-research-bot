@@ -22,7 +22,8 @@ This is the design as built. Limits are named by their constants; the code holds
 2. **Nothing unchecked gets in.** Every entry rests on evidence claims whose quote was found on the page.
 3. **A format can step down, never lie.** Too little evidence for a table gives lists, then prose, and the report says
    so and why.
-4. **A run always ends with a report**, or a pause that can be resumed. No failure of this step may stop one.
+4. **No failure of this step may cost a run its report.** The run goes on without the entry or the block, or it pauses
+   and can be resumed.
 
 ## Formats
 Every archetype is a format (`graph/archetypes.py`). Three are new: `tradeoffs` (pros and cons), `evaluation` and
