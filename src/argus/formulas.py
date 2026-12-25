@@ -122,6 +122,8 @@ def _is_formula(tex: str, kind: str) -> bool:
         return False
     if _RELATION.search(tex) and (kind == "block" or not _PROSE.search(tex)):
         return True
+    if kind == "tight" and tex.isascii() and tex.isalpha():     # "$targetPartition$", a name of the formula above it
+        return True
     if (letters := re.sub(r"^[A-Za-z]\(([A-Za-z]+)\)$", r"\1", tex)).isalpha():        # "x", "OLS", "O(nkd)"
         return len(letters) <= 5
     if kind != "paren" and re.fullmatch(r"[A-Za-z(]\S*[-+*/|]\S*", tex) and not _PROSE.search(tex):
