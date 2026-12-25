@@ -1,0 +1,518 @@
+"""What a report shows beside its prose (docs/superpowers/specs/2026-12-25-report-formats-design.md).
+
+Runs between research and outline. One ``content.plan`` call reads the evidence
+that came back and decides which block opens the report — a table, for and
+against, a scorecard or none —, what is compared by which criteria, and the form
+of each answer; a format the user asked for stands. ``content.fill`` proposes the
+entries, one call per option, and each entry must pass two checks:
+
+- code: it rests on 1-3 evidence lines about that option (claims whose quote was
+  found on the page), every number in it is in those lines, it is short enough
+  for its place and holds no link;
+- the panel's grounding judge reads it beside those lines and nothing else.
+
+What either rejects is asked for once more with the reason; what fails again
+stays empty and is kept under ``rejected``. ``glance.py`` draws what is left when
+the report is built: a bad reply can cost an entry, the table or the whole block,
+never the report. A later pass (a gap wave, Extend) fills only what is empty,
+from the notes that are new.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.runtime import Runtime
+
+from .. import llm
+from ..engines.roles import DEGRADABLE_ROLES
+from ..formulas import clip, mask
+from . import run_config
+from .archetypes import DEFAULT_ARCHETYPE, TEMPLATES
+from .brief import MAX_CRITERIA, MAX_OPTIONS, short_names
+from .calc import _matches, number_readings, stated_numbers
+from .glance import HEADING
+from .grounding import namer, normalise
+from .jsonx import parse_json_obj
+from .outline import _ints, usable_notes
+from .panel import _words, ground
+from .research import _round
+from .state import ResearchBrief
+
+logger = logging.getLogger("argus.content")
+
+PLAN, FILL = "content.plan", "content.fill"
+_POOL = 3
+_ROUNDS = 2                         # a fill and one repair
+_PLAN_CHARS, _PLAN_LINE = 12_000, 160
+_FILL_CHARS, _FILL_LINE = 14_000, 320
+_VALUE_CHARS = {"table": 60, "scorecard": 90, "sides": 140}
+_MAX_LINES, _MAX_SOURCES = 3, 2     # what an entry may rest on (the judge is shown three claims of a note)
+_PER_CELL, _PER_SIDE = 2, 5
+_ENOUGH = 3                         # points on one side: a later pass adds to fewer
+_ALIKE = 0.85
+_SIDES = ("for", "against")
+_READINGS = ("strong", "mixed", "weak")
+_FORMS = ("bullets", "steps")
+
+_BLOCKS = {name: t["block"] for name, t in TEMPLATES.items() if t["block"]}
+
+PLAN_SYSTEM = f"""You decide how a research report presents its answer. You get the
+user's question, the plan made before the research and the evidence that came
+back.
+
+Return ONLY JSON:
+{{"format": "<one word of the list below>",
+ "why": "<one short sentence for the user>",
+ "options": [{{"name": "<thing compared or judged>", "also": ["<other name of it in the evidence>"]}}],
+ "criteria": ["<what the options are judged by>"],
+ "forms": {{"<number of a sub-question>": "<prose, bullets or steps>"}}}}
+
+- format: what opens the report.
+  "comparison": a table of two or more things measured by the same criteria;
+  "decision": the same table, when the user has to choose one of them;
+  "tradeoffs": what speaks for and against one thing or several;
+  "evaluation": how good one thing or several are, criterion by criterion;
+  "none": prose alone. Take it for a history, a mechanism, a definition, a
+  procedure or news, and whenever the evidence measures nothing twice.
+- options: the 1-{MAX_OPTIONS} things, those of the plan first and spelled as there;
+  others only if the plan names none. "also": abbreviations or longer names the
+  evidence uses for exactly that thing, [] if there are none.
+- criteria: 3-{MAX_CRITERIA} names of at most four words, those of the plan first. The
+  evidence must say something about each, for most of the options.
+- forms: how each sub-question is best answered: "steps" for a procedure,
+  "bullets" for parallel items, "prose" for everything else.
+"""
+
+_RULES = """- Use only what the lines say about this option. A line about something else
+  proves nothing.
+- "lines": the numbers of the 1-3 lines the entry rests on. Everything the value
+  says must be in them.
+- Copy a number as the line states it, with its unit and condition. No rounding,
+  no arithmetic.
+- Where no line says anything, leave the entry out. Never write "not stated",
+  never guess: a gap is shown as a gap.
+- No citations, links or markup in a value.
+"""
+
+FILL_SYSTEMS = {
+    "table": f"""You fill one option's cells of a comparison table from numbered
+evidence lines.
+
+Return ONLY JSON:
+{{"entries": [{{"criterion": 1, "value": "<what the lines say>", "lines": [2, 5]}}, ...]}}
+
+- One entry for each criterion the lines speak about: the most specific thing
+  they say about it.
+- "value": a phrase for a table cell, at most {_VALUE_CHARS["table"]} characters.
+- A second entry for a criterion only if another line contradicts the first.
+{_RULES}""",
+    "scorecard": f"""You rate one option criterion by criterion from numbered evidence
+lines.
+
+Return ONLY JSON:
+{{"entries": [{{"criterion": 1, "reading": "<strong, mixed or weak>",
+              "value": "<what the lines say>", "lines": [2, 5]}}, ...]}}
+
+- One entry for each criterion the lines speak about.
+- "value": the measured or stated result, at most {_VALUE_CHARS["scorecard"]} characters.
+- "reading": how good that result is for the user's question. Leave it out if the
+  lines do not allow one.
+{_RULES}""",
+    "sides": f"""You list what speaks for and against one option from numbered evidence
+lines.
+
+Return ONLY JSON:
+{{"entries": [{{"side": "for", "value": "<one point>", "lines": [2, 5]}}, ...]}}
+
+- "side": "for" for an advantage, "against" for a drawback, a cost, a risk or a
+  limit. Look for drawbacks as hard as for advantages.
+- Up to {_PER_SIDE} entries for each side, the weightiest first. One point each, no
+  point twice.
+- "value": one sentence of at most {_VALUE_CHARS["sides"]} characters, with the condition it
+  holds under if the lines name one.
+{_RULES}""",
+}
+
+_CITATION = re.compile(r"\s*\[\d+(?:\s*,\s*\d+)*\]")
+_EMPHASIS = re.compile(r"(\*\*|`)(.+?)\1")
+_LINK = re.compile(r"https?://|\bwww\.|</?[a-z]", re.I)
+_NOTHING = re.compile(          # "not stated in the sources": no value, whatever line it cites
+    r"(?:n/?a|unknown|unclear|unspecified|[-–—?]+|no (?:data|info(?:rmation)?|evidence|mention|details?)"
+    r"|not (?:stated|specified|mentioned|given|reported|clear|found|known|disclosed|covered|discussed|applicable))"
+    r"(?: (?:in|by|from) (?:the |these |any )?(?:\w+ )?(?:sources?|lines?|evidence|texts?|documents?|claims?|pages?))?\.?", re.I)
+_COUNT_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+                "once": 1, "twice": 2, "double": 2, "doubles": 2, "triple": 3, "triples": 3, "half": 0.5, "halves": 0.5}
+_COUNT_WORD = re.compile(rf"\b(?:{'|'.join(_COUNT_WORDS)})\b", re.I)
+
+
+# ---------------------------------------------------------------------------
+# The evidence
+# ---------------------------------------------------------------------------
+
+def _lines(state, rc: run_config.RunConfig) -> list[dict]:
+    """Every claim a writer may use whose quote was found on its page."""
+    notes = usable_notes(state.get("evidence") or [], state.get("fetched") or [], rc.research.writer_min_relevance)
+    return [{"source_id": int(n["source_id"]), "title": n.get("title") or "", "relevance": int(n.get("relevance") or 0),
+             "claim": " ".join(str(c.get("text") or "").split()), "quote": c.get("quote") or ""}
+            for n in notes for c in n.get("claims") or [] if c.get("quote_verified") is True and c.get("text")]
+
+
+def _about(lines: list[dict], content: dict) -> dict[str, list[dict]]:
+    """The lines about each option: those that name it, else those on a page whose title names it
+    and no other. With a single option the research was about nothing else."""
+    options = content["options"]
+    if len(options) == 1:
+        return {options[0]: lines}
+    owner = {name: o for o in options for name in (o, *content["also"].get(o, []))}
+    named = namer(owner)
+    out: dict[str, list[dict]] = {o: [] for o in options}
+    for ln in lines:
+        here = {owner[n] for n in named(f"{ln['claim']} {ln['quote']}")}
+        if not here:
+            titled = {owner[n] for n in named(ln["title"])}
+            here = titled if len(titled) == 1 else here
+        for o in here:
+            out[o].append(ln)
+    return out
+
+
+def _pick(lines: list[dict], budget: int, width: int, words: set[str] = frozenset()) -> list[dict]:
+    """The lines one prompt has room for: those sharing a word with ``words`` first, and every
+    source has its turn before one has a second."""
+    turn: Counter = Counter()
+    ranked = []
+    for k, ln in enumerate(lines):
+        ranked.append((not words & _words(ln["claim"]), turn[ln["source_id"]], -ln["relevance"], k))
+        turn[ln["source_id"]] += 1
+    out, used = [], 0
+    for *_, k in sorted(ranked):
+        used += min(len(lines[k]["claim"]), width) + 8
+        if used > budget:
+            break
+        out.append(lines[k])
+    return out
+
+
+# ---------------------------------------------------------------------------
+# The plan
+# ---------------------------------------------------------------------------
+
+def _parse_plan(text: str) -> dict:
+    return parse_json_obj(text, require_any=("format", "forms", "criteria"))
+
+
+def _same(a: str, b: str) -> bool:
+    """Two names of one thing: equal, or one holds the other ("Apache Kafka" and "Kafka")."""
+    return bool(namer([a])(b) or namer([b])(a))
+
+
+def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[dict]) -> tuple[list[str], dict]:
+    """What is compared or judged, and the other names of each. The request's options stand; where
+    it names none (for a table: fewer than two) those of the planner that two evidence lines name."""
+    said = [f"{ln['claim']} {ln['quote']}" for ln in lines]
+    options = list(brief.options)
+    if not options or (block == "table" and len(options) < 2):
+        names = short_names([o.get("name") for o in offered])
+        named = namer(names)
+        mentions = Counter(n for text in said for n in named(text))
+        for n in names:
+            if len(options) < MAX_OPTIONS and mentions[n] >= 2 and not any(_same(n, o) for o in options):
+                options.append(n)
+    also: dict[str, list[str]] = {}
+    taken = set(map(normalise, options))
+    for o in offered:
+        name = str(o.get("name") or "")
+        mine = next((x for x in options if _same(x, name)), None) if normalise(name) else None
+        if mine is None:
+            continue
+        more = o.get("also") if isinstance(o.get("also"), list) else []
+        for n in short_names([name, *more]):
+            # a plain word of its own ("the broker") would claim lines about anything
+            proper = any(ch.isupper() or ch.isdigit() for ch in n) or set(normalise(n).split()) & set(normalise(mine).split())
+            if normalise(n) not in taken and proper and any(map(namer([n]), said)):
+                also.setdefault(mine, []).append(n)
+                taken.add(normalise(n))
+    return options, also
+
+
+def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dict],
+          rnd: int) -> tuple[dict, list[dict], list[str]]:
+    """What the report shows: ``(content without entries, model calls, notes)``."""
+    chosen = rc.compose.format if rc.compose.format in TEMPLATES else ""
+    name, fixed = chosen or brief.archetype, bool(chosen or brief.fixed)
+    subs = "\n".join(f"{k}. {sq.q}" for k, sq in enumerate(brief.sub_questions)) or "(none)"
+    evidence = "\n".join(f"[{ln['source_id']}] {clip(ln['claim'], _PLAN_LINE)}" for ln in _pick(lines, _PLAN_CHARS, _PLAN_LINE))
+    human = (f"Question: {state.get('user_request') or ''}\n"
+             + (f"The user asked for this format, keep it: {name}\n" if fixed
+                else f"Format planned before the research: {name if name in _BLOCKS else 'none'}. Change it if the evidence "
+                     "calls for another.\n")
+             + f"Options of the plan: {'; '.join(brief.options) or '(none)'}\n"
+             f"Criteria of the plan: {'; '.join(brief.criteria) or '(none)'}\n\nSub-questions:\n{subs}\n\n"
+             f"Evidence ([source] claim):\n{evidence}\n\nReturn the plan JSON.")
+    raw, errors = {}, []
+    try:
+        res = llm.complete(PLAN, [SystemMessage(content=PLAN_SYSTEM), HumanMessage(content=human)], engines=rc.engines,
+                           temperature=0.1, max_tokens=1200, validate=_parse_plan)
+        raw, calls = res.parsed, [r.model_dump() for r in res.records]
+    except llm.QuotaExhausted:
+        raise
+    except llm.EngineError as e:           # a profile may lack the role and raise: the block is no reason to end a run
+        logger.warning("%s degraded (%s)", PLAN, e)
+        calls = [a.model_dump() for a in e.attempts]
+        errors.append(f"[r{rnd}] degrade: {PLAN} → {DEGRADABLE_ROLES[PLAN]} ({e})")
+
+    said = str(raw.get("format") or "").strip().lower()
+    fmt = name
+    if not fixed and said in _BLOCKS:
+        fmt = said
+    elif not fixed and said == "none" and name in _BLOCKS:
+        fmt = DEFAULT_ARCHETYPE
+    why = " ".join(str(raw.get("why") or "").split())[:200]
+    if fmt != name:
+        errors.append(f"[r{rnd}] format: {name} → {fmt}" + (f" ({why})" if why else ""))
+    block = _BLOCKS.get(fmt)
+    offered = raw.get("options") if isinstance(raw.get("options"), list) else []
+    options, also = _options([o if isinstance(o, dict) else {"name": o} for o in offered], brief, block, lines) if block else ([], {})
+    more = raw.get("criteria") if isinstance(raw.get("criteria"), list) else []
+    criteria = short_names([*brief.criteria, *more])[:MAX_CRITERIA] if block in ("table", "scorecard") else []
+    missing = ("" if not block
+               else "fewer than two things to compare in the evidence" if block == "table" and len(options) < 2
+               else "nothing to judge was named" if not options
+               else "no criterion to judge by" if block != "sides" and not criteria else "")
+    if missing:
+        errors.append(f"[r{rnd}] format: {block} → prose: {missing}")
+        block = None
+    forms = raw.get("forms") if isinstance(raw.get("forms"), dict) else {}
+    return {"format": fmt, "from": brief.archetype, "why": why, "block": block, "options": options, "also": also,
+            "criteria": criteria, "forms": {str(k): form for k in range(len(brief.sub_questions))
+                                            if (form := str(forms.get(str(k)) or "").strip().lower()) in _FORMS},
+            "entries": [], "rejected": [], "seen": 0}, calls, errors
+
+
+# ---------------------------------------------------------------------------
+# The entries
+# ---------------------------------------------------------------------------
+
+def _slot(entry: dict) -> str:
+    return entry["criterion"] or entry["side"]
+
+
+def _open(content: dict, option: str) -> list[str]:
+    """The criteria (or sides) of ``option`` that still want an entry."""
+    have = Counter(_slot(e) for e in content["entries"] if e["option"] == option)
+    return ([s for s in _SIDES if have[s] < _ENOUGH] if content["block"] == "sides"
+            else [c for c in content["criteria"] if not have[c]])
+
+
+def _parse_entries(text: str) -> list[dict]:
+    raw = parse_json_obj(text, require_any=("entries",)).get("entries")
+    if not isinstance(raw, list):
+        raise ValueError(f"'entries' is {type(raw).__name__}, not a list")
+    return [e for e in raw if isinstance(e, dict)]
+
+
+def _unstated(value: str, evidence: str) -> list[str]:
+    """The numbers of ``value`` that ``evidence`` does not state, in digits or in words; the sign and
+    the meaning are the judge's business."""
+    stated = [abs(x) for x in stated_numbers(_COUNT_WORD.sub(lambda m: f" {_COUNT_WORDS[m[0].lower()]} ", evidence))]
+    return [written for written, values in number_readings(value) if not any(_matches(abs(x), stated) for x in values)]
+
+
+def _entry(raw: dict, content: dict, option: str, slots: list[str], lines: list[dict]) -> tuple[dict, str] | None:
+    """A raw entry of a reply as ``(entry, why it cannot stand or "")``; None when it is for no
+    place that was asked for."""
+    criterion = side = ""
+    if content["block"] == "sides":
+        side = str(raw.get("side") or "").strip().lower()
+    else:
+        number = _ints([raw.get("criterion")], lambda i: 0 < i <= len(content["criteria"]))
+        criterion = content["criteria"][number[0] - 1] if number else ""
+    if (criterion or side) not in slots:
+        return None
+    value = " ".join(_EMPHASIS.sub(r"\2", _CITATION.sub("", str(raw.get("value") or ""))).split()).rstrip(" .;,")
+    cited = raw.get("lines") if isinstance(raw.get("lines"), list) else [raw.get("lines")]
+    rests: list[dict] = []
+    for i in _ints(cited, lambda i: 0 < i <= len(lines)):
+        if len(rests) < _MAX_LINES and len({ln["source_id"] for ln in (*rests, lines[i - 1])}) <= _MAX_SOURCES:
+            rests.append(lines[i - 1])
+    reading = str(raw.get("reading") or "").strip().lower()
+    entry = {"option": option, "criterion": criterion, "side": side,
+             "reading": reading if content["block"] == "scorecard" and reading in _READINGS else "", "value": value,
+             "evidence": [{k: ln[k] for k in ("source_id", "claim", "quote")} for ln in rests], "judged": None}
+    limit, length = _VALUE_CHARS[content["block"]], len(mask(value)[0])
+    unstated = _unstated(value, " ".join([option, criterion, *(f"{ln['claim']} {ln['quote']}" for ln in rests)]))
+    why = ("no value: leave out what the lines do not say" if not value or _NOTHING.fullmatch(value)
+           else "names no evidence line of the list" if not rests
+           else "holds a link or markup" if _LINK.search(value)
+           else f"too long: {length} characters, at most {limit}" if length > limit
+           else f"{', '.join(unstated)} is in none of the lines it names" if unstated else "")
+    return entry, why
+
+
+def _repeats(entry: dict, others: list[dict], block: str) -> bool:
+    """``entry`` adds nothing to the ``others`` of its place: the same point again, or a second value
+    of the source that gave the first."""
+    def key(e: dict) -> set:
+        return {(x["source_id"], x["claim"]) if block == "sides" else x["source_id"] for x in e["evidence"]}
+
+    def alike(a: str, b: str) -> bool:
+        a, b = normalise(a), normalise(b)
+        return a == b or SequenceMatcher(None, a, b, autojunk=False).ratio() >= _ALIKE
+
+    return len(others) >= (_PER_SIDE if block == "sides" else _PER_CELL) or any(
+        normalise(entry["value"]) == normalise(o["value"])
+        or (bool(key(entry) & key(o)) and alike(entry["value"], o["value"]) if block == "sides" else key(entry) <= key(o))
+        for o in others)
+
+
+def _sentence(e: dict) -> str:
+    if e["side"]:
+        return f"{'An advantage' if e['side'] == 'for' else 'A drawback'} of {e['option']}: {e['value']}"
+    return f"{e['option']} — {e['criterion']}: {e['value']}"
+
+
+def _judge(entries: list[dict], state, rc: run_config.RunConfig, calls: list[dict],
+           rnd: int) -> tuple[dict[int, str | None], list[dict], list[str]]:
+    """The grounding judge on each entry beside its own lines: ``(index → why it is rejected or None,
+    model calls, notes)``; an entry without a verdict is not in the first."""
+    if not entries or not (rc.panel.enabled and rc.panel.grounding):
+        return {}, [], []
+    page = {int(n["source_id"]): n for n in state.get("evidence") or []}
+    notes = []
+    for k, e in enumerate(entries, start=1):
+        ids = list(dict.fromkeys(x["source_id"] for x in e["evidence"]))
+        notes.append({"source_id": k, "title": "; ".join(page[i].get("title") or "(untitled)" for i in ids),
+                      "source_url": " ".join(page[i].get("source_url") or "" for i in ids),
+                      "claims": [{"text": x["claim"], "quote": x["quote"], "quote_verified": True} for x in e["evidence"]]})
+    findings = [{"id": f"f{k}", "section": HEADING, "sentence": _sentence(e), "source_ids": [k]}
+                for k, e in enumerate(entries, start=1)]
+    g, _ = ground({"evidence": notes, "model_calls": calls}, rc, findings, rnd, writer_roles=(FILL,), item="glance batch")
+    return {int(i[1:]) - 1: why for i, why in g.verdicts.items()}, g.calls, g.errors
+
+
+def _prompt(request: str, content: dict, option: str, slots: list[str], lines: list[dict], rejected: list[dict]) -> str:
+    also = content["also"].get(option)
+    there = [f"- {_slot(e)}: {e['value']}" for e in content["entries"] if e["option"] == option and e["side"]]
+    return "\n\n".join(x for x in [
+        f"Question: {request}\nOption: {option}" + (f" (also called {', '.join(also)})" if also else ""),
+        "Sides: " + ", ".join(slots) if content["block"] == "sides"
+        else "Criteria:\n" + "\n".join(f"{content['criteria'].index(c) + 1}. {c}" for c in slots),
+        "Already listed, do not repeat:\n" + "\n".join(there) if there else "",
+        "Evidence lines:\n" + "\n".join(f"[{k}] {clip(ln['claim'], _FILL_LINE)}" for k, ln in enumerate(lines, start=1)),
+        "Rejected before. Correct each from the lines, or leave it out:\n" + "\n".join(
+            f'- {_slot(r)}: "{r["value"]}" — {r["reason"]}' for r in rejected) if rejected else "",
+        "Return the entries JSON."] if x)
+
+
+def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd: int) -> tuple[list[dict], list[str]]:
+    """Fill the open places of ``content`` (changed in place) from ``lines`` → ``(model calls, notes)``."""
+    block, request = content["block"], state.get("user_request") or ""
+    about = {o: _pick(mine, _FILL_CHARS, _FILL_LINE, set().union(*map(_words, content["criteria"])) if content["criteria"] else set())
+             for o, mine in _about(lines, content).items()}
+    calls: list[dict] = []
+    errors: list[str] = []
+    rejected: dict[str, list[dict]] = {}
+
+    def ask(option: str):
+        slots = _open(content, option)
+        try:
+            return slots, llm.complete(FILL, [
+                SystemMessage(content=FILL_SYSTEMS[block]),
+                HumanMessage(content=_prompt(request, content, option, slots, about[option], rejected.get(option, [])))],
+                engines=rc.engines, temperature=0.1, max_tokens=1500, validate=_parse_entries, item=option)
+        except llm.QuotaExhausted:
+            raise
+        except llm.EngineError as e:
+            return slots, e
+
+    for turn in range(_ROUNDS):
+        jobs = [o for o in content["options"] if about[o] and _open(content, o) and (turn == 0 or rejected.get(o))]
+        with ThreadPoolExecutor(max_workers=_POOL, thread_name_prefix="argus-content") as ex:
+            replies = list(ex.map(ask, jobs))
+        proposed: list[dict] = []
+        for option, (slots, res) in zip(jobs, replies):
+            if isinstance(res, llm.EngineError):
+                calls += [a.model_dump() for a in res.attempts]
+                errors.append(f"[r{rnd}] skip: {FILL} {option} ({res})")
+                continue
+            calls += [r.model_dump() for r in res.records]
+            rejected[option] = []
+            for raw in res.parsed:
+                entry, why = _entry(raw, content, option, slots, about[option]) or (None, "")
+                if entry is None:
+                    continue
+                there = [e for e in (*content["entries"], *proposed) if e["option"] == option and _slot(e) == _slot(entry)]
+                if why:
+                    rejected[option].append({**entry, "reason": why})
+                elif not _repeats(entry, there, block):
+                    proposed.append(entry)
+        verdicts, jcalls, jerrors = _judge(proposed, state, rc, calls, rnd)
+        calls += jcalls
+        errors += jerrors
+        for k, entry in enumerate(proposed):
+            if (why := verdicts.get(k)) is not None:
+                rejected[entry["option"]].append({**entry, "reason": why})
+            else:
+                content["entries"].append({**entry, "judged": True if k in verdicts else None})
+    content["rejected"] += [{k: r[k] for k in ("option", "criterion", "side", "value", "reason")}
+                            for o in content["options"] for r in rejected.get(o, []) if _slot(r) in _open(content, o)]
+    return calls, errors
+
+
+# ---------------------------------------------------------------------------
+# The node
+# ---------------------------------------------------------------------------
+
+def _emit(runtime: Runtime | None, data: dict) -> None:
+    if runtime is not None:
+        runtime.stream_writer({"kind": "content", "node": "content", "data": data})
+
+
+def content_node(state, runtime: Runtime | None = None) -> dict:
+    """Decide what the report shows beside its prose, and fill it from the evidence."""
+    rc = run_config.require(state)
+    brief = ResearchBrief.model_validate(state.get("brief") or {})
+    shaped = rc.compose.format in TEMPLATES or brief.fixed
+    if rc.compose.format == "plain" or (rc.length == "tldr" and not shaped):
+        return {"content": None}
+    rnd = _round(state)
+    if PLAN not in rc.engines.roles:              # a run whose engines snapshot predates the step
+        return {"content": None, "errors": [f"[r{rnd}] format: skipped — this run's engines snapshot has no {PLAN} binding"]}
+    lines = _lines(state, rc)
+    content = state.get("content")
+    if content and (content["block"] or content["format"] not in _BLOCKS):
+        content = {**content, "entries": list(content["entries"]), "rejected": list(content["rejected"])}
+        calls, errors = [], []
+    elif lines:                                   # the first pass, or one whose evidence was too thin for its block
+        content, calls, errors = _plan(state, rc, brief, lines, rnd)
+    else:
+        fmt = rc.compose.format if rc.compose.format in TEMPLATES else brief.archetype
+        content = {"format": fmt, "from": brief.archetype, "why": "", "block": None, "options": [], "also": {}, "criteria": [],
+                   "forms": {}, "entries": [], "rejected": [], "seen": 0}
+        calls, errors = [], ([f"[r{rnd}] format: {_BLOCKS[fmt]} → prose: no claim with a quote found in its source"]
+                             if fmt in _BLOCKS else [])
+    label = TEMPLATES[content["format"]]["label"]
+    if content["block"]:
+        _emit(runtime, {"format": label, "options": content["options"], "criteria": content["criteria"]})
+        fresh = [ln for ln in lines if ln["source_id"] > content["seen"]]
+        if fresh:
+            more, notes = _fill(state, rc, content, fresh, rnd)
+            calls, errors = calls + more, errors + notes
+        _emit(runtime, {"format": label, "entries": len(content["entries"]), "rejected": len(content["rejected"])})
+    content["seen"] = max((int(n["source_id"]) for n in state.get("evidence") or []), default=0)
+    out = {"content": content, "model_calls": calls, "errors": errors, "messages": [{"role": "assistant", "content": (
+        f"🧩 {label}: {len(content['entries'])} checked entries for {', '.join(content['options'])}." if content["block"]
+        else f"🧩 {label}: prose, no table.")}]}
+    effective = {"archetype": content["format"], **({"options": content["options"], "criteria": content["criteria"]}
+                                                     if content["block"] else {})}
+    if any(getattr(brief, k) != v for k, v in effective.items()):
+        out["brief"] = brief.model_copy(update=effective).model_dump()      # outline, analyst and the bot read it there
+    return out
+
+
+__all__ = ["content_node", "PLAN", "FILL", "PLAN_SYSTEM", "FILL_SYSTEMS"]

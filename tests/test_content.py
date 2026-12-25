@@ -1,0 +1,390 @@
+"""The content step (graph/content.py): the evidence decides what a report shows beside its prose,
+and every entry of a table, a pros-and-cons list or a scorecard is checked by code and by the judge.
+
+Run with:
+    PYTHONPATH='' ./venv/Scripts/python.exe -m pytest tests/test_content.py -q
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from argus import llm
+from argus.graph.content import FILL_SYSTEMS, PLAN_SYSTEM, content_node
+from argus.graph.panel import GROUNDING_SYSTEM
+
+from helpers import fake_llm, judge_reply, make_run_config
+
+ORDER, SPEED, LICENSE = "Message ordering", "Throughput", "License"
+
+
+def _note(source_id, *claims, title="A page", relevance=4, verified=True):
+    return {"source_id": source_id, "source_url": f"https://s{source_id}.example/a", "title": title, "sub_qs": [0],
+            "relevance": relevance, "claims": [{"text": c, "quote": f"“{c}”", "quote_verified": verified} for c in claims]}
+
+
+EVIDENCE = [
+    _note(1, "Kafka keeps the order of messages within a partition", "Kafka reached 605 MB/s in the benchmark"),
+    _note(2, "RabbitMQ keeps the order of messages within a queue", "RabbitMQ reached 38 MB/s in the benchmark"),
+    _note(3, "Kafka is released under the Apache License 2.0", "RabbitMQ is released under the MPL 2.0"),
+]
+BRIEF = {"summary": "s", "archetype": "comparison", "fixed": True, "options": ["Kafka", "RabbitMQ"],
+         "criteria": [ORDER, SPEED, LICENSE],
+         "sub_questions": [{"q": "How do they order messages?"}, {"q": "How fast are they?"}]}
+
+
+def _state(evidence=EVIDENCE, *, length="short", config=None, brief=None, **extra):
+    return {"user_request": "Kafka vs RabbitMQ", "run_config": make_run_config(length, **(config or {})),
+            "brief": {**BRIEF, **(brief or {})}, "evidence": evidence, "fetched": [], **extra}
+
+
+def _line(human: str, words: str) -> int:
+    """The number of the evidence line holding ``words`` in a fill prompt."""
+    return next(int(ln[1:ln.index("]")]) for ln in human.splitlines() if ln.startswith("[") and words in ln)
+
+
+CELLS = {"Kafka": [(1, "within a partition", "within a partition"), (2, "605 MB/s", "605 MB/s"),
+                   (3, "Apache 2.0", "Apache License")],
+         "RabbitMQ": [(1, "within a queue", "within a queue"), (2, "38 MB/s", "38 MB/s"), (3, "MPL 2.0", "MPL")]}
+
+
+def _cells(human: str) -> str:
+    option = next(o for o in CELLS if f"Option: {o}" in human)
+    return json.dumps({"entries": [{"criterion": c, "value": v, "lines": [_line(human, words)]}
+                                   for c, v, words in CELLS[option] if words in human]})
+
+
+def _run(monkeypatch, state, *, plan=None, fill=_cells, judge=judge_reply):
+    """The node on fake replies → (what it returns, the prompts of each role)."""
+    seen = {"plan": [], "fill": [], "judge": []}
+
+    def reply(system, human):
+        if system == PLAN_SYSTEM:
+            seen["plan"].append(human)
+            return plan if isinstance(plan, str) else json.dumps({"format": "comparison", "why": "w", "options": [],
+                                                                  "criteria": [], "forms": {}, **(plan or {})})
+        if system in FILL_SYSTEMS.values():
+            seen["fill"].append(human)
+            return fill(human)
+        assert system == GROUNDING_SYSTEM
+        seen["judge"].append(human)
+        return judge(human)
+
+    fake_llm(monkeypatch, reply)
+    return content_node(state), seen
+
+
+def _values(out) -> dict:
+    return {(e["option"], e["criterion"] or e["side"]): e["value"] for e in out["content"]["entries"]}
+
+
+# ---------------------------------------------------------------------------
+# Filling, checking, judging
+# ---------------------------------------------------------------------------
+
+def test_a_comparison_is_filled_from_the_evidence_and_judged(monkeypatch):
+    out, seen = _run(monkeypatch, _state())
+    content = out["content"]
+    assert (content["format"], content["block"]) == ("comparison", "table")
+    assert content["options"] == ["Kafka", "RabbitMQ"] and content["criteria"] == [ORDER, SPEED, LICENSE]
+    assert _values(out)["Kafka", SPEED] == "605 MB/s" and len(content["entries"]) == 6
+    entry = next(e for e in content["entries"] if e["option"] == "RabbitMQ" and e["criterion"] == LICENSE)
+    assert entry["judged"] is True and entry["evidence"] == [{
+        "source_id": 3, "claim": "RabbitMQ is released under the MPL 2.0",
+        "quote": "“RabbitMQ is released under the MPL 2.0”"}]
+    assert len(seen["plan"]) == 1 and len(seen["fill"]) == 2 and len(seen["judge"]) == 1
+    assert {c["role"] for c in out["model_calls"]} == {"content.plan", "content.fill", "panel.grounding"}
+    assert out["errors"] == []
+
+
+def test_an_option_is_filled_only_from_lines_about_it(monkeypatch):
+    evidence = [*EVIDENCE, _note(4, "It keeps every message for a week", title="Kafka retention explained"),
+                _note(5, "It is easy to run", title="Kafka vs RabbitMQ"),
+                _note(6, "Kafka loses messages", verified=False), _note(7, "Kafka was forked", verified=None),
+                _note(8, "Kafka has a mascot", relevance=1)]
+    _, seen = _run(monkeypatch, _state(evidence))
+    kafka = next(h for h in seen["fill"] if "Option: Kafka" in h)
+    assert "within a partition" in kafka and "within a queue" not in kafka
+    assert "keeps every message for a week" in kafka, "the page's title says what the line is about"
+    assert "easy to run" not in kafka, "a title that names both says nothing"
+    assert "loses messages" not in kafka and "was forked" not in kafka, "no quote found on the page"
+    assert "mascot" not in kafka, "not relevant enough for a writer"
+
+
+@pytest.mark.parametrize("raw,why", [
+    ({"criterion": 2, "value": "650 MB/s", "lines": "605"}, "650"),
+    ({"criterion": 2, "value": "605 MB/s", "lines": [99]}, "line"),
+    ({"criterion": 2, "value": "605 MB/s", "lines": []}, "line"),
+    ({"criterion": 2, "value": "605 MB/s in the benchmark of the vendor, measured on three brokers", "lines": "605"},
+     "too long"),
+    ({"criterion": 2, "value": "see https://x.example", "lines": "605"}, "link"),
+    ({"criterion": 2, "value": "Not stated in the sources", "lines": "605"}, "no value"),
+    ({"criterion": 2, "value": "", "lines": "605"}, "no value"),
+])
+def test_code_rejects_what_the_evidence_does_not_carry(monkeypatch, raw, why):
+    def fill(human):
+        if "Option: Kafka" not in human:
+            return _cells(human)
+        lines = [_line(human, raw["lines"])] if isinstance(raw["lines"], str) else raw["lines"]
+        return json.dumps({"entries": [{**raw, "lines": lines}]})
+    out, seen = _run(monkeypatch, _state(), fill=fill)
+    assert ("Kafka", SPEED) not in _values(out) and ("RabbitMQ", SPEED) in _values(out)
+    asked_again = [h for h in seen["fill"] if "Option: Kafka" in h]
+    assert len(asked_again) == 2 and why in asked_again[1].split("Rejected")[1]
+    assert [r["option"] for r in out["content"]["rejected"]] == ["Kafka"]
+
+
+@pytest.mark.parametrize("claim,value", [
+    ("Kafka needs two copies of the log", "2 copies"),
+    ("Kafka cut the cost by half", "50% lower cost"),
+    ("Kafka stores 1.2 billion events", "1,200 million events"),
+    ("Kafka holds 10,000 topics", "10k topics"),
+    ("Kafka 4 dropped ZooKeeper", "no ZooKeeper since 4.0"),
+])
+def test_a_number_may_be_written_another_way(monkeypatch, claim, value):
+    out, _ = _run(monkeypatch, _state([*EVIDENCE, _note(4, claim)]), fill=lambda human: json.dumps({"entries": [
+        {"criterion": 2, "value": value, "lines": [_line(human, claim)]}]}) if "Option: Kafka" in human else _cells(human))
+    assert _values(out)["Kafka", SPEED] == value
+
+
+def test_unknown_criteria_and_replies_that_are_no_entries_are_ignored(monkeypatch):
+    out, _ = _run(monkeypatch, _state(), fill=lambda human: json.dumps({"entries": [
+        "x", {"criterion": 9, "value": "605 MB/s", "lines": [1]}, {"value": "605 MB/s", "lines": [1]},
+        {"criterion": "1", "value": " in order\n **always** [3]", "lines": ["1"]}]}))
+    assert set(_values(out).values()) == {"in order always"}, "a number sent as text counts, markup and citations go"
+
+
+def test_a_rejected_entry_is_asked_for_once_more_and_the_repair_is_judged(monkeypatch):
+    def judge(human):
+        wrong = [ln[1:ln.index("]")] for ln in human.splitlines() if "Kafka — Message ordering: globally" in ln]
+        return judge_reply(human, wrong, "only within a partition")
+
+    def fill(human):
+        if "Option: Kafka" in human and "Rejected" not in human:
+            return json.dumps({"entries": [{"criterion": 1, "value": "globally ordered", "lines": [1]},
+                                           {"criterion": 2, "value": "605 MB/s", "lines": [_line(human, "605")]}]})
+        return _cells(human)
+    out, seen = _run(monkeypatch, _state(), fill=fill, judge=judge)
+    again = next(h for h in seen["fill"] if "Rejected" in h)
+    assert "globally ordered" in again and "only within a partition" in again
+    assert _values(out)["Kafka", ORDER] == "within a partition"
+    assert SPEED not in again and LICENSE in again, "all that is still empty is asked for, nothing that stands"
+    assert len(out["content"]["entries"]) == 6
+    assert len(seen["fill"]) == 3 and len(seen["judge"]) == 2 and out["content"]["rejected"] == []
+
+
+def test_what_is_rejected_twice_stays_empty_and_is_on_record(monkeypatch):
+    def judge(human):
+        return judge_reply(human, [ln[1:ln.index("]")] for ln in human.splitlines() if "Kafka — Throughput" in ln], "no")
+    out, seen = _run(monkeypatch, _state(), judge=judge)
+    assert ("Kafka", SPEED) not in _values(out) and len(out["content"]["entries"]) == 5
+    assert out["content"]["rejected"] == [{"option": "Kafka", "criterion": SPEED, "side": "", "value": "605 MB/s",
+                                           "reason": "no"}]
+    assert len(seen["fill"]) == 3, "two for the options, one repair, never a third round"
+
+
+def test_the_judge_sees_an_entry_beside_its_own_lines_only(monkeypatch):
+    _, seen = _run(monkeypatch, _state())
+    prompt = seen["judge"][0]
+    assert "Kafka — Message ordering: within a partition" in prompt
+    first = prompt.split("CITED SOURCES:")[1].split("\n[2]")[0]
+    assert "order of messages within a partition" in first and "605" not in first
+
+
+def test_without_a_judge_the_entries_say_so(monkeypatch):
+    out, seen = _run(monkeypatch, _state(config={"panel.grounding": False}))
+    assert seen["judge"] == [] and {e["judged"] for e in out["content"]["entries"]} == {None}
+    out, _ = _run(monkeypatch, _state(), judge=lambda human: "no JSON at all")
+    assert len(out["content"]["entries"]) == 6 and {e["judged"] for e in out["content"]["entries"]} == {None}
+    assert any("panel.grounding glance batch 1" in e for e in out["errors"])
+
+
+def test_one_option_that_cannot_be_filled_does_not_stop_the_others(monkeypatch):
+    out, _ = _run(monkeypatch, _state(), fill=lambda human: "no JSON" if "Option: Kafka" in human else _cells(human))
+    assert {o for o, _ in _values(out)} == {"RabbitMQ"}
+    assert any(e.startswith("[r1] skip: content.fill Kafka (") for e in out["errors"])
+
+
+def test_two_sources_that_disagree_are_both_kept(monkeypatch):
+    evidence = [*EVIDENCE, _note(4, "Kafka reached 420 MB/s in our test"), _note(5, "Kafka reached 300 MB/s here")]
+
+    def fill(human):
+        if "Option: Kafka" not in human:
+            return _cells(human)
+        return json.dumps({"entries": [{"criterion": 2, "value": f"{v} MB/s", "lines": [_line(human, v)]}
+                                       for v in ("605", "605", "420", "300")]})
+    out, _ = _run(monkeypatch, _state(evidence), fill=fill)
+    assert [e["value"] for e in out["content"]["entries"] if e["option"] == "Kafka"] == ["605 MB/s", "420 MB/s"]
+
+
+# ---------------------------------------------------------------------------
+# Which format, which options, which criteria
+# ---------------------------------------------------------------------------
+
+def test_a_format_the_user_asked_for_stands_and_auto_may_change(monkeypatch):
+    out, _ = _run(monkeypatch, _state(), plan={"format": "none"})
+    assert out["content"]["format"] == "comparison" and "brief" not in out
+    out, _ = _run(monkeypatch, _state(brief={"fixed": False}, config={"compose.format": "comparison"}), plan={"format": "none"})
+    assert out["content"]["format"] == "comparison"
+
+    out, seen = _run(monkeypatch, _state(brief={"fixed": False}), plan={"format": "none", "why": "It is\none story."})
+    assert out["content"]["block"] is None and out["content"]["entries"] == [] and seen["fill"] == []
+    assert out["brief"]["archetype"] == "explainer"
+    assert out["errors"] == ["[r1] format: comparison → explainer (It is one story.)"]
+
+
+def test_the_planner_can_give_an_explainer_a_table(monkeypatch):
+    out, _ = _run(monkeypatch, _state(brief={"fixed": False, "archetype": "explainer", "options": [], "criteria": []}),
+                  plan={"options": [{"name": "Kafka", "also": []}, "RabbitMQ", {"name": "Pulsar"}, {"name": "Kafka"}],
+                        "criteria": [ORDER, SPEED, LICENSE]})
+    assert out["content"]["options"] == ["Kafka", "RabbitMQ"], "Pulsar is in no line of the evidence"
+    assert out["brief"]["archetype"] == "comparison" and out["content"]["from"] == "explainer"
+    assert len(out["content"]["entries"]) == 6
+    assert out["brief"]["options"] == ["Kafka", "RabbitMQ"] and out["brief"]["criteria"] == [ORDER, SPEED, LICENSE]
+
+
+def test_the_users_choice_of_a_format_the_brief_did_not_plan(monkeypatch):
+    out, _ = _run(monkeypatch, _state(brief={"fixed": False, "archetype": "explainer", "options": [], "criteria": []},
+                                      config={"compose.format": "comparison"}),
+                  plan={"format": "none", "options": ["Kafka", "RabbitMQ"], "criteria": [ORDER, SPEED, LICENSE]})
+    assert out["brief"]["archetype"] == "comparison" and len(out["content"]["entries"]) == 6
+
+
+def test_a_table_needs_two_things_to_compare(monkeypatch):
+    out, seen = _run(monkeypatch, _state(brief={"options": ["Kafka"]}), plan={"options": ["Pulsar"]})
+    assert out["content"]["block"] is None and seen["fill"] == []
+    assert out["errors"] == ["[r1] format: table → prose: fewer than two things to compare in the evidence"]
+
+
+def test_other_names_of_an_option_count_and_only_its_own(monkeypatch):
+    evidence = [*EVIDENCE, _note(4, "RMQ needs Erlang"), _note(5, "The broker is written in Java")]
+    out, seen = _run(monkeypatch, _state(evidence), plan={"options": [
+        {"name": "Kafka", "also": ["RabbitMQ", "broker", "KFK"]}, {"name": "RabbitMQ", "also": ["RMQ", 5]}]})
+    assert out["content"]["also"] == {"RabbitMQ": ["RMQ"]}, "another option, a plain word and an unused name are none"
+    assert "needs Erlang" in next(h for h in seen["fill"] if "Option: RabbitMQ" in h)
+
+
+def test_the_plans_criteria_come_first_and_the_evidence_may_add(monkeypatch):
+    out, _ = _run(monkeypatch, _state(brief={"criteria": [ORDER]}), plan={"criteria": [SPEED, "message ordering", LICENSE]})
+    assert out["content"]["criteria"] == [ORDER, SPEED, LICENSE]
+
+
+def test_a_planner_that_fails_leaves_the_plan_made_before_the_research(monkeypatch):
+    out, _ = _run(monkeypatch, _state(), plan="no JSON")
+    assert len(out["content"]["entries"]) == 6
+    assert out["errors"][0].startswith("[r1] degrade: content.plan → format_of_the_brief (")
+
+
+def test_no_step_for_prose_only_and_for_a_tldr_nobody_shaped(monkeypatch):
+    for state in (_state(config={"compose.format": "plain"}), _state(length="tldr", brief={"fixed": False})):
+        out, seen = _run(monkeypatch, state)
+        assert out["content"] is None and seen == {"plan": [], "fill": [], "judge": []}
+    out, _ = _run(monkeypatch, _state(length="tldr"))
+    assert len(out["content"]["entries"]) == 6, "the user asked for a comparison"
+
+
+def test_no_verified_evidence_means_prose(monkeypatch):
+    out, seen = _run(monkeypatch, _state([_note(1, "Kafka is fast", verified=None)]))
+    assert out["content"]["block"] is None and seen == {"plan": [], "fill": [], "judge": []}
+    assert out["errors"] == ["[r1] format: table → prose: no claim with a quote found in its source"]
+
+
+def test_the_form_of_each_answer(monkeypatch):
+    out, _ = _run(monkeypatch, _state(brief={"archetype": "howto", "fixed": True}), plan={
+        "format": "none", "forms": {"0": "steps", "1": "prose", "2": "bullets", "x": "steps", "3": "table"}})
+    assert out["content"]["forms"] == {"0": "steps"}, "prose is the default, and there are two sub-questions"
+    assert out["content"]["block"] is None and out["content"]["format"] == "howto"
+
+
+# ---------------------------------------------------------------------------
+# Pros and cons, evaluation
+# ---------------------------------------------------------------------------
+
+def test_pros_and_cons_have_a_side_and_no_point_twice(monkeypatch):
+    evidence = [_note(1, "Each service is deployed on its own", "Teams release without waiting for others"),
+                _note(2, "Calls over the network fail and need retries")]
+
+    def fill(human):
+        assert "Criteria" not in human
+        return json.dumps({"entries": [
+            {"side": "for", "value": "Each service is deployed on its own", "lines": [1]},
+            {"side": "For", "value": "Each service gets deployed on its own", "lines": [1]},
+            {"side": "against", "value": "Network calls fail and need retries", "lines": [3]},
+            {"side": "neutral", "value": "It is an architecture", "lines": [1]}]})
+    out, seen = _run(monkeypatch, _state(evidence, brief={"archetype": "tradeoffs", "options": ["microservices"], "criteria": []}),
+                     plan={"format": "tradeoffs"}, fill=fill)
+    assert out["content"]["block"] == "sides"
+    assert _values(out) == {("microservices", "for"): "Each service is deployed on its own",
+                            ("microservices", "against"): "Network calls fail and need retries"}
+    assert "A drawback of microservices: Network calls fail" in seen["judge"][0]
+
+
+def test_an_evaluation_has_a_reading(monkeypatch):
+    evidence = [_note(1, "DuckDB scans 1.5 GB/s on a laptop"), _note(2, "DuckDB allows one writer at a time")]
+    out, _ = _run(monkeypatch, _state(evidence, brief={"archetype": "evaluation", "options": ["DuckDB"], "criteria": [SPEED, "Writers"]}),
+                  plan={"format": "evaluation"}, fill=lambda human: json.dumps({"entries": [
+                      {"criterion": 1, "value": "scans 1.5 GB/s", "reading": "Strong", "lines": [1]},
+                      {"criterion": 2, "value": "one writer at a time", "reading": "9/10", "lines": [2]}]}))
+    assert [(e["reading"], e["value"]) for e in out["content"]["entries"]] == [
+        ("strong", "scans 1.5 GB/s"), ("", "one writer at a time")]
+
+
+# ---------------------------------------------------------------------------
+# Later passes, older runs, failures
+# ---------------------------------------------------------------------------
+
+def test_a_later_pass_fills_what_is_empty_from_the_new_notes(monkeypatch):
+    first = {
+        "format": "comparison", "from": "comparison", "why": "", "block": "table", "options": ["Kafka", "RabbitMQ"],
+        "also": {}, "criteria": [ORDER, SPEED, LICENSE], "forms": {"0": "steps"}, "seen": 2, "rejected": [], "entries": [
+            {"option": o, "criterion": c, "side": "", "reading": "", "value": f"{o} {c}", "judged": True, "evidence": []}
+            for o in ("Kafka", "RabbitMQ") for c in (ORDER, SPEED)]}
+    out, seen = _run(monkeypatch, _state(content=first, gap_waves=1))
+    assert seen["plan"] == [], "the plan of the first pass stands"
+    kafka = next(h for h in seen["fill"] if "Option: Kafka" in h)
+    assert ORDER not in kafka and LICENSE in kafka and "605" not in kafka, "only what is empty, only what is new"
+    assert _values(out)["Kafka", LICENSE] == "Apache 2.0" and _values(out)["Kafka", ORDER] == f"Kafka {ORDER}"
+    assert len(out["content"]["entries"]) == 6 and out["content"]["seen"] == 3 and out["content"]["forms"] == {"0": "steps"}
+
+
+def test_a_later_pass_without_new_notes_asks_nobody(monkeypatch):
+    out, _ = _run(monkeypatch, _state())
+    again, seen = _run(monkeypatch, _state(content=out["content"], gap_waves=1))
+    assert seen == {"plan": [], "fill": [], "judge": []} and again["content"] == out["content"]
+
+
+def test_a_run_whose_engines_predate_the_step_goes_on_in_prose(monkeypatch):
+    state = _state()
+    for role in ("content.plan", "content.fill"):
+        del state["run_config"]["engines"]["roles"][role]
+    out, seen = _run(monkeypatch, state)
+    assert out["content"] is None and seen["plan"] == []
+    assert out["errors"] == ["[r1] format: skipped — this run's engines snapshot has no content.plan binding"]
+
+
+def test_a_profile_that_raises_costs_the_block_not_the_report(monkeypatch):
+    state = _state()
+    for role in ("content.plan", "content.fill"):
+        state["run_config"]["engines"]["roles"][role]["on_exhausted"] = "raise"
+    out, _ = _run(monkeypatch, state, plan="no JSON", fill=lambda human: "no JSON")
+    assert out["content"]["entries"] == []
+    assert [e.split(" (")[0] for e in out["errors"]] == [
+        "[r1] degrade: content.plan → format_of_the_brief", "[r1] skip: content.fill Kafka", "[r1] skip: content.fill RabbitMQ"]
+
+
+def test_an_empty_quota_pauses_the_run(monkeypatch):
+    def complete(role, messages, **kw):
+        raise llm.QuotaExhausted("429", role=role, attempts=[])
+    monkeypatch.setattr(llm, "complete", complete)
+    with pytest.raises(llm.QuotaExhausted):
+        content_node(_state())
+
+
+def test_a_large_evidence_set_keeps_every_prompt_within_its_budget(monkeypatch):
+    evidence = [_note(k, *(f"Kafka and RabbitMQ differ in point {k}.{j}: " + "x" * 200 for j in range(8))) for k in range(1, 60)]
+    evidence.append(_note(60, "Kafka is released under the Apache License 2.0"))
+    _, seen = _run(monkeypatch, _state(evidence), fill=lambda human: '{"entries": []}')
+    assert max(map(len, seen["plan"] + seen["fill"])) < 17_000
+    assert "point 59.0" in seen["plan"][0], "each source gets a turn before one gets a second"
+    assert "Apache License" in next(h for h in seen["fill"] if "Option: Kafka" in h), "a line on a criterion comes first"

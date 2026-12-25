@@ -387,18 +387,20 @@ def _diverse_engines(rc: run_config.RunConfig, writers: set[str]):
     return rc.engines.model_copy(update={"roles": roles})
 
 
-def _ground(state, rc: run_config.RunConfig, findings: list[dict], rnd: int) -> tuple[_Judged, bool]:
-    """The grounding pass, with the diversity rerun and the second look: (result, judge_not_diverse)."""
+def ground(state, rc: run_config.RunConfig, findings: list[dict], rnd: int, *,
+           writer_roles: tuple[str, ...] = _WRITER_ROLES, item: str = "batch") -> tuple[_Judged, bool]:
+    """The grounding pass, with the diversity rerun and the second look: (result, judge_not_diverse).
+    ``writer_roles`` wrote the findings; ``item`` names a batch in the run's notes."""
     notes = {int(n["source_id"]): n for n in state.get("evidence") or []}
     pieces = _batches(findings, rc.panel.judge_batch_size, notes)
     writers = {family(c["served_model"]) for c in state.get("model_calls") or []
-               if c.get("role") in _WRITER_ROLES and c.get("ok", True) and c.get("served_model")}
+               if c.get("role") in writer_roles and c.get("ok", True) and c.get("served_model")}
     engines = rc.engines
-    out = _judge(pieces, engines, rnd)
+    out = _judge(pieces, engines, rnd, item)
     not_diverse = bool(out.families & writers)
     other = _diverse_engines(rc, writers) if not_diverse and rc.panel.diversity_rerun else None
     if other is not None:
-        rerun = _judge(pieces, other, rnd)
+        rerun = _judge(pieces, other, rnd, item)
         for c in rerun.calls:
             c["retry_reason"] = "diversity_rerun"
         if rerun.judged < out.judged:                      # a failed rerun: the first verdict stands
@@ -470,7 +472,7 @@ def panel_node(state, runtime: Runtime | None = None) -> dict:
     judged = total = 0
     not_diverse = False
     if rc.panel.grounding:
-        g, not_diverse = _ground(state, rc, findings, rnd)
+        g, not_diverse = ground(state, rc, findings, rnd)
         for event in g.events:
             _emit(runtime, "judge", event)
         calls += g.calls
@@ -548,5 +550,5 @@ def route_after_panel(state) -> str:
     return (state.get("panel_verdict") or {}).get("next") or "report_builder"
 
 
-__all__ = ["panel_node", "route_after_panel", "decide_next", "gap_signal", "failure_reason",
+__all__ = ["panel_node", "route_after_panel", "decide_next", "gap_signal", "failure_reason", "ground",
            "GROUNDING_SYSTEM", "COVERAGE_SYSTEM", "BATCH_BUDGET"]

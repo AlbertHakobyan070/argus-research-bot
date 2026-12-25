@@ -153,6 +153,20 @@
           },
           "on_exhausted": "degrade"
         },
+        "content.plan": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong"
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong"
+          },
+          "on_exhausted": "skip_item"
+        },
         "research.digest": {
           "primary": {
             "provider": "freellmapi",
@@ -263,6 +277,20 @@
             "model_from_preferences": "strong"
           },
           "on_exhausted": "degrade"
+        },
+        "content.plan": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong"
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong"
+          },
+          "on_exhausted": "skip_item"
         },
         "research.digest": {
           "primary": {
@@ -381,6 +409,20 @@
           },
           "on_exhausted": "degrade"
         },
+        "content.plan": {
+          "primary": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-5-5"
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "anthropic",
+            "model": "claude-sonnet-5-5"
+          },
+          "on_exhausted": "skip_item"
+        },
         "research.digest": {
           "primary": {
             "provider": "freellmapi",
@@ -498,6 +540,20 @@
           },
           "on_exhausted": "degrade"
         },
+        "content.plan": {
+          "primary": {
+            "provider": "ollama",
+            "model": null
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "ollama",
+            "model": null
+          },
+          "on_exhausted": "skip_item"
+        },
         "research.digest": {
           "primary": {
             "provider": "ollama",
@@ -609,6 +665,20 @@
           },
           "on_exhausted": "degrade"
         },
+        "content.plan": {
+          "primary": {
+            "provider": "lmstudio",
+            "model": null
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "lmstudio",
+            "model": null
+          },
+          "on_exhausted": "skip_item"
+        },
         "research.digest": {
           "primary": {
             "provider": "lmstudio",
@@ -719,6 +789,20 @@
             "model_from_preferences": "strong"
           },
           "on_exhausted": "degrade"
+        },
+        "content.plan": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong"
+          },
+          "on_exhausted": "degrade"
+        },
+        "content.fill": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong"
+          },
+          "on_exhausted": "skip_item"
         },
         "research.digest": {
           "primary": {

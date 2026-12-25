@@ -309,9 +309,10 @@ def brief_node(state) -> dict:
                                                    known=state.get("anchors"))
     context = brief_context(anchors)
     context = f"\n{context}\n" if context else ""
-    # the user's choice, else the words they used, in the request as sent or as intake refined it
-    fixed = (rc.compose.format if rc.compose.format in TEMPLATES
-             else asked_format(feedback) or asked_format(raw) or asked_format(user_request))
+    # the user's choice, else the words they used: in a plan edit, in the request as sent or as intake refined it
+    worded = (asked_format(feedback) or ((prev or {}).get("archetype") if (prev or {}).get("fixed") else None)
+              or asked_format(raw) or asked_format(user_request))
+    fixed = rc.compose.format if rc.compose.format in TEMPLATES else worded
     if fixed:
         context += f'\nThe user wants the report as: {TEMPLATES[fixed]["label"]} (archetype "{fixed}").\n'
 
@@ -331,6 +332,7 @@ def brief_node(state) -> dict:
                            engines=rc.engines, temperature=0.2, max_tokens=1500,
                            validate=lambda text: _parse_brief(text, asked, fixed))
         calls.extend(r.model_dump() for r in res.records)
+        res.parsed.fixed = bool(worded)
         return res.parsed
 
     brief = _draft()
