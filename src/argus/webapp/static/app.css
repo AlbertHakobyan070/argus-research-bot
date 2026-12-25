@@ -234,6 +234,7 @@ section.sec[hidden] + section.sec{border-top:0}
 #new-form > .acc{margin:0;border:0;border-radius:0;background:none}
 #new-form > .acc > summary{border-top:1px solid var(--line-soft)}
 #format-own .btn-row .input{flex:1 1 11em;width:auto;min-width:0}
+#format-own .field{margin-top:0}
 #new-form #overrides{min-height:5.5em}
 #new-form .set-panel-f{flex-wrap:wrap}
 #new-form .set-panel-f .hint{flex:1 1 18em;min-width:0}

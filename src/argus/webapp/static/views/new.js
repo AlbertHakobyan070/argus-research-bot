@@ -127,6 +127,9 @@ export async function render(el, _params, ctx) {
   };
   form.format.addEventListener("change", showFormat);
   showFormat();
+  $("#format-name", form).addEventListener("keydown", (e) => {      // Enter would submit the form: a run nobody asked for
+    if (e.key === "Enter") { e.preventDefault(); $("#format-keep", form).click(); }
+  });
   $("#format-keep", form).addEventListener("click", async (e) => {
     const name = $("#format-name", form).value.trim();
     const { format, criteria, sections } = picked();
