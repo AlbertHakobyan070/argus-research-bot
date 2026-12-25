@@ -58,7 +58,7 @@ from ..formulas import autoformat, clip
 from . import run_config
 from .assemble import (ANALYSIS_SECTION, CITE_RE, assemble_draft, normalize_cite_markers, strip_duplicate_heading,
                        strip_fences, strip_footnote_definitions)
-from .grounding import check_grounding, grounding_warning_prompt
+from .grounding import check_grounding, grounding_warning_prompt, namer
 from .jsonx import parse_json_obj
 from .outline import (OUTLINE_SYSTEM, _allocate, _ints, _keep_known, _merge_into, _merge_repeated,  # noqa: F401
                       _title_key, default_outline, outline_node, usable_notes)  # (re-export: moved to outline.py)
@@ -427,15 +427,15 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
 # The dedupe pass
 # ---------------------------------------------------------------------------
 
-def _dedupe(order: list[str], mds: dict[str, str], found: dict[str, list[dict]], written: set[str]
-            ) -> list[str]:
+def _dedupe(order: list[str], mds: dict[str, str], found: dict[str, list[dict]], written: set[str],
+            named: quarantine.Namer) -> list[str]:
     """In place: a finding of a section written in this run whose claim
     nearly repeats (ratio ≥ 0.85) a finding of an earlier section, citing no
-    source that one does not, is cut from that section's md (its whole
-    sentences) and dropped — unless its sentences also state another finding
+    source that one does not and about no other of the run's names, is cut
+    from that section's md (its whole sentences) and dropped — unless its sentences also state another finding
     of that section, or cannot be located. The first occurrence wins; a reused
     section is never touched. Returns the written sections it emptied."""
-    seen: list[tuple[str, set[int]]] = []
+    seen: list[tuple[str, str, set[int]]] = []               # (claim, normalised, its sources)
     emptied: list[str] = []
     for title in order:
         mine = found.get(title) or []
@@ -444,7 +444,8 @@ def _dedupe(order: list[str], mds: dict[str, str], found: dict[str, list[dict]],
             # ponytail: every claim against every earlier one through difflib, O(n²) over one
             # report's findings (tens to a few hundred); an index if reports grow far past that.
             dup = [any(set(f.get("source_ids") or []) <= ids
-                       and SequenceMatcher(None, claim, s, autojunk=False).ratio() >= _DUP_RATIO for s, ids in seen)
+                       and SequenceMatcher(None, claim, s, autojunk=False).ratio() >= _DUP_RATIO
+                       and not quarantine.differ(f["claim"], text, named) for text, s, ids in seen)
                    for f, claim in zip(mine, claims)]
             where = [quarantine.locate(f.get("sentence") or f["claim"], mds[title]) or [] for f in mine]
             keep_at = {i for k, idx in enumerate(where) if not dup[k] for i in idx}
@@ -454,7 +455,7 @@ def _dedupe(order: list[str], mds: dict[str, str], found: dict[str, list[dict]],
                 found[title] = [f for k, f in enumerate(mine) if k not in gone]
                 if not mds[title].strip():
                     emptied.append(title)
-        seen.extend((quarantine.claim_norm(f["claim"]), set(f.get("source_ids") or []))
+        seen.extend((f["claim"], quarantine.claim_norm(f["claim"]), set(f.get("source_ids") or []))
                     for f in found.get(title) or [])
     return emptied
 
@@ -716,7 +717,7 @@ def compose_node(state, runtime: Runtime | None = None) -> dict:
                               role="compose.findings_extract", attempts=_records(ecalls))
     emptied: list[str] = []
     if rc.compose.dedupe_pass:
-        emptied = _dedupe(order, mds, found, written)
+        emptied = _dedupe(order, mds, found, written, namer(brief.entities))
         for title in emptied:
             errors.append(f'[r{ctx.rnd}] compose: section "{title}" dropped — the dedupe pass cut every sentence '
                           "(each repeats an earlier section)")

@@ -20,6 +20,7 @@ import pytest
 from argus import quarantine
 from argus.graph import compose as compose_mod
 from argus.graph import research
+from argus.graph.grounding import namer
 from argus.graph.report_builder_helpers import build_tldr
 from argus.quarantine import (apply_cuts, cut, locate, render_cut_appendix, render_unlocated_appendix,
                               sentences, strip_unknown_ids)
@@ -288,6 +289,40 @@ def test_a_claim_and_its_negation_are_never_twins():                            
     assert not quarantine.twins(a, b, [3], [3])
     assert not quarantine.twins("QISA doesn’t need 2.6x longer inference [1]", "QISA needs 2.6x longer inference [1]",
                                 [1], [1]), "the fold deletes the apostrophe: doesn’t → doesnt, a negator"
+
+# ---------------------------------------------------------------------------
+# Claims about different things (2026-12-25): in a comparison the same sentence is true of each option on its own
+# ---------------------------------------------------------------------------
+
+NAMED = namer(["kafka", "pulsar", "adamw", "lion", "gpt-4", "gpt-5"])
+
+
+@pytest.mark.parametrize("a,b", [
+    ("Kafka guarantees ordering within a partition", "Pulsar guarantees ordering within a partition"),
+    ("AdamW decouples weight decay from the gradient update", "Lion decouples weight decay from the gradient update"),
+    ("GPT-4 reaches 91.2% on the 2024 test set", "GPT-5 reaches 91.2% on the 2024 test set"),
+])
+def test_the_same_claim_about_another_thing_is_no_twin(a, b):
+    assert quarantine.twins(a, b, [1], [1]), "without the names they pass for one claim"
+    assert not quarantine.twins(a, b, [1], [1], NAMED) and not quarantine.twins(b, a, [1], [1], NAMED)
+
+
+@pytest.mark.parametrize("b", ["Apache Kafka guarantees ordering within a partition",
+                               "Kafka, unlike Pulsar, guarantees ordering within a partition",
+                               "It guarantees ordering within a partition"])
+def test_a_restatement_that_adds_or_drops_a_name_is_still_a_twin(b):
+    a = "Kafka guarantees ordering within a partition"
+    assert quarantine.twins(a, b, [1], [1], NAMED) and quarantine.twins(b, a, [1], [1], NAMED)
+
+
+def test_a_rejected_claim_about_one_option_leaves_the_others_claim():
+    kafka, pulsar = "Kafka guarantees ordering within a partition [1].", "Pulsar guarantees ordering within a partition [2]."
+    findings, mds, rows, _ = apply_cuts([_f("f1", kafka, [1]), _f("f2", pulsar, [2], section="T"),
+                                         _f("f3", "Apache " + kafka, [1], section="T")],
+                                        {"S": kafka, "T": f"{pulsar} Apache {kafka}"}, {"f1": "not in the quote"}, 3, NAMED)
+    assert [f["status"] for f in findings] == ["cut", "kept", "cut"], "the restatement goes, the other option stays"
+    assert mds == {"S": "", "T": pulsar}
+
 
 # ---------------------------------------------------------------------------
 # Fix round 4: the negation guard on rule (i) only; a hyphenated range read as both its bounds (spec R1 at c9804ad)

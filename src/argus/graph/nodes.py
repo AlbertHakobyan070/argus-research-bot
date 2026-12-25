@@ -25,7 +25,7 @@ from ..tools import markdown_to_pdf
 from . import calc, precision, run_config
 from .assemble import ANALYSIS_SECTION, assemble_draft
 from .evidence_export import DEGRADATION_LINE, run_config_dump, write_evidence
-from .grounding import check_grounding, grounding_banner
+from .grounding import check_grounding, grounding_banner, namer
 from .insight import ANALYSIS_LABEL
 from .research import _round
 from .state import ArgusState
@@ -154,8 +154,9 @@ def report_builder_node(state: ArgusState) -> dict:
         mds[ANALYSIS_SECTION] = analysis["md"]
     reasons = (pv.get("judge_verdicts") or {}).get("flag_reasons") or {}
     flagged = {i: reasons.get(i) or "not supported by its sources" for i in pv.get("flagged_finding_ids") or []}
+    named = namer((state.get("brief") or {}).get("entities") or [])
     findings, cut_mds, cut_rows, unlocated = quarantine.apply_cuts(state.get("findings") or [], mds, flagged,
-                                                                   len(fetched))
+                                                                   len(fetched), named)
     for title in cut_mds:
         cut_mds[title], dropped = quarantine.strip_unknown_ids(cut_mds[title], len(fetched))
         new_errors += [f'[r{rnd}] cite: dropped unknown source id [{i}] in section "{title}"' for i in dropped]
@@ -174,7 +175,7 @@ def report_builder_node(state: ArgusState) -> dict:
             analysis_md = ""
             new_errors.append("analysis: every takeaway cut — section dropped")
         items, source = build_tldr(analysis=analysis, analysis_md=analysis_md, sections=kept_sections,
-                                   findings=findings)
+                                   findings=findings, named=named)
         items = [quarantine.strip_unknown_ids(i, len(fetched))[0] for i in items]
         tldr = {"source": source, "items": items}
         if rc.panel.enabled and rc.panel.grounding:     # with the judge off, nothing is due for judging

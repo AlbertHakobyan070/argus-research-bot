@@ -16,7 +16,8 @@ sub-heading left without content; an untouched body is returned
 byte-identical. ``apply_cuts`` turns the panel's flags, the unknown-id rule
 and the stricter verdict for twins (``twins``, spec R1: the same numeric
 values, then compose's dedupe ratio on ``claim_norm`` with no negation
-between them, or ≥ 2 values and a shared source) into finding
+between them, or ≥ 2 values and a shared source; never two claims that each name
+a thing of the run the other does not) into finding
 statuses (kept / cut / unlocated) — a finding stated in a cut sentence goes
 with it unless the cut body still states it — the cut bodies and the two
 appendix listings (judge reasons with their square brackets escaped);
@@ -31,7 +32,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from difflib import SequenceMatcher
@@ -304,7 +305,20 @@ def _negated(text: str) -> bool:
     return not _NEGATORS.isdisjoint(words)
 
 
-def twins(a: str, b: str, a_ids: Iterable[int], b_ids: Iterable[int]) -> bool:
+Namer = Callable[[str], frozenset[str]]              # a text → the run's names in it (graph.grounding.namer)
+
+
+def differ(a: str, b: str, named: Namer | None) -> bool:
+    """``a`` and ``b`` are about different things: each names one the other does not ("Kafka
+    guarantees ordering" / "Pulsar guarantees ordering"). A name on one side only tells nothing: a
+    restatement adds or drops one."""
+    if named is None:
+        return False
+    x, y = named(a), named(b)
+    return bool(x - y and y - x)
+
+
+def twins(a: str, b: str, a_ids: Iterable[int], b_ids: Iterable[int], named: Namer | None = None) -> bool:
     """``a`` and ``b`` state one claim (spec R1): either (i) their
     ``claim_norm`` ratio is ≥ 0.85 (the dedupe rule) with the same numeric
     values and neither negates what the other asserts (exactly one holding a
@@ -312,9 +326,10 @@ def twins(a: str, b: str, a_ids: Iterable[int], b_ids: Iterable[int]) -> bool:
     distinct numeric values and share a cited source (``a_ids`` / ``b_ids``) —
     negators ignored, as a restatement adds caveats ("… should not be
     attributed to …", live q013); a formula's indices and powers are none of
-    those two. A different value makes a different claim."""
+    those two. A different value makes a different claim, and so does a
+    different thing it is about (``differ``)."""
     values = _values(a)
-    if values != _values(b):
+    if values != _values(b) or differ(a, b, named):
         return False
     x, y = claim_norm(a), claim_norm(b)
     if _negated(a) == _negated(b) and x and y and SequenceMatcher(None, x, y, autojunk=False).ratio() >= _TWIN_RATIO:
@@ -323,21 +338,21 @@ def twins(a: str, b: str, a_ids: Iterable[int], b_ids: Iterable[int]) -> bool:
     return len(_values(given)) >= 2 and not {int(i) for i in a_ids}.isdisjoint(int(i) for i in b_ids)
 
 
-def _twin(f: dict, cut_findings: list[dict]) -> str | None:
+def _twin(f: dict, cut_findings: list[dict], named: Namer | None) -> str | None:
     """The id of a cut finding whose claim this one's ``twins`` (by their ``source_ids``)."""
     return next((str(c.get("id")) for c in cut_findings
                  if twins(f.get("claim") or "", c.get("claim") or "", f.get("source_ids") or (),
-                          c.get("source_ids") or ())), None)
+                          c.get("source_ids") or (), named)), None)
 
 
-def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[str, str], n_sources: int
-               ) -> tuple[list[dict], dict[str, str], list[dict], list[dict]]:
+def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[str, str], n_sources: int,
+               named: Namer | None = None) -> tuple[list[dict], dict[str, str], list[dict], list[dict]]:
     """The cuts of one report. ``mds``: section title → markdown ("Analysis"
     included); ``flagged``: the panel's flagged finding id → reason. A finding
     whose ``source_ids`` all fall outside 1..``n_sources`` is cut too, reason
     "unknown source id" (no judge needed); so is a kept finding whose claim
     ``twins`` one of those cut ones — the stricter verdict, reason "near-duplicate
-    of cut f<n>" (spec R1). Each cut finding is located by its ``sentence`` (its claim
+    of cut f<n>" (spec R1; ``named``: the run's names, which part two claims). Each cut finding is located by its ``sentence`` (its claim
     for a legacy finding without one): status ``cut`` when found, else
     ``unlocated`` (still in the body); then a kept finding whose sentence lies
     inside a cut span and no longer occurs in the cut body is cut with it,
@@ -358,7 +373,7 @@ def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[st
     # ponytail: every kept claim against every cut one through difflib, O(findings × cuts) over one
     # report (tens to a few hundred findings); an index if reports grow far past that.
     for k, f in enumerate(out):
-        if k not in reasons and (twin := _twin(f, cut_findings)):
+        if k not in reasons and (twin := _twin(f, cut_findings, named)):
             reasons[k] = f"near-duplicate of cut {twin}"
 
     def where(f: dict) -> list[int] | None:
@@ -437,5 +452,5 @@ def render_unlocated_appendix(rows: list[dict]) -> str:
         "\n".join(f"- **{r['section']}:** {' '.join(r['text'].split())} — {_reason(r['reason'])}" for r in rows)])
 
 
-__all__ = ["sentences", "locate", "contains", "cut", "apply_cuts", "strip_unknown_ids", "claim_norm", "twins",
+__all__ = ["sentences", "locate", "contains", "cut", "apply_cuts", "strip_unknown_ids", "claim_norm", "twins", "differ",
            "render_cut_appendix", "render_unlocated_appendix"]

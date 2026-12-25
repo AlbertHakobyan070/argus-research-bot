@@ -451,6 +451,20 @@ def test_dedupe_keeps_a_near_duplicate_citing_other_sources(monkeypatch):
         "[3] is not within the earlier finding's [1]: a different source, not a duplicate")
 
 
+def test_dedupe_keeps_the_same_claim_about_another_named_thing(monkeypatch):
+    md = "Crews pause at interrupts [1]. Resume takes a command [3]."
+    revise = {"next": "compose", "revise_sections": ["B"], "notes": []}
+
+    def section_b(**brief):
+        _llm(monkeypatch, write={"B": md})
+        state = _later(panel_verdict=revise)
+        out = compose_node({**state, "brief": {**state["brief"], **brief}})
+        return next(s for s in out["sections"] if s["title"] == "B")["md"]
+
+    assert section_b() == "Resume takes a command [3].", "near enough to 'Graphs pause at interrupts' for the ratio"
+    assert section_b(entities=["graphs", "crews"]) == md
+
+
 def test_dedupe_can_be_switched_off(monkeypatch):
     _llm(monkeypatch, write={"B": "Graphs pause at interrupts here [1]. Resume takes a command [3]."})
     out = compose_node(_later(run_config=make_run_config("medium", **{"compose.dedupe_pass": False}),

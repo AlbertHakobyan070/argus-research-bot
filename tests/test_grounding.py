@@ -19,6 +19,7 @@ from argus.graph.grounding import (
     check_grounding,
     grounding_banner,
     grounding_warning_prompt,
+    namer,
     normalise,
 )
 
@@ -69,6 +70,17 @@ def test_a_possessive_s_is_dropped_on_both_sides(tmp_path):
     docs = ["Bitcoin's price could reach new highs.", "Bitcoin’s price and ETF flows."]
     r = check_grounding(_state(tmp_path, ["Bitcoin price"], docs))
     assert (r.mention_count, r.grounded) == (2, True)
+
+
+def test_the_names_in_a_text_are_whole_tokens_the_longer_name_first():
+    named = namer(["Adam", "AdamW", "GPT-4", "GPT-4o", "Kafka", "Kafka Streams", "C", "C++", "C#", ""])
+    assert named("AdamW decouples weight decay") == {"AdamW"}
+    assert named("Adam's bias correction") == {"Adam"}
+    assert named("GPT-4o costs less than gpt 4; GPT-4.5 is not listed") == {"GPT-4o", "GPT-4"}
+    assert named("Kafka Streams joins tables") == {"Kafka Streams"}
+    assert named("KafkaStreams runs beside Kafka") == {"Kafka Streams", "Kafka"}
+    assert named("C++17 has modules, C# has assemblies") == {"C++", "C#"}, "the sign is part of the name"
+    assert named("nothing of the kind") == frozenset() == namer([])("Adam")
 
 
 def test_a_phrase_spelled_without_its_spaces_matches_whole_tokens(tmp_path):
