@@ -19,6 +19,11 @@ research (waves: rerank → parallel fetch → per-source LLM digest
           when the panel sends the run back)
   │
   ▼
+content (what stands beside the prose — a table, for and against, a
+         scorecard or nothing — decided from the evidence, its entries
+         filled and checked)
+  │
+  ▼
 outline (fresh, or extended with the notes that arrived)
   │
   ▼
@@ -59,6 +64,7 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from .brief import brief_node
 from .compose import compose_node, outline_node
+from .content import content_node
 from .insight import analyst_node
 from .nodes import (
     deliver_node, extend_prep_node, intake_node, quick_answer_node,
@@ -85,6 +91,7 @@ def build_graph(*, checkpointer=None) -> CompiledStateGraph:
     g.add_node("brief", brief_node)
     g.add_node("scout", scout_node)
     g.add_node("research", research_node)
+    g.add_node("content", content_node)
     g.add_node("outline", outline_node)
     g.add_node("compose", compose_node)
     g.add_node("analyst", analyst_node)
@@ -101,7 +108,8 @@ def build_graph(*, checkpointer=None) -> CompiledStateGraph:
     # preview shows REAL sources from the live discovery wave. The bot
     # resumes with Command(resume=True) after Approve.
     g.add_edge("scout", "research")
-    g.add_edge("research", "outline")
+    g.add_edge("research", "content")
+    g.add_edge("content", "outline")
     g.add_edge("outline", "compose")
     g.add_edge("compose", "analyst")
     g.add_edge("analyst", "panel")

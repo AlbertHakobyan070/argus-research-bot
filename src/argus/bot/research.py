@@ -405,6 +405,12 @@ async def _send_report_preview(bot, chat_id: int, run_id: str, values: dict) -> 
         return await _safe_send(bot, chat_id, text, parse_mode=None, reply_markup=_report_keyboard(run_id)), text, None
 
 
+def _cut_report(text: str, n: int) -> str:
+    """The first ``n`` characters, without a table row that goes on after them."""
+    whole, _, last = text[:n].rpartition("\n")
+    return whole if last.startswith("|") and text[n:n + 1] not in ("", "\n") else text[:n]
+
+
 def _preview_bodies(values: dict) -> tuple[str, str]:
     """The report preview as ``(HTML body, plain body)`` (also the text of a
     preview message attached from a tap, re-rendered)."""
@@ -421,7 +427,7 @@ def _preview_bodies(values: dict) -> tuple[str, str]:
         full_text, tail_note = "", f"⚠️ {md.name} could not be read: {e}"
     # Most of Telegram's 4096-char budget goes to the excerpt; the header,
     # the <pre> wrapper and the escaping expansion need headroom.
-    excerpt = full_text[:_EXCERPT_CAP]
+    excerpt = _cut_report(full_text, _EXCERPT_CAP)
     tail_note = tail_note or (f"_(first {len(excerpt)} of {len(full_text)} chars below)_"
                               if len(full_text) > _EXCERPT_CAP else "_(full report below)_")
     text = (
@@ -442,7 +448,7 @@ def _preview_bodies(values: dict) -> tuple[str, str]:
             if exc else "")
     html_body = _fit(excerpt)
     while excerpt and _tg_len(html_body) > _PREVIEW_BUDGET:
-        excerpt = excerpt[:len(excerpt) - 200]
+        excerpt = _cut_report(full_text, max(0, len(excerpt) - 200))
         html_body = _fit(excerpt)
     if _tg_len(html_body) > _PREVIEW_BUDGET:
         # the head alone is too long (the excerpt is gone): keep its longest cut whose ESCAPED

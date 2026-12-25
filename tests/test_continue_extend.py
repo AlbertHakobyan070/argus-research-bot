@@ -70,6 +70,7 @@ def _stub_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
          "excerpt": "x"} for src in (s.get("sources") or [])],
         "evidence": [], "coverage": {}, "sources": s.get("sources") or [],
         "append_only": False})
+    monkeypatch.setattr(graph_mod, "content_node", lambda s: {})
     monkeypatch.setattr(graph_mod, "outline_node",
                         lambda s: {"outline": {"sections": []}})
     monkeypatch.setattr(graph_mod, "compose_node",

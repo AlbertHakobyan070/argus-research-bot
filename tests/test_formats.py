@@ -38,6 +38,8 @@ def test_four_formats_have_a_block_of_their_own():
     ("Evaluate DuckDB for embedded analytics", "evaluation"),
     ("please assess the Framework laptop 16", "evaluation"),
     ("evaluate Kafka vs RabbitMQ", "comparison"),
+    ("Critically assess the DecisionRAG paper. Check its results versus the baselines.", "evaluation"),
+    ("I need a database. Compare DuckDB and Polars.", "comparison"),
     ("how attention works", None),
     ("LLM evaluation methods", None),                            # a topic, not a wish
     ("how did inflation change compared to last year", None),
@@ -100,6 +102,13 @@ def test_options_are_the_things_the_request_names_in_its_own_spelling(monkeypatc
 def test_an_option_skips_brackets_and_is_no_part_of_a_link(asked, offered, options):
     reply = json.dumps({"sub_questions": ["a", "b", "c"], "archetype": "comparison", "entities": offered})
     assert _parse_brief(reply, asked).options == options
+
+
+def test_the_names_of_a_request_are_the_options_of_a_comparison_only():
+    """"Which Telegram bot should I build?": Telegram is where, not what."""
+    reply = {"sub_questions": ["a", "b", "c"], "entities": ["Telegram"], "criteria": ["demand"]}
+    for archetype, options in (("decision", []), ("evaluation", []), ("tradeoffs", []), ("comparison", ["Telegram"])):
+        assert _parse_brief(json.dumps({**reply, "archetype": archetype}), "Which Telegram bot should I build?").options == options
 
 
 def test_criteria_are_short_distinct_names(monkeypatch):

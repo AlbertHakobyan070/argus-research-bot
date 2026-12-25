@@ -89,6 +89,7 @@ def _stub_pipeline(monkeypatch, synth_calls: list):
                         lambda s: {"fetched": [{"url": "https://w.ex/x",
                                                 "title": "W", "excerpt": "x"}],
                                    "evidence": [], "coverage": {}})
+    monkeypatch.setattr(graph_mod, "content_node", lambda s: {})
     monkeypatch.setattr(graph_mod, "outline_node",
                         lambda s: {"outline": {"sections": []}})
 

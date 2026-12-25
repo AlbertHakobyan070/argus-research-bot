@@ -116,7 +116,7 @@ _ASKED = (
                              r"|\bupsides?\b.{0,20}\bdownsides?\b|\btrade-?offs? (?:of|between)\b", re.I | re.S)),
     ("comparison", re.compile(r"\bvs\b|\bversus\b|\bcompar(?:e|ing)\b|\bcomparison (?:of|between)\b"
                               r"|\bdifferences? between\b", re.I)),
-    ("evaluation", re.compile(r"\A\W*(?:please |can you |could you )?(?:evaluate|assess|rate)\b"
+    ("evaluation", re.compile(r"\A\W*(?:please |can you |could you )?(?:\w+ly )?(?:evaluate|assess|rate)\b"
                               r"(?! (?:the |this )?(?:integral|limit|expression|sum|product|derivative)\b)"
                               r"|\bscore ?card\b", re.I)),
 )
@@ -190,8 +190,13 @@ def _entities(raw, asked: str) -> list[str]:
 
 
 def asked_format(request: str) -> str | None:
-    """The format that plain words in ``request`` ask for ("A vs B", "pros and cons", "evaluate …"), else None."""
-    return next((name for name, wish in _ASKED if wish.search(request or "")), None)
+    """The format that plain words in ``request`` ask for ("A vs B", "pros and cons", "evaluate …"), else None.
+    One that opens with "assess …" is a comparison only if its first sentence says so."""
+    found = [name for name, wish in _ASKED if wish.search(request or "")]
+    if found[:2] == ["comparison", "evaluation"]:
+        first = re.split(r"(?<=[.!?])\s", request.strip(), maxsplit=1)[0]
+        return "comparison" if dict(_ASKED)["comparison"].search(first) else "evaluation"
+    return found[0] if found else None
 
 
 def short_names(raw, ok=lambda name: True) -> list[str]:
@@ -240,7 +245,7 @@ def _parse_brief(text: str, asked: str = "", fixed: str | None = None) -> Resear
     prose = _LINK.sub(" ", asked)                       # "github" in a link is nothing to judge
     bare = re.sub(r"\([^()]*\)", " ", prose)            # "MCP (Model Context Protocol) servers" names MCP servers
     named = [_spelled(n, prose) or _spelled(n, bare)
-             for n in short_names(data.get("options")) or short_names(data.get("entities"))]
+             for n in short_names(data.get("options")) or short_names(data.get("entities") if archetype == "comparison" else [])]
     hint = data.get("recency_hint")
     hint = hint.strip().lower() if isinstance(hint, str) else ""
     return ResearchBrief(

@@ -552,6 +552,17 @@ def test_the_report_preview_always_fits_telegram(tmp_path, note_chars):
     assert "Quality: judged 3/3" in html_body
 
 
+@pytest.mark.parametrize("pad", range(0, 90, 10))
+def test_the_report_preview_never_ends_inside_a_table_row(tmp_path, pad):
+    from argus.bot.research import _preview_bodies
+    values = _preview_values(tmp_path, 50)
+    rows = "\n".join(f"| **Row {k}** | per partition & <key> [1] | per queue [2] |" for k in range(90))
+    (tmp_path / "report.md").write_text(f"# t\n\n{'x' * pad}\n\n| | A | B |\n|---|---|---|\n{rows}\n", encoding="utf-8")
+    for body in _preview_bodies(values):
+        last = body.removesuffix("</pre>").removesuffix("```").rstrip().splitlines()[-1]
+        assert last.startswith("| **Row") and last.endswith("| per queue [2] |"), last
+
+
 async def test_a_report_preview_that_cannot_be_sent_still_carries_its_buttons(tmp_path):
     from argus.bot.research import _send_report_preview
     bot = _RejectingBot()

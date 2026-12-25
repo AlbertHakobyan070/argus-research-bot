@@ -36,6 +36,7 @@ from .archetypes import AGREEMENT, IMPLICATIONS, OPEN_QUESTIONS, SCENARIOS, TAKE
 from .assemble import ANALYSIS_SECTION, CITE_RE, assemble_draft
 from .calc import worked_numbers
 from .compose import _body, _cut_lines, _footnote_lines, extract_findings
+from .glance import HEADING, shown
 from .research import _round
 from .state import ResearchBrief
 
@@ -230,6 +231,7 @@ def _prompt(state, brief: ResearchBrief, findings: list[dict], smap: dict, evide
         "STANCE MAP (per sub-question):", _stance_lines(brief, smap), "",
         "COVERAGE (strong notes per sub-question):", coverage, "",
         "SOURCE INDEX:", _source_index(cited, {int(n["source_id"]): n for n in evidence}, fetched), "",
+        *([f'THE REPORT OPENS WITH THIS, under "{HEADING}":', block, ""] if (block := shown(state.get("content"))) else []),
         "Write the analysis markdown now."])
 
 

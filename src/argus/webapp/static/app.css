@@ -39,7 +39,7 @@
 .send-panel{margin:0 0 var(--s4)}
 .report{margin-top:var(--s5);overflow-wrap:anywhere}
 .report table{display:block;overflow-x:auto;border-collapse:collapse;font-size:13.4px;margin:0 0 16px}
-.report th,.report td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
+.report th,.report td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top;overflow-wrap:break-word}
 .cite{font:600 .78em/1 var(--mono);color:var(--accent);cursor:pointer;white-space:nowrap;
   border-bottom:1px dotted var(--accent-line);border-radius:var(--r-sm);padding:0 1px}
 .cite:hover,.cite:focus-visible{border-bottom-style:solid;background:var(--accent-soft)}

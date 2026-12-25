@@ -28,6 +28,7 @@ from markdown.inlinepatterns import SubstituteTagInlineProcessor
 
 from ..formulas import _BRACES, PLACEHOLDER, SIGNS, Formula, autoformat, mask, unmask
 from ..graph.assemble import CITE_RE
+from ..graph.glance import HEADING
 from ..webapp.render import _DROP_CONTENT, _INVISIBLE, _NO_CITE, _VOID, _Sanitiser
 from .common import _md_escape
 
@@ -70,6 +71,7 @@ _SOURCES = re.compile(r"^## Sources[ \t]*$", re.M)
 _SECTION_END = re.compile(r"^(?:#{1,2} |-{3,}[ \t]*$)", re.M)    # the next h1/h2 or a rule (the footer's)
 _H2 = re.compile(r"^## ", re.M)
 _TLDR = re.compile(r"^## [^\n]*TL;DR", re.M)
+_GLANCE = re.compile(rf"^## {HEADING}[ \t]*$", re.M)
 _ITEM = re.compile(r"^[ \t]*(\d{1,4})\.[ \t]+(.+?)[ \t]*$", re.M)
 _TOO_LONG = ("<p><i>The full report is too long for one message: it is in the attached "
              "report.md / report.pdf.</i></p>")
@@ -239,10 +241,18 @@ def _folded(section: str) -> str:
     return f"<details><summary>Sources ({len(items)})</summary><ol>{lis}</ol></details>"
 
 
+def _section(md: str, heading: re.Pattern) -> str:
+    """The section under ``heading``, with it; "" without one."""
+    if not (m := heading.search(md)):
+        return ""
+    end = _H2.search(md, m.end())
+    return md[m.start():end.start() if end else len(md)]
+
+
 def report_html(md_text: str) -> str | None:
     """report.md as one rich message, its Sources folded; over a limit, the
-    title block, the TL;DR, a pointer to the attached files and the folded
-    Sources; None when even that breaks a limit."""
+    title block, the TL;DR, "At a glance" where it fits too, a pointer to the
+    attached files and the folded Sources; None when even that breaks a limit."""
     before, folded, after = md_text, "", ""
     if m := _SOURCES.search(md_text):
         end = _SECTION_END.search(md_text, m.end())
@@ -252,12 +262,12 @@ def report_html(md_text: str) -> str | None:
     if fits(full):
         return full
     head = _H2.search(before)
-    short_md = before[:head.start()] if head else before
-    if t := _TLDR.search(before):
-        nxt = _H2.search(before, t.end())
-        short_md += "\n\n" + before[t.start():nxt.start() if nxt else len(before)]
-    short = md_to_rich_html(short_md) + _TOO_LONG + folded
-    return short if fits(short) else None
+    parts = [before[:head.start()] if head else before, _section(before, _TLDR), _section(before, _GLANCE)]
+    for some in (parts, parts[:2]):
+        short = md_to_rich_html("\n\n".join(some)) + _TOO_LONG + folded
+        if fits(short):
+            return short
+    return None
 
 
 def answer_html(md: str) -> str | None:

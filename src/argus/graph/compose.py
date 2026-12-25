@@ -56,8 +56,10 @@ from langgraph.runtime import Runtime
 from .. import llm, quarantine
 from ..formulas import autoformat, clip
 from . import run_config
+from .archetypes import TEMPLATES
 from .assemble import (ANALYSIS_SECTION, CITE_RE, assemble_draft, normalize_cite_markers, strip_duplicate_heading,
-                       strip_fences, strip_footnote_definitions)
+                       strip_fences, strip_footnote_definitions, tables_as_lists)
+from .glance import HEADING, shown
 from .grounding import check_grounding, grounding_warning_prompt, namer
 from .jsonx import parse_json_obj
 from .outline import (OUTLINE_SYSTEM, _allocate, _ints, _keep_known, _merge_into, _merge_repeated,  # noqa: F401
@@ -75,6 +77,7 @@ _DUP_RATIO = 0.85               # = bench.metrics.cross_section_duplicate_ratio'
 WRITER_NOTES_CHARS = 24_000     # chars of notes per writer prompt (spec §3 WP-C)
 WRITER_FORMULA_CHARS = 4_000    # and of their formulas on top of that
 EVIDENCE_ANALYSIS = "Evidence analysis"     # an outline section titled "Analysis" (a reserved title, §2.8)
+_FORMS = {"bullets": " (answer as a bulleted list)", "steps": " (answer as numbered steps)"}   # content.py's plan
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +94,8 @@ Rules:
 3. Every number, date, and name must come from a claim/quote in the
    evidence.
 4. Where sources conflict, present both sides with their citations.
-5. Write tight, information-dense prose. ### sub-headings allowed.
+5. Write tight, information-dense prose. ### sub-headings and lists are
+   allowed, tables are not.
 6. Show a formula the section rests on (a definition, an objective, an
    estimator, a bound) instead of describing it: from the notes, in LaTeX,
    $…$ inside a sentence or $$…$$ on a line of its own for a main one,
@@ -116,7 +120,7 @@ Rules:
    evidence note. Every number/date/name must come from the evidence.
 3. Write the findings as short paragraphs or a numbered list, each point
    1-2 sentences with its citations. No headings (added automatically), no
-   summary paragraph, no Sources section (added automatically).
+   tables, no summary paragraph, no Sources section (added automatically).
 4. Show a formula the answer rests on instead of describing it or saying
    that there is one: from the notes, in LaTeX, $…$ inside a sentence or
    $$…$$ on a line of its own, cited like any claim, its symbols explained,
@@ -371,13 +375,21 @@ class _Ctx:
         self.n_sections = n_sections
         self.rnd = _round(state)
         self.grounding_warn = grounding_warning_prompt(check_grounding(state), state.get("user_request") or "")
+        block = shown(state.get("content"))
+        self.shown = (f"\n\nSHOWN ABOVE YOUR TEXT, under \"{HEADING}\" (the reader has read it: do not repeat it, "
+                      f"explain it, say what it rests on and where it does not hold):\n{block}" if block else "")
+        self._forms = (state.get("content") or {}).get("forms") or {}
+
+    def ask(self, k: int) -> str:
+        """Sub-question ``k`` with the form its answer should take."""
+        return f"- {self.brief.sub_questions[k].q}{_FORMS.get(self._forms.get(str(k)), '')}"
 
 
 def _body(reply: str, title: str = "") -> tuple[str, list[int]]:
-    """A writer's reply after its clean-up — without a fence around it, a repeated ``title`` and footnote definitions —
-    and the definitions' ids. A cut-off reply and the second one are weighed after it, too."""
-    md, defs = strip_footnote_definitions(normalize_cite_markers(autoformat(
-        strip_duplicate_heading(strip_fences(reply), title))))
+    """A writer's reply after its clean-up — without a fence around it, a repeated ``title`` and footnote definitions,
+    a table as a list — and the definitions' ids. A cut-off reply and the second one are weighed after it, too."""
+    md, defs = strip_footnote_definitions(normalize_cite_markers(tables_as_lists(autoformat(
+        strip_duplicate_heading(strip_fences(reply), title)))))
     return md.strip(), defs
 
 
@@ -386,8 +398,7 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
     """One ``compose.section`` write: ``(md | None, records, error lines, notes on the text)``."""
     mode = get_mode(ctx.rc.length)
     title = section.title
-    covered = "\n".join(f"- {ctx.brief.sub_questions[i].q}" for i in section.sub_qs
-                        if i < len(ctx.brief.sub_questions))
+    covered = "\n".join(ctx.ask(i) for i in section.sub_qs if i < len(ctx.brief.sub_questions))
     notes, left_out = _notes_within(ctx.notes, note_ids, pinned=ctx.pinned)
     lines = _budget_lines(ctx.rnd, title, left_out)
     human = (
@@ -396,7 +407,7 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
         f"Focus: {section.focus or '(general)'}\n"
         f"Sub-questions to answer here:\n{covered or '- (general coverage)'}\n"
         f"Target: ~{max(400, mode.target_chars_max // max(1, ctx.n_sections))} chars."
-        f"{_revision_block(ctx.revision_notes)}\n\n"
+        f"{_revision_block(ctx.revision_notes)}{ctx.shown}\n\n"
         f"EVIDENCE NOTES:\n{notes}\n\n"
         "Write the section body markdown now."
     )
@@ -554,9 +565,12 @@ def _flat(state, ctx: _Ctx, pv: dict, runtime: Runtime | None) -> dict:
         mode = get_mode(rc.length)
         system = (TLDR_SYSTEM if rc.length == "tldr" else FLAT_SYSTEM) + ctx.grounding_warn
         notes, left_out = _notes_within(ctx.notes, None, pinned=ctx.pinned)
+        forms = "\n".join(ask for k in range(len(ctx.brief.sub_questions)) if (ask := ctx.ask(k)).endswith(tuple(_FORMS.values())))
         human = (f"Question: {state.get('user_request')}\n"
-                 f"Target length: {mode.target_chars_min}-{mode.target_chars_max} chars."
-                 f"{_revision_block(ctx.revision_notes)}\n\n"
+                 f"Target length: {mode.target_chars_min}-{mode.target_chars_max} chars.\n"
+                 f"Emphasis: {TEMPLATES[ctx.brief.archetype]['flat']['body_emphasis']}."
+                 + (f"\nForm of the answers:\n{forms}" if forms else "") +
+                 f"{_revision_block(ctx.revision_notes)}{ctx.shown}\n\n"
                  f"EVIDENCE NOTES:\n{notes}\n\n"
                  "Write the markdown now.")
         res = llm.complete("compose.flat", [SystemMessage(content=system), HumanMessage(content=human)],

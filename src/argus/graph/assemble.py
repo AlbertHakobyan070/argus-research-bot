@@ -1,4 +1,4 @@
-"""Report assembly (v4 spec §2.8): TL;DR → sections → Analysis → appendices → Sources.
+"""Report assembly (v4 spec §2.8): TL;DR → At a glance → sections → Analysis → appendices → Sources.
 
 ``assemble_draft`` lays the report out (lecture passes
 ``tldr_heading="Executive TL;DR"``); the flat lengths (``tldr``/``short``, or a
@@ -16,6 +16,9 @@ analysis: its heading and its findings' section.
 from __future__ import annotations
 
 import re
+from itertools import zip_longest
+
+from .glance import HEADING
 
 CITE_RE = re.compile(r"\[(\d{1,3})\]")
 ANALYSIS_SECTION = "Analysis"
@@ -227,20 +230,63 @@ def strip_footnote_definitions(md: str) -> tuple[str, list[int]]:
     return "".join(out), ids
 
 
+_ROW_ENDS = re.compile(r"^\s*\||(?<!\\)\|\s*$")
+_DELIMITER_ROW = re.compile(r"\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*")
+
+
+def _row(line: str) -> list[str]:
+    cells = re.split(r"(?<!\\)\|", _ROW_ENDS.sub("", line))
+    return [" ".join(c.replace("\\|", "|").split()) for c in cells]
+
+
+def tables_as_lists(md: str) -> str:
+    """Each markdown table outside code as a list, one item per row: "- **first cell**: Head:
+    cell; …", empty cells left out. A row is no sentence: the judge could reject what it says
+    and nothing could cut it (``quarantine.sentences``); an item can be cut. The report's own
+    table is drawn from checked entries (``glance.py``)."""
+    lines = md.split("\n")
+    code = _code_lines(lines)
+    out: list[str] = []
+    k = 0
+    while k < len(lines):
+        head = lines[k]
+        if (code[k] or "|" not in head or k + 1 >= len(lines) or "|" not in lines[k + 1] or code[k + 1]
+                or not _DELIMITER_ROW.fullmatch(lines[k + 1])):
+            out.append(head)
+            k += 1
+            continue
+        heads, items, k = _row(head), [], k + 2
+        while k < len(lines) and lines[k].strip() and "|" in lines[k]:
+            label, *cells = _row(lines[k])
+            said = "; ".join(f"{h}: {c}" if h else c for h, c in zip_longest(heads[1:], cells, fillvalue="") if c not in ("", "-", "–", "—"))
+            label = label.strip("*_ ")
+            items.append("- " + ": ".join(x for x in (label and f"**{label}**", said) if x))
+            k += 1
+        if out and out[-1].strip():
+            out.append("")
+        out += items
+        if k < len(lines) and lines[k].strip():
+            out.append("")
+    return "\n".join(out)
+
+
 def assemble_draft(*, tldr: str | None, sections: list[dict], analysis_md: str | None,
                    appendices: list[str] | None = None, fetched: list[dict], flat: bool,
-                   tldr_heading: str = "TL;DR") -> str:
-    """``## <tldr_heading>`` → sections (flat: ``## Findings`` + body) →
+                   tldr_heading: str = "TL;DR", glance: str = "") -> str:
+    """``## <tldr_heading>`` → ``## At a glance`` (``glance``, drawn by
+    ``glance.py``) → sections (flat: ``## Findings`` + body) →
     ``## Analysis`` → appendices → ``## Sources``.
 
     Each appendix is a markdown block with its own heading. Blank ``tldr``,
-    ``analysis_md`` and appendices are omitted; Sources lists the ids cited
-    anywhere above it, appendices included.
+    ``glance``, ``analysis_md`` and appendices are omitted; Sources lists the
+    ids cited anywhere above it, appendices included.
     """
     if flat:
         body = "## Findings\n\n" + "\n\n".join(s["md"] for s in sections)
     else:
         body = "\n\n".join(f"## {s['title']}\n\n{s['md']}" for s in sections)
+    if glance:
+        body = f"## {HEADING}\n\n{glance}\n\n{body}"
     if tldr and tldr.strip():
         body = f"## {tldr_heading}\n\n{tldr.strip()}\n\n{body}"
     if analysis_md and analysis_md.strip():

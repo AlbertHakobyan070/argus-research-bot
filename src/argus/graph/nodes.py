@@ -25,6 +25,7 @@ from ..tools import markdown_to_pdf
 from . import calc, precision, run_config
 from .assemble import ANALYSIS_SECTION, assemble_draft
 from .evidence_export import DEGRADATION_LINE, run_config_dump, write_evidence
+from .glance import draw, stands
 from .grounding import check_grounding, grounding_banner, namer
 from .insight import ANALYSIS_LABEL
 from .research import _round
@@ -112,16 +113,20 @@ def report_builder_node(state: ArgusState) -> dict:
        left empty is dropped); a flag that cannot be located stays in the
        body and is listed as such. Findings come back with their status. An
        unknown id cited beside known ones is stripped (a ``cite:`` line).
+       An entry of the "At a glance" block goes with the flagged finding it
+       says the same as; then the block is drawn (``glance.draw``).
     2. The deterministic TL;DR over what was kept (``tldr_md``), then
-       ``assemble_draft``: TL;DR → sections → Analysis (dropped when the
-       cuts left only its label) → appendices (cut, unlocated, uncited
-       specifics) → Sources over all of them. Without sections (no usable
-       evidence) the draft is the body.
+       ``assemble_draft``: TL;DR → At a glance → sections → Analysis
+       (dropped when the cuts left only its label) → appendices (cut,
+       unlocated, uncited specifics) → Sources over all of them. Without
+       sections (no usable evidence) the draft is the body.
     3. Title block with the engines / recency / research lines; the
        grounding banner and the "⚠ Not fact-checked" (unjudged findings, and
        each section or the Analysis citing ``[n]`` with no finding) /
        "⚠ Degraded run" banners above the body; the degradation notes by
-       round after Sources; the citation-integrity passes.
+       round after Sources; the citation-integrity passes. A table of the
+       block that does not come through them and the formatting whole is
+       replaced by a list.
     4. report.md, report.pdf (ReportLab; a failure is an ``[r<k>] pdf:``
        line and a degradation note, and report.md is written again with
        it), evidence.json and metadata.json; then the report-preview gate.
@@ -154,13 +159,24 @@ def report_builder_node(state: ArgusState) -> dict:
         mds[ANALYSIS_SECTION] = analysis["md"]
     reasons = (pv.get("judge_verdicts") or {}).get("flag_reasons") or {}
     flagged = {i: reasons.get(i) or "not supported by its sources" for i in pv.get("flagged_finding_ids") or []}
-    named = namer((state.get("brief") or {}).get("entities") or [])
+    brief = state.get("brief") or {}
+    named = namer([*(brief.get("entities") or []), *(brief.get("options") or [])])
     findings, cut_mds, cut_rows, unlocated = quarantine.apply_cuts(state.get("findings") or [], mds, flagged,
                                                                    len(fetched), named)
     for title in cut_mds:
         cut_mds[title], dropped = quarantine.strip_unknown_ids(cut_mds[title], len(fetched))
         new_errors += [f'[r{rnd}] cite: dropped unknown source id [{i}] in section "{title}"' for i in dropped]
     appendices = [quarantine.render_cut_appendix(cut_rows), quarantine.render_unlocated_appendix(unlocated)]
+    content = state.get("content")
+    if content:
+        rejected = [f for f in findings if f.get("id") in flagged]
+        content = {**content, "entries": [{**e, "status": "cut" if any(
+            quarantine.twins(x["claim"], f.get("claim") or "", [x["source_id"]], f.get("source_ids") or (), named)
+            for x in e["evidence"] for f in rejected) else "kept"} for e in content["entries"]]}
+        if gone := sum(e["status"] == "cut" for e in content["entries"]):
+            new_errors.append(f"[r{rnd}] format: left out {gone} {'entry' if gone == 1 else 'entries'} whose claim was cut from the text")
+    glance, notes = draw(content, keep=lambda e: e["status"] == "kept")
+    new_errors += [f"[r{rnd}] format: {n}" for n in notes]
 
     # 2. the TL;DR and the body
     tldr_md = None
@@ -194,12 +210,15 @@ def report_builder_node(state: ArgusState) -> dict:
         if rc.panel.precision_mode == "deterministic":
             appendices.append(precision.render_appendix(precision.scan(
                 "\n\n".join([*(s["md"] for s in kept_sections), analysis_md]))))
-        body = assemble_draft(tldr=tldr_md, sections=kept_sections, analysis_md=analysis_md or None,
-                              appendices=appendices, fetched=fetched,
-                              flat=not (state.get("outline") or {}).get("sections"),
-                              tldr_heading="Executive TL;DR" if rc.length == "lecture" else "TL;DR")
+
+        def assembled(glance: str) -> str:
+            return assemble_draft(tldr=tldr_md, sections=kept_sections, analysis_md=analysis_md or None,
+                                  appendices=appendices, fetched=fetched,
+                                  flat=not (state.get("outline") or {}).get("sections"),
+                                  tldr_heading="Executive TL;DR" if rc.length == "lecture" else "TL;DR", glance=glance)
     else:
-        body = "\n\n".join(x for x in [(state.get("draft_md") or "# (empty draft)").rstrip(), *appendices] if x)
+        def assembled(glance: str) -> str:
+            return "\n\n".join(x for x in [(state.get("draft_md") or "# (empty draft)").rstrip(), *appendices] if x)
 
     # 3. the title block, the banners, the integrity passes
     kept = [f for f in findings if f.get("status") == "kept"]
@@ -215,14 +234,21 @@ def report_builder_node(state: ArgusState) -> dict:
     banners = "".join(f"> ⚠ {b}\n\n" for b in (
         f"Not fact-checked — {unchecked}" if unchecked else None,
         f"Degraded run — {degraded_items}" if degraded_items else None) if b)
-    content = _integrity(title_block + grounding_banner(check_grounding(state)) + banners + body, fetched)
+    head = title_block + grounding_banner(check_grounding(state)) + banners
+    body = assembled(glance)
+    text = _integrity(head + body, fetched)
+    if sections and glance and not stands(glance, autoformat(text)):
+        glance, notes = draw(content, keep=lambda e: e["status"] == "kept", table=False)
+        new_errors += [f"[r{rnd}] format: {notes[0]}"]
+        body = assembled(glance)
+        text = _integrity(head + body, fetched)
     footer = f"\n\n---\n\n_Generated by Argus • {now_iso()} • mode: {mode.label}_\n"
     appendix = render_lecture_appendix(state.get("lecture_appendix") or {}, density_metrics={},
                                        total_chars=len(body)) if mode.include_appendix else ""
 
     def render() -> str:
         notes = render_degradation_notes([*(state.get("errors") or []), *new_errors], rnd)
-        return autoformat(content.rstrip() + ("\n\n" + notes if notes else "") + footer + appendix)
+        return autoformat(text.rstrip() + ("\n\n" + notes if notes else "") + footer + appendix)
 
     # 4. the files
     md_text = render()
@@ -244,7 +270,7 @@ def report_builder_node(state: ArgusState) -> dict:
     engines = summarize_calls(model_calls, errors, exa_usd=spend.get("exa_usd"))
     degraded = bool(degraded_items) or int(pv.get("judged") or 0) < int(pv.get("total") or 0) or bool(unjudged)
     write_evidence(evidence_path, state, findings=findings, errors=errors, degraded=degraded, tldr=tldr,
-                   engines=engines, generated_at=now_iso())
+                   engines=engines, generated_at=now_iso(), content=content)
     meta = build_sidecar_metadata(
         topic=state["user_request"], thread_id=state.get("thread_id"), user_id=state.get("user_id"),
         length=rc.length, length_label=mode.label, stamp=stamp, n_findings=len(kept), n_sources=len(fetched),
@@ -260,6 +286,9 @@ def report_builder_node(state: ArgusState) -> dict:
         "report_paths": paths,
         "findings": findings,
         "tldr_md": tldr_md,
+        # a later pass may fill the place of an entry cut now
+        **({"content": {**content, "entries": [{k: v for k, v in e.items() if k != "status"} for e in content["entries"]
+                                               if e["status"] == "kept"]}} if content else {}),
         "hitl": {"pending": True, "kind": "report_preview", "ctx": {"paths": dict(paths)}},
         "messages": [{"role": "assistant",
                       "content": f"📝 Report ready ({mode.label}). Awaiting your sign-off."}],

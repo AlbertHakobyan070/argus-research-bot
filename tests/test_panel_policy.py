@@ -288,7 +288,8 @@ def test_the_v4_topology():
     drawable = graph_mod.build_graph(checkpointer=MemorySaver()).get_graph()
     edges = {(e.source, e.target) for e in drawable.edges}
     assert "analyst" in drawable.nodes
-    assert {("outline", "compose"), ("compose", "analyst"), ("analyst", "panel")} <= edges
+    assert {("research", "content"), ("content", "outline"), ("outline", "compose")} <= edges
+    assert {("compose", "analyst"), ("analyst", "panel")} <= edges
     assert {("panel", "research"), ("panel", "compose"), ("panel", "report_builder")} <= edges
     assert ("compose", "panel") not in edges
     assert {("revise_prep", "compose"), ("extend_prep", "research")} <= edges
@@ -362,7 +363,7 @@ def test_compose_budget_invariants_over_gap_waves_a_rewrite_a_user_revise_and_an
     for name, fn in {"intake_node": lambda s: {"mode": "deep"},
                      "brief_node": lambda s: {"brief": dict(BRIEF2), "plan": {"summary": "s", "sub_questions": []}},
                      "scout_node": lambda s: {"sources": []},
-                     "research_node": research, "outline_node": outline}.items():
+                     "research_node": research, "content_node": lambda s: {}, "outline_node": outline}.items():
         monkeypatch.setattr(graph_mod, name, fn)
     monkeypatch.setattr(config_mod, "get_settings", lambda: SimpleNamespace(reports_root=tmp_path))
     monkeypatch.setattr(nodes_mod, "markdown_to_pdf", lambda *a, **k: None)

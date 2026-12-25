@@ -48,6 +48,7 @@ from ..engines.registry import family
 from ..formulas import clip, fold
 from . import precision, run_config
 from .assemble import ANALYSIS_SECTION
+from .glance import HEADING, shown
 from .insight import _STOP
 from .jsonx import parse_json_obj
 from .outline import _ints
@@ -431,7 +432,9 @@ def _coverage(state, rc: run_config.RunConfig, rnd: int) -> tuple[dict | None, l
     brief = ResearchBrief.model_validate(state.get("brief") or {})
     subs = "\n".join(f"({k}) {sq.q}" for k, sq in enumerate(brief.sub_questions)) or "(none)"
     criteria = "\n".join(f"- {c}" for c in brief.success_criteria) or "- (none)"
-    excerpts = "\n\n".join(f"### {s.get('title')}\n{(s.get('md') or '')[:400]}" for s in state.get("sections") or [])
+    parts = [(HEADING, block[:3000])] if (block := shown(state.get("content"))) else []
+    parts += [(s.get("title"), (s.get("md") or "")[:400]) for s in state.get("sections") or []]
+    excerpts = "\n\n".join(f"### {title}\n{md}" for title, md in parts)
     human = (f"SUB-QUESTIONS:\n{subs}\n\nSUCCESS CRITERIA:\n{criteria}\n\n"
              f"REPORT SECTIONS:\n{excerpts[:6000] or '(none)'}\n\nReturn the coverage JSON.")
     try:

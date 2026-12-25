@@ -51,7 +51,7 @@ _ITEM_ROLES = {
 _SKIP_LINE = re.compile(r"^(?:\[r\d+\]\s*)?skip:\s*([a-z0-9_.]+)\s")
 # The degradation notes: the bench's skip / degrade / legacy lines, plus the other visible losses and
 # the cite: repairs (spec B1; notes, never counted as degradations).
-_NOTE_LINE = re.compile(r"^(?:\[r(\d+)\]\s*)?(?:skip|degrade|legacy|pdf|tldr|cancelled|compose|cite):")
+_NOTE_LINE = re.compile(r"^(?:\[r(\d+)\]\s*)?(?:skip|degrade|legacy|pdf|tldr|cancelled|compose|cite|format):")
 _RECENCY = {"d": "past day", "w": "past week", "m": "past month", "y": "past year"}
 
 

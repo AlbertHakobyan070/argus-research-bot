@@ -138,6 +138,7 @@ class Evidence(_Strict):
     findings: list[Finding]
     analysis: Analysis | None
     calculations: list[dict] = []    # graph/calc.py: inputs (figure + source ids, or assumption), formula, result
+    content: dict | None = None      # graph/content.py: the format, why, and the entries of "At a glance", each with its evidence
     tldr: Tldr
     panel: PanelVerdict
     search: Search
@@ -164,7 +165,7 @@ def run_config_dump(rc: run_config.RunConfig) -> dict:
 
 
 def write_evidence(path: Path, state, *, findings: list[dict], errors: list[str], degraded: bool, tldr: dict,
-                   engines: dict, generated_at: str) -> dict:
+                   engines: dict, generated_at: str, content: dict | None = None) -> dict:
     """Build, validate and write ``evidence.json``; returns the document."""
     rc = run_config.require(state)
     brief = ResearchBrief.model_validate(state.get("brief") or {})
@@ -213,6 +214,7 @@ def write_evidence(path: Path, state, *, findings: list[dict], errors: list[str]
             "has_disagreement_section": bool(analysis.get("has_disagreement_section")),
             "has_scenarios": bool(analysis.get("has_scenarios"))},
         "calculations": list(state.get("calculations") or []),
+        "content": content,
         "tldr": tldr,
         "panel": PanelVerdict.model_validate(state.get("panel_verdict") or {}).model_dump(),
         "search": {"queries": list(state.get("queries") or []), "spend": dict(spend)},

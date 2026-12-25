@@ -7,7 +7,7 @@ real sectioned path with the writer/TL;DR/extraction LLM calls stubbed.
 import pytest
 
 from argus.graph.assemble import (
-    assemble_draft, normalize_cite_markers, strip_fences, strip_footnote_definitions)
+    assemble_draft, normalize_cite_markers, strip_fences, strip_footnote_definitions, tables_as_lists)
 
 SECTIONS = [
     {"title": "Background",
@@ -177,3 +177,25 @@ def test_a_footnote_definitions_indented_continuation_lines_go_with_it():       
     md = ("- Item [1]\n  continued.\n\n[^1]: Smith et al.\n    https://example.com/paper\n\tp. 4\n[^2]: Jones\n"
           "  2025\n\nNext para [2].")
     assert strip_footnote_definitions(md) == ("- Item [1]\n  continued.\n\n\nNext para [2].", [1, 2])
+
+
+# ---------------------------------------------------------------------------
+# A writer's own table
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("table,items", [
+    ("| Broker | Order | Speed |\n|---|:--:|---|\n| **Kafka** | per partition [1] | 605 MB/s [3] |\n| RabbitMQ | per queue [2] | – |",
+     "- **Kafka**: Order: per partition [1]; Speed: 605 MB/s [3]\n- **RabbitMQ**: Order: per queue [2]"),
+    ("Step | Command\n--- | ---\n1 | `a \\| b`", "- **1**: Command: `a | b`"),                    # no outer bars
+    ("| | A |\n|---|---|\n| Loss | $\\vert x \\vert$ [4] |\n| | none |\n| B |", "- **Loss**: A: $\\vert x \\vert$ [4]\n- A: none\n- **B**"),
+    ("| A | B |\n|---|---|\n| 1 | 2 | 3 |", "- **1**: B: 2; 3"),                                  # a cell too many is kept
+])
+def test_a_writers_own_table_becomes_a_list(table, items):
+    assert tables_as_lists(f"Text before [1].\n{table}\n\nAfter.") == f"Text before [1].\n\n{items}\n\nAfter."
+
+
+@pytest.mark.parametrize("md", [
+    "A | B is no table.\n\n--- \n", "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```", "    | a |\n    |---|\n    | 1 |",
+    "| a | b |\n\n| c | d |", "Heading\n---\n\ntext", ""])
+def test_what_is_no_table_is_left_alone(md):
+    assert tables_as_lists(md) == md

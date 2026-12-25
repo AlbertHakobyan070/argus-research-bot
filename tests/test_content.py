@@ -116,8 +116,8 @@ def test_an_option_is_filled_only_from_lines_about_it(monkeypatch):
     ({"criterion": 2, "value": "650 MB/s", "lines": "605"}, "650"),
     ({"criterion": 2, "value": "605 MB/s", "lines": [99]}, "line"),
     ({"criterion": 2, "value": "605 MB/s", "lines": []}, "line"),
-    ({"criterion": 2, "value": "605 MB/s in the benchmark of the vendor, measured on three brokers", "lines": "605"},
-     "too long"),
+    ({"criterion": 2, "value": "605 MB/s in the benchmark of the vendor, measured on three brokers with one topic of "
+                               "a hundred partitions", "lines": "605"}, "too long"),
     ({"criterion": 2, "value": "see https://x.example", "lines": "605"}, "link"),
     ({"criterion": 2, "value": "Not stated in the sources", "lines": "605"}, "no value"),
     ({"criterion": 2, "value": "", "lines": "605"}, "no value"),
@@ -146,6 +146,15 @@ def test_a_number_may_be_written_another_way(monkeypatch, claim, value):
     out, _ = _run(monkeypatch, _state([*EVIDENCE, _note(4, claim)]), fill=lambda human: json.dumps({"entries": [
         {"criterion": 2, "value": value, "lines": [_line(human, claim)]}]}) if "Option: Kafka" in human else _cells(human))
     assert _values(out)["Kafka", SPEED] == value
+
+
+def test_a_value_a_little_longer_than_asked_for_is_no_loss(monkeypatch):
+    """The prompt says 60 characters, a cell has room for more: "95 characters, at most 90" cost three good entries."""
+    value = "605 MB/s in the benchmark of the vendor, measured on three brokers"
+    out, seen = _run(monkeypatch, _state(brief={"options": ["Kafka"], "archetype": "evaluation", "criteria": [SPEED]}),
+                     plan={"format": "evaluation"}, fill=lambda human: json.dumps({"entries": [
+                         {"criterion": 1, "value": value + ", " + "x" * 40, "lines": [_line(human, "605")]}]}))
+    assert len(out["content"]["entries"]) == 1 and len(value) + 42 > 90
 
 
 def test_unknown_criteria_and_replies_that_are_no_entries_are_ignored(monkeypatch):
@@ -253,9 +262,16 @@ def test_the_users_choice_of_a_format_the_brief_did_not_plan(monkeypatch):
 
 
 def test_a_table_needs_two_things_to_compare(monkeypatch):
-    out, seen = _run(monkeypatch, _state(brief={"options": ["Kafka"]}), plan={"options": ["Pulsar"]})
+    out, seen = _run(monkeypatch, _state(brief={"options": []}), plan={"options": ["Pulsar"]})
     assert out["content"]["block"] is None and seen["fill"] == []
-    assert out["errors"] == ["[r1] format: table → prose: fewer than two things to compare in the evidence"]
+    assert out["errors"] == ["[r1] format: table → prose: nothing to compare is named in the evidence"]
+
+
+def test_a_comparison_of_one_thing_becomes_an_evaluation(monkeypatch):
+    out, _ = _run(monkeypatch, _state(brief={"options": ["Kafka"]}), plan={"options": ["Pulsar"]})
+    assert (out["content"]["format"], out["content"]["block"]) == ("evaluation", "scorecard")
+    assert out["brief"]["archetype"] == "evaluation" and len(out["content"]["entries"]) == 3
+    assert out["errors"] == ["[r1] format: comparison → evaluation: only Kafka is named in the evidence"]
 
 
 def test_other_names_of_an_option_count_and_only_its_own(monkeypatch):
@@ -291,6 +307,12 @@ def test_the_plans_criteria_come_first_and_the_evidence_may_add(monkeypatch):
     assert out["content"]["criteria"] == [ORDER, SPEED, LICENSE]
 
 
+def test_a_criterion_in_other_words_is_no_second_one(monkeypatch):
+    out, _ = _run(monkeypatch, _state(brief={"criteria": ["reasoning accuracy on small models", "read speed"]}), plan={
+        "criteria": ["small-model reasoning accuracy", "write speed", "the reading speed", "license"]})
+    assert out["content"]["criteria"] == ["reasoning accuracy on small models", "read speed", "write speed", "license"]
+
+
 def test_a_planner_that_fails_leaves_the_plan_made_before_the_research(monkeypatch):
     out, _ = _run(monkeypatch, _state(), plan="no JSON")
     assert len(out["content"]["entries"]) == 6
@@ -313,9 +335,12 @@ def test_no_verified_evidence_means_prose(monkeypatch):
 
 def test_the_form_of_each_answer(monkeypatch):
     out, _ = _run(monkeypatch, _state(brief={"archetype": "howto", "fixed": True}), plan={
-        "format": "none", "forms": {"0": "steps", "1": "prose", "2": "bullets", "x": "steps", "3": "table"}})
+        "format": "none", "steps": [0, "x", 9], "bullets": "1"})
     assert out["content"]["forms"] == {"0": "steps"}, "prose is the default, and there are two sub-questions"
     assert out["content"]["block"] is None and out["content"]["format"] == "howto"
+    many = [{"q": f"Question {k}?"} for k in range(6)]
+    out, _ = _run(monkeypatch, _state(brief={"sub_questions": many}), plan={"steps": [1], "bullets": [3, 1, 0, 4, 5]})
+    assert out["content"]["forms"] == {"1": "steps", "3": "bullets", "0": "bullets"}, "a report of nothing but lists is none"
 
 
 # ---------------------------------------------------------------------------

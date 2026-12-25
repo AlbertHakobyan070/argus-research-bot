@@ -147,6 +147,11 @@ def draw(content: dict | None, *, keep: Callable[[dict], bool] = lambda entry: T
     return "\n\n".join(parts), notes
 
 
+def shown(content: dict | None) -> str:
+    """The block for a prompt: what the reader sees, without the lines in italics about it."""
+    return "\n\n".join(part for part in draw(content)[0].split("\n\n") if not part.startswith("_"))
+
+
 def stands(md: str, text: str) -> bool:
     """The finished report ``text`` holds the tables of the block ``md`` as they were drawn: as
     many rows under the heading, each with as many cells."""
@@ -157,4 +162,4 @@ def stands(md: str, text: str) -> bool:
     return shape(section) == shape(md)
 
 
-__all__ = ["draw", "stands", "HEADING"]
+__all__ = ["draw", "shown", "stands", "HEADING"]

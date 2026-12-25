@@ -173,6 +173,8 @@ function describe(e) {
     case "fetch": return [d.ok ? "" : "trap", `${d.ok ? "fetched" : "failed"} ${host(d.url)} · ${d.fetcher || "?"} · ${d.ms ?? "?"} ms${d.pinned ? " · pinned" : ""}`];
     case "digest": return [d.ok ? "" : "trap", `digest source ${d.source_id}: ${d.ok ? `relevance ${d.relevance}` : "failed"}${d.cached ? " (cached)" : ""}`];
     case "rerank": return ["", `rerank wave ${d.wave}: kept ${count(d.kept)} of ${count(d.candidates)}`];
+    case "content": return ["", "entries" in d ? `${d.format}: ${count(d.entries)} checked entries, ${count(d.rejected)} rejected`
+      : `${d.format}: ${(d.options || []).join(", ")}${d.criteria?.length ? ` by ${d.criteria.join(", ")}` : ""}`];
     case "section": return [d.ok ? "" : "trap", `section “${d.title}” ${d.ok ? `${d.chars} chars` : "failed"}${d.reused ? " (reused)" : ""}`];
     case "analysis": return ["", `analysis: ${count(d.takeaways)} takeaways${d.has_disagreement ? " · disagreement" : ""}${d.has_scenarios ? " · scenarios" : ""}`];
     case "judge": return [d.skipped ? "trap" : "", `judge ${d.name} batch ${d.batch}: ${d.skipped ? "skipped" : d.verdict}`];

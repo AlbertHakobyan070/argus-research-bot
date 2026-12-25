@@ -101,6 +101,7 @@ async def env(monkeypatch, tmp_path):
         "sources": [{"kind": "web", "title": "W", "url": "https://w.example/x"}],
         "search_spend": {"exa_usd": 0.007, "recency": dict(WINDOW)}})
     monkeypatch.setattr(graph_mod, "research_node", research)
+    monkeypatch.setattr(graph_mod, "content_node", lambda s: {})
     monkeypatch.setattr(graph_mod, "outline_node", lambda s: {"outline": {"sections": []}})
     monkeypatch.setattr(graph_mod, "compose_node", lambda s: {"draft_md": "d", "findings": [], "sections": []})
     monkeypatch.setattr(graph_mod, "analyst_node", lambda s: {"analysis": None})
@@ -286,7 +287,7 @@ async def test_cancel_while_node_busy(env, reads_runtime):
     assert (await env.lib.get_run(run_id))["status"] == "cancelled"
     snap = await _snap(env, run_id)
     assert snap.values["cancel_note"] == "cancelled after node research (user cancel)"
-    assert tuple(snap.next) == ("outline",)                    # the node after the one that finished
+    assert tuple(snap.next) == ("content",)                    # the node after the one that finished
     cancelled = [e for e in snap.values.get("errors") or [] if e.startswith("cancelled:")]
     assert cancelled == (["cancelled: research stopped after 1/3 fetches in wave 1 (user cancel)"]
                          if reads_runtime else [])
@@ -296,7 +297,7 @@ async def test_cancel_while_node_busy(env, reads_runtime):
 
     # /continue resumes from the checkpoint and completes the run
     out = await runs.continue_run(await env.lib.get_run(run_id), chat_id=CHAT)
-    assert out.code == "started" and "outline" in out.text
+    assert out.code == "started" and "content" in out.text
     assert (await env.lib.get_run(run_id))["status"] == "running"
     await common._inflight[run_id].task
     assert (await env.lib.get_run(run_id))["status"] == "awaiting_report"
@@ -1138,7 +1139,7 @@ async def test_status_shows_a_run_at_its_gate_and_the_console_failure(env):
 async def test_each_stage_transition_is_published_once(env):
     run_id = await _at_report_gate(env)
     stages = [(e.node, e.data["status"]) for e in _events(run_id, "stage")]
-    nodes = ("intake", "brief", "scout", "research", "outline", "compose", "analyst", "panel", "report_builder")
+    nodes = ("intake", "brief", "scout", "research", "content", "outline", "compose", "analyst", "panel", "report_builder")
     assert stages == [(node, status) for node in nodes for status in ("start", "end")]
 
 
@@ -1578,7 +1579,7 @@ async def test_a_reattached_run_keeps_its_engines_profile(env, monkeypatch, entr
 # ---------------------------------------------------------------------------
 
 _FIRST_NODE = {"approve": "research", "re-plan": "brief", "extend": "deliver", "revise": "deliver",
-               "resume": "outline", "fork": "extend_prep"}
+               "resume": "content", "fork": "extend_prep"}
 
 
 class _Hold:
@@ -1609,7 +1610,7 @@ async def _at_launch(env, kind: str):
     if kind == "fork":                                         # a sent run: /continue forks an Extend
         run_id = await _at_report_gate(env)
         assert (await runs.report_action(run_id, "send")).code == "delivered"
-    else:                                                      # resume: cancelled after research, at ("outline",)
+    else:                                                      # resume: cancelled after research, at ("content",)
         research = _blocking(env, reads_runtime=True)
         run_id = await _executing(env, research)
         await runs.cancel_run(run_id)
@@ -1722,7 +1723,7 @@ async def test_a_drained_runs_card_words_its_hint_from_next(env, monkeypatch):
     await runs.cancel_run(run_id)
     research.release.set()
     await h.task
-    assert h.card.final == f"⏹ Cancelled after research — /continue {run_id} resumes it from outline."
+    assert h.card.final == f"⏹ Cancelled after research — /continue {run_id} resumes it from content."
     other = await _at_report_gate(env, "another run")
     h = common._inflight[other]
     await _prepared_across_the_shutdown_start(env, monkeypatch, lambda: runs.report_action(other, "extend"))
@@ -2026,7 +2027,7 @@ async def test_an_append_of_a_url_the_scout_found_is_merged_pinned_and_ingested(
 
 
 async def test_a_resume_that_runs_no_research_leaves_a_never_merged_append_pending(env, monkeypatch):
-    """A run cancelled after research rests at ("outline",). An /append of a URL
+    """A run cancelled after research rests at ("content",). An /append of a URL
     its scout found (an unpinned copy, never fetched) is no append its
     checkpoint carries, so the /continue resume, which runs no research,
     leaves it pending and names it; it used to be marked failed."""
@@ -2036,12 +2037,12 @@ async def test_a_resume_that_runs_no_research_leaves_a_never_merged_append_pendi
     await runs.cancel_run(run_id)
     research.release.set()
     await common._inflight[run_id].task
-    assert tuple((await _snap(env, run_id)).next) == ("outline",)
+    assert tuple((await _snap(env, run_id)).next) == ("content",)
     await history.append_cmd(_update(), _ctx(env, [run_id, _SCOUTED]))
     u = _update()
     await history.continue_cmd(u, _ctx(env, [run_id]))
     await settle_runs()
-    assert (f"▶️ Resuming run `{run_id}` from `outline`…\n📎 Run `{run_id}` has 1 pending appended source(s): "
+    assert (f"▶️ Resuming run `{run_id}` from `content`…\n📎 Run `{run_id}` has 1 pending appended source(s): "
             f"🔎 Extend at the report preview ingests them, or /continue {run_id} once the report is sent."
             in _sent(env))
     assert (await env.lib.get_run(run_id))["status"] == "awaiting_report"

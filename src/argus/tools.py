@@ -900,6 +900,18 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
         if (min(words) + 14) * content_width <= 14 * (sum(words) + 14 * len(words)):
             shares = [max(width, 1) for width in words]                             # an empty column needs some too
             widths = [14 + share * (content_width - 14 * len(words)) / sum(shares) for share in shares]
+        drawn = any(map(PLACEHOLDER.search, table_buf))
+        room = content_width - 14.1 * len(words)                # the padding, and a little for rounding
+        if not drawn and sum(words) <= room:
+            # Text alone is shared out as a browser does: a line of its own for each cell if the page is wide enough,
+            # else its longest word and the more of the rest the more text the column holds.
+            def line(cell) -> float:
+                cell.wrap(10_000, PAGE_H)
+                return max(cell.getActualLineWidths0(), default=0)
+            lines = [max(line(row[k]) for row in rows if k < len(row)) for k in range(len(words))]
+            over = sum(lines) - room
+            widths = [14.1 + (width - over / len(lines) if over <= 0 else word + (width - word) * (1 - over / (sum(lines) - sum(words))))
+                      for word, width in zip(words, lines)]
         tbl = Table(rows, hAlign="LEFT", colWidths=widths)
         tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), ACCENT),
@@ -911,12 +923,15 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
             ("RIGHTPADDING", (0, 0), (-1, -1), 7),
             ("GRID", (0, 0), (-1, -1), 0.4, GOLD_SOFT),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [PAPER, PAPER_EDGE]),
-            *([("VALIGN", (0, 0), (-1, -1), "MIDDLE")] if any(map(PLACEHOLDER.search, table_buf)) else []),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE" if drawn else "TOP"),
         ]))
         tbl.wrap(content_width, PAGE_H)
-        if max(tbl._rowHeights) > PAGE_H - 2 * MARGIN:          # no page holds that row: it goes on over the next
+        header, *under = tbl._rowHeights
+        if max(header, *under, 0) > PAGE_H - 2 * MARGIN:        # no page holds that row: it goes on over the next
             tbl.splitInRow = least
             tbl.setStyle([("VALIGN", (0, 0), (-1, -1), "TOP")])
+        elif header + max(under, default=0) <= PAGE_H - 2 * MARGIN:
+            tbl.repeatRows = 1                                  # each page names the columns
         return [tbl, Spacer(1, 8)]
 
     def _is_quote_line(s: str) -> bool:

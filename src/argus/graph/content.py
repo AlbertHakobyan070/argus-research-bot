@@ -51,13 +51,15 @@ _ROUNDS = 2                         # a fill and one repair
 _PLAN_CHARS, _PLAN_LINE = 12_000, 160
 _FILL_CHARS, _FILL_LINE = 14_000, 320
 _VALUE_CHARS = {"table": 60, "scorecard": 90, "sides": 140}
+_SLACK = 1.5                        # small models miss the length they are told by a few characters: no reason to lose an entry
+_MAX_BULLETS = 2                    # sub-questions answered as a list: a report is prose
 _MAX_LINES, _MAX_SOURCES = 3, 2     # what an entry may rest on (the judge is shown three claims of a note)
 _PER_CELL, _PER_SIDE = 2, 5
 _ENOUGH = 3                         # points on one side: a later pass adds to fewer
 _ALIKE = 0.85
 _SIDES = ("for", "against")
 _READINGS = ("strong", "mixed", "weak")
-_FORMS = ("bullets", "steps")
+_ENDING = re.compile(r"(?:ings?|es?|s|ed)$")
 
 _BLOCKS = {name: t["block"] for name, t in TEMPLATES.items() if t["block"]}
 
@@ -70,7 +72,8 @@ Return ONLY JSON:
  "why": "<one short sentence for the user>",
  "options": [{{"name": "<thing compared or judged>", "also": ["<other name of it in the evidence>"]}}],
  "criteria": ["<what the options are judged by>"],
- "forms": {{"<number of a sub-question>": "<prose, bullets or steps>"}}}}
+ "steps": [<numbers of the sub-questions that ask for a procedure>],
+ "bullets": [<numbers of at most {_MAX_BULLETS} whose answer is a list of parallel items>]}}
 
 - format: what opens the report.
   "comparison": a table of two or more things measured by the same criteria;
@@ -85,8 +88,7 @@ Return ONLY JSON:
   a version, a variant or a part of it; [] if there are none.
 - criteria: 3-{MAX_CRITERIA} names of at most four words, those of the plan first. The
   evidence must say something about each, for most of the options.
-- forms: how each sub-question is best answered: "steps" for a procedure,
-  "bullets" for parallel items, "prose" for everything else.
+- steps, bullets: the exceptions. Every other sub-question is answered in prose.
 """
 
 _RULES = """- Use only what the lines say about this option. A line about something else
@@ -211,12 +213,22 @@ def _pick(lines: list[dict], budget: int, width: int, words: set[str] = frozense
 # ---------------------------------------------------------------------------
 
 def _parse_plan(text: str) -> dict:
-    return parse_json_obj(text, require_any=("format", "forms", "criteria"))
+    return parse_json_obj(text, require_any=("format", "options", "criteria"))
 
 
 def _same(a: str, b: str) -> bool:
     """Two names of one thing: equal, or one holds the other ("Apache Kafka" and "Kafka")."""
     return bool(namer([a])(b) or namer([b])(a))
+
+
+def _distinct(criteria: list[str]) -> list[str]:
+    """``criteria`` without one that says an earlier one in other words ("small-model accuracy", "accuracy of small models")."""
+    out: list[tuple[str, set[str]]] = []
+    for name in criteria:
+        words = {_ENDING.sub("", w) for w in _words(name)}
+        if not any(len(words & seen) >= 0.6 * len(words | seen) for _, seen in out if words):
+            out.append((name, words))
+    return [name for name, _ in out]
 
 
 def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[dict]) -> tuple[list[str], dict]:
@@ -289,19 +301,21 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
     offered = raw.get("options") if isinstance(raw.get("options"), list) else []
     options, also = _options([o if isinstance(o, dict) else {"name": o} for o in offered], brief, block, lines) if block else ([], {})
     more = raw.get("criteria") if isinstance(raw.get("criteria"), list) else []
-    criteria = short_names([*brief.criteria, *more])[:MAX_CRITERIA] if block in ("table", "scorecard") else []
+    criteria = _distinct(short_names([*brief.criteria, *more]))[:MAX_CRITERIA] if block in ("table", "scorecard") else []
+    if block == "table" and len(options) == 1:
+        errors.append(f"[r{rnd}] format: {fmt} → evaluation: only {options[0]} is named in the evidence")
+        fmt, block = "evaluation", "scorecard"
     missing = ("" if not block
-               else "fewer than two things to compare in the evidence" if block == "table" and len(options) < 2
-               else "nothing to judge was named" if not options
+               else f"nothing to {'compare' if block == 'table' else 'judge'} is named in the evidence" if not options
                else "no criterion to judge by" if block != "sides" and not criteria else "")
     if missing:
         errors.append(f"[r{rnd}] format: {block} → prose: {missing}")
         block = None
-    forms = raw.get("forms") if isinstance(raw.get("forms"), dict) else {}
+    steps, bullets = (_ints(x if isinstance(x := raw.get(form), list) else [], lambda k: 0 <= k < len(brief.sub_questions))
+                      for form in ("steps", "bullets"))
+    forms = {**{str(k): "bullets" for k in [k for k in bullets if k not in steps][:_MAX_BULLETS]}, **{str(k): "steps" for k in steps}}
     return {"format": fmt, "from": brief.archetype, "why": why, "block": block, "options": options, "also": also,
-            "criteria": criteria, "forms": {str(k): form for k in range(len(brief.sub_questions))
-                                            if (form := str(forms.get(str(k)) or "").strip().lower()) in _FORMS},
-            "entries": [], "rejected": [], "seen": 0}, calls, errors
+            "criteria": criteria, "forms": forms, "entries": [], "rejected": [], "seen": 0}, calls, errors
 
 
 # ---------------------------------------------------------------------------
@@ -359,7 +373,7 @@ def _entry(raw: dict, content: dict, option: str, slots: list[str], lines: list[
     why = ("no value: leave out what the lines do not say" if not value or _NOTHING.fullmatch(value)
            else "names no evidence line of the list" if not rests
            else "holds a link or markup" if _LINK.search(value)
-           else f"too long: {length} characters, at most {limit}" if length > limit
+           else f"too long: {length} characters, at most {limit}" if length > _SLACK * limit
            else f"{', '.join(unstated)} is in none of the lines it names" if unstated else "")
     return entry, why
 
