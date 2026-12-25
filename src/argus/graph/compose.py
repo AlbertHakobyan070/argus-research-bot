@@ -58,7 +58,7 @@ from ..formulas import autoformat, clip
 from . import run_config
 from .archetypes import TEMPLATES
 from .assemble import (ANALYSIS_SECTION, CITE_RE, assemble_draft, normalize_cite_markers, strip_duplicate_heading,
-                       strip_drawings, strip_fences, strip_footnote_definitions, tables_as_lists)
+                       strip_drawings, strip_fences, strip_footnote_definitions, tables_as_lists, _code_lines)
 from .glance import HEADING, shown
 from .grounding import check_grounding, grounding_warning_prompt, namer
 from .jsonx import parse_json_obj
@@ -416,10 +416,13 @@ _ENDS = re.compile(r"(?:[.!?…。！？։]|\[\d{1,3}\]|(?<=\S)\$)[\"'”’»)*
 
 
 def _whole(md: str, res: llm.LLMResult) -> str:
-    """The text of a cut-off reply without the sentence or the heading that the token limit broke off; of any other, ``md``."""
+    """The text of a cut-off reply without the code, the sentence or the heading that the token limit broke off; of any other, ``md``."""
     if res.record.finish_reason != "length":
         return md
-    said = quarantine.sentences(md)
+    lines = md.split("\n")
+    while _code_lines([*lines, ""])[-1]:                        # in a block still open: it would go on through the report
+        lines.pop()
+    said = quarantine.sentences(md := "\n".join(lines).rstrip() or md)
     if said and md.endswith(said[-1]) and not _ENDS.search(said[-1]):
         md = quarantine.cut(md, [len(said) - 1]) or md
     return re.sub(r"(?:\n+#{1,6} [^\n]*)+\Z", "", md)

@@ -105,7 +105,10 @@ def test_flat_renders_findings_heading():
     ("```markdown\n## Scope\n\nBody [1].\n```\n\nMore prose after the block [2].",
      "## Scope\n\nBody [1].\n\nMore prose after the block [2]."),
     ("```md\n## Scope\n\nBody [1].\n\n- Item [2].\n```", "## Scope\n\nBody [1].\n\n- Item [2]."),
-    ("```markdown\n## Scope\n\nBody [1].", "```markdown\n## Scope\n\nBody [1]."),            # unclosed: unchanged
+    # never closed, as in a reply cut off at the token limit: open, it would make code of all that follows in the report
+    ("```markdown\n## Scope\n\nBody [1].", "## Scope\n\nBody [1]."), ("```\nBody [1].", "Body [1]."),
+    ("```md\nIntro [1].\n\n```python\nx = 1\n```\n\nOutro [2].", "Intro [1].\n\n```python\nx = 1\n```\n\nOutro [2]."),
+    ('```json\n{"report": "Body [1]."}', '```json\n{"report": "Body [1]."}'),                 # the flat writer's guard looks for it
     ("```markdown\nIntro [1].\n\n```python\nx = 1\n```\n\nOutro [2].\n```",              # a block inside the fence
      "Intro [1].\n\n```python\nx = 1\n```\n\nOutro [2]."),
     ("Prose [1].\n\n```python\nx = 1\n```", "Prose [1].\n\n```python\nx = 1\n```"),          # no leading fence

@@ -876,8 +876,10 @@ def test_a_section_cut_off_twice_ships_with_a_note_the_reader_sees(monkeypatch):
     ("{a}\n\n### What it co", "{a}"), ("{a} The partition is computed as:", "{a}"),
     ("{a}\n\n- Checkpoints persist state [2]", None), ("{a}\n\n- {b}", None), ("{a} {b}", None),
     ("{a}\n\nThe loss is:\n\n$$L = x^2$$", None), ("{a} The loss is $L = x^2$", None),
-    ("Checkpoints persist the state of every graph that pauses at", None)],
-    ids=["a-formula", "a-heading-with-it", "a-heading", "a-colon", "a-citation-ends-an-item", "a-whole-item", "a-whole-sentence", "a-whole-formula", "a-formula-in-the-line", "nothing-else"])
+    ("{a}\n\n```python\nx = 1\n\ny = ", "{a}"), ("```markdown\n{a}\n\n- {b}\n- Half", "{a}\n\n- {b}"),
+    ("{a}\n\n```python\nx = 1\n```", None), ("Checkpoints persist the state of every graph that pauses at", None)],
+    ids=["a-formula", "a-heading-with-it", "a-heading", "a-colon", "a-citation-ends-an-item", "a-whole-item", "a-whole-sentence", "a-whole-formula", "a-formula-in-the-line", "code", "a-fence-around-it", "whole-code",
+         "nothing-else"])
 def test_a_cut_off_text_ends_with_a_whole_sentence(monkeypatch, text, kept):
     text, kept = (t and t.format(a=_sentence(1), b=_sentence(2)) for t in (text, kept))
     _llm(monkeypatch, write={"A": (text, "length")})
