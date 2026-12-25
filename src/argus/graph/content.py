@@ -274,7 +274,8 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
              + f"Options of the plan: {'; '.join(brief.options) or '(none)'}"
              + (" (a table needs at least two: name what it is compared with)\n"
                 if _BLOCKS.get(name) == "table" and len(brief.options) == 1 else "\n") +
-             f"Criteria of the plan: {'; '.join(brief.criteria) or '(none)'}\n\nSub-questions:\n{subs}\n\n"
+             (f"Criteria the user set, keep exactly these: {'; '.join(rc.compose.criteria)}" if rc.compose.criteria
+              else f"Criteria of the plan: {'; '.join(brief.criteria) or '(none)'}") + f"\n\nSub-questions:\n{subs}\n\n"
              f"Evidence ([source] claim):\n{evidence}\n\nReturn the plan JSON.")
     raw, errors = {}, []
     try:
@@ -301,7 +302,8 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
     offered = raw.get("options") if isinstance(raw.get("options"), list) else []
     options, also = _options([o if isinstance(o, dict) else {"name": o} for o in offered], brief, block, lines) if block else ([], {})
     more = raw.get("criteria") if isinstance(raw.get("criteria"), list) else []
-    criteria = _distinct(short_names([*brief.criteria, *more]))[:MAX_CRITERIA] if block in ("table", "scorecard") else []
+    criteria = (short_names(rc.compose.criteria) or _distinct(short_names([*brief.criteria, *more]))[:MAX_CRITERIA]
+                if block in ("table", "scorecard") else [])
     if block == "table" and len(options) == 1:
         errors.append(f"[r{rnd}] format: {fmt} → evaluation: only {options[0]} is named in the evidence")
         fmt, block = "evaluation", "scorecard"

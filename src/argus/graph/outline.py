@@ -249,13 +249,25 @@ def _note_index(notes: list[dict]) -> str:
     return "\n".join(lines) or "(no usable notes)"
 
 
-def _shape_hint(archetype: str, length: str, budget: int) -> str:
+def _shape_hint(archetype: str, length: str, budget: int, own: list[str]) -> str:
+    if own:
+        return ("\nThe user's own sections — exactly these titles, in this order; allocate the notes to them:\n"
+                + "\n".join(f"- {title}" for title in own) + "\n")
     shape = "\n".join(f"- {title}: {focus}" for title, focus in TEMPLATES[archetype]["sectioned"])
     if length == "lecture":
         return (f"{LECTURE_HINT}\nInside the parts, cover this {archetype} shape "
                 f"(at most {budget} sections in all):\n{shape}\n")
     return (f"\nSuggested shape for a {archetype} report — adapt it to the evidence, "
             f"at most {budget} sections:\n{shape}\n")
+
+
+def _own_sections(titles: list[str], planned: list[OutlineSection], n_subs: int) -> list[OutlineSection]:
+    """The user's sections in their order, each with what the plan gave the section of that title;
+    without a plan the sub-questions are dealt out to them."""
+    given = {_title_key(s.title): s for s in planned}
+    return _merge_repeated([
+        given[_title_key(t)].model_copy(update={"title": t}) if _title_key(t) in given
+        else OutlineSection(title=t, sub_qs=[] if planned else list(range(k, n_subs, len(titles)))) for k, t in enumerate(titles)])
 
 
 def _parse_sections(text: str, n_subs: int, budget: int) -> list[OutlineSection]:
@@ -318,7 +330,7 @@ def _degrade_line(e: llm.EngineDegraded, rnd: int, runtime: Runtime | None) -> s
 
 def _fresh(state, rc: run_config.RunConfig, brief: ResearchBrief, notes: list[dict], budget: int,
            runtime: Runtime | None) -> tuple[list[OutlineSection], list[dict], list[str]]:
-    length = rc.length
+    length, own = rc.length, rc.compose.sections
     human = (
         f"Topic: {state.get('user_request')}\n"
         f"Mode: {length} (max {budget} sections)\n\n"
@@ -326,7 +338,7 @@ def _fresh(state, rc: run_config.RunConfig, brief: ResearchBrief, notes: list[di
         f"{_evidence_summary_lines(brief, state.get('evidence') or [])}\n\n"
         f"Success criteria:\n"
         + "\n".join(f"- {c}" for c in brief.success_criteria)
-        + _shape_hint(brief.archetype, length, budget)
+        + _shape_hint(brief.archetype, length, budget, own)
         + f"\nEvidence notes ([id] domain · relevance · sub-questions — first claim):\n{_note_index(notes)}"
         + "\n\nReturn the outline JSON."
     )
@@ -335,9 +347,11 @@ def _fresh(state, rc: run_config.RunConfig, brief: ResearchBrief, notes: list[di
                            engines=rc.engines, temperature=0.2, max_tokens=1500,
                            validate=lambda text: _parse_sections(text, len(brief.sub_questions), budget))
     except llm.EngineDegraded as e:
-        return (default_outline(brief, length), [a.model_dump() for a in e.attempts],
+        return (_own_sections(own, [], len(brief.sub_questions)) if own else default_outline(brief, length),
+                [a.model_dump() for a in e.attempts],
                 [_degrade_line(e, _round(state), runtime)])
-    return res.parsed, [r.model_dump() for r in res.records], []
+    return (_own_sections(own, res.parsed, len(brief.sub_questions)) if own else res.parsed,
+            [r.model_dump() for r in res.records], [])
 
 
 def _extend(state, rc: run_config.RunConfig, brief: ResearchBrief, sections: list[OutlineSection],
@@ -367,29 +381,34 @@ def _extend(state, rc: run_config.RunConfig, brief: ResearchBrief, sections: lis
     by_title = {s.title: s for s in sections}
     for i, title in pairs:
         by_title[title].note_ids.append(i)
-    accepted = (proposed if proposed is not None and proposed.note_ids
+    accepted = (proposed if proposed is not None and proposed.note_ids and not rc.compose.sections
                 and _title_key(proposed.title) not in titles and set(proposed.sub_qs) & starved else None)
     return accepted, [r.model_dump() for r in res.records], []
 
 
 def outline_node(state, runtime: Runtime | None = None) -> dict:
-    """Plan the report sections and their notes (none for flat lengths), or
-    extend the existing outline with notes that arrived since."""
+    """Plan the report sections and their notes (none for flat lengths, unless
+    the user's format has sections of its own), or extend the existing outline
+    with notes that arrived since."""
     rc = run_config.require(state)
-    brief = ResearchBrief.model_validate(state.get("brief") or {})
-    budget = _MODE_SECTIONS[rc.length]
-    if budget == 0 or len(brief.sub_questions) <= 1:
+    brief, own = ResearchBrief.model_validate(state.get("brief") or {}), rc.compose.sections
+    budget = max(_MODE_SECTIONS[rc.length], len(own))
+    if rc.length == "tldr" or budget == 0 or (len(brief.sub_questions) <= 1 and not own):
         return {"outline": {"sections": [], "changed_sections": []},
+                "errors": [f"[r{_round(state)}] format: a TL;DR is one paragraph, the format's sections "
+                           f"({', '.join(own)}) are for longer reports"] if own else [],
                 "messages": [{"role": "assistant", "content": "🧭 Flat mode — no outline needed."}]}
 
     notes = usable_notes(state.get("evidence") or [], state.get("fetched") or [],
                          rc.research.writer_min_relevance)
-    min_notes = rc.compose.section_min_notes
+    min_notes = 1 if own else rc.compose.section_min_notes
     existing = (state.get("outline") or {}).get("sections") or []
     if not existing:
         sections, calls, errors = _fresh(state, rc, brief, notes, budget, runtime)
         _repair(sections, brief, notes, min_notes)
         changed = [s.title for s in sections]
+        if gone := [t for t in own if _title_key(t) not in set(map(_title_key, changed))]:
+            errors.append(f"[r{_round(state)}] format: no evidence for a section of its own: {', '.join(gone)}")
         message = f"🧭 Outline: {len(sections)} sections."
     else:
         sections = [OutlineSection.model_validate(s) for s in existing]

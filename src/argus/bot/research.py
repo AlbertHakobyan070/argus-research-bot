@@ -5,6 +5,7 @@ keyboard, the report preview with its quality line."""
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -12,21 +13,23 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import Application, CommandHandler, ContextTypes
 
+from .. import report_formats as formats
 from ..config import get_settings
 from ..graph.anchors import SOURCE as ANCHOR_SOURCE
+from ..graph.archetypes import TEMPLATES
 from ..graph.report_builder_helpers import render_degradation_notes
 from ..graph.state import DEFAULT_LENGTH, VALID_LENGTHS
 from . import common, runs
 from .common import (
-    _LENGTH_LABELS, TG_LIMIT, _allowed, _html_escape_for_tg, _md_escape, _parse_length, _safe_send, _tg_cut,
-    _tg_len,
+    _LENGTH_LABELS, TG_LIMIT, _allowed, _get_library, _html_escape_for_tg, _md_escape, _parse_length, _safe_send,
+    _tg_cut, _tg_len,
 )
 
 logger = logging.getLogger("argus.bot")
 
 _RECENCY_LABELS = {None: "auto", "d": "past day", "w": "past week", "m": "past month", "y": "past year",
                    "any": "any date"}
-_KNOBS = {"len": "length", "dep": "depth", "prof": "profile", "rec": "recency", "web": "web"}
+_KNOBS = {"len": "length", "dep": "depth", "prof": "profile", "rec": "recency", "web": "web", "fmt": "format"}
 _WEB_LABELS = {"exa": "Exa", "free": "Free web"}
 _WEB_FLAGS = {"/free": "free", "--free": "free", "/exa": "exa", "--exa": "exa"}
 
@@ -66,31 +69,87 @@ async def research_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     if not ctx.args:
         await update.message.reply_text(
-            "Usage: /research [/free] [/length <m>] <topic>\n"
+            "Usage: /research [/free] [/length <m>] [/format <f>] <topic>\n"
             "Lengths: " + " / ".join(VALID_LENGTHS) + "\n"
+            "Formats: comparison, pros-and-cons, evaluation … (/formats lists them; without one Argus decides)\n"
             "/free: no Exa — DuckDuckGo, GitHub and arXiv, pages read by the free fetchers"
         )
         return
-    # ``/research /free /length <m> <topic>``: the web mode and the length, each
-    # optional, in either order, before the topic. An empty /length is ignored
-    # (DEFAULT_LENGTH); no web flag is Exa, the default.
-    args = list(ctx.args)
-    web, args = _parse_web(args)
-    length, rest = _parse_length(args)
-    if length:
-        args = rest
-    if web is None:
-        web, args = _parse_web(args)
+    # ``/research /free /length <m> /format <f> <topic>``: each optional, once, in any
+    # order, before the topic. An empty /length is ignored (DEFAULT_LENGTH); no web
+    # flag is Exa, the default.
+    args, web, length, choice = list(ctx.args), None, "", None
+    while args:
+        if web is None and _parse_web(args)[0]:
+            web, args = _parse_web(args)
+        elif not length and _parse_length(args)[0]:
+            length, args = _parse_length(args)
+        elif choice is None and args[0].lower() in ("/format", "--format"):
+            try:
+                choice, args = formats.take(args[1:], await formats.kept(_get_library(ctx)))
+            except ValueError as e:
+                await update.message.reply_text(f"⚠️ {e}\n/formats says what each one shows.")
+                return
+        else:
+            break
     topic = " ".join(args).strip()
     if not topic:
         await update.message.reply_text(
-            "Usage: /research [/free] [/length <m>] <topic>"
+            "Usage: /research [/free] [/length <m>] [/format <f>] <topic>"
         )
         return
     chat_id = update.effective_chat.id
     await _relay(ctx, chat_id, await runs.start_run(chat_id=chat_id, user_id=update.effective_user.id,
                                                     topic=topic, length=length or DEFAULT_LENGTH,
-                                                    web=web or "exa"))
+                                                    web=web or "exa",
+                                                    overrides=choice.overrides() if choice else {}))
+
+
+_USAGE = ("Keep one of your own:\n/formats save <name> <format> by <criterion>, <criterion> sections <title>; <title>\n"
+          "(\"by …\" or \"sections …\" may be left out)\n/formats delete <name>")
+_SAVE = re.compile(r"(\S+)\s+(\S+)(?:\s+by\s+(.*?))?(?:\s+sections\s+(.*))?", re.I | re.S)
+
+
+def _overview(own: dict[str, formats.Choice]) -> str:
+    plain = [name for name in TEMPLATES if name not in formats.SHOWS]
+    lines = ["📐 Report formats — /research /format <name> <topic>", "",
+             *(f"{name} — {formats.LABELS[name]}: {shows}" for name, shows in formats.SHOWS.items()),
+             f"{', '.join(plain)} — prose, each with sections of its own", ""]
+    if own:
+        lines += ["Yours:", *(f"{name} — {formats.LABELS[c.format]}" + (f" by {', '.join(c.criteria)}" if c.criteria else "")
+                              + (f"; sections: {'; '.join(c.sections)}" if c.sections else "") for name, c in own.items()), ""]
+    return "\n".join([*lines, _USAGE])
+
+
+async def formats_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    """/formats — the list; /formats save … and /formats delete … — the user's own."""
+    if not _allowed(get_settings(), update.effective_user.id):
+        await update.message.reply_text("Unauthorized.")
+        return
+    lib = _get_library(ctx)
+    if lib is None:
+        await update.message.reply_text("⚠️ Library unavailable — formats cannot be read or kept.")
+        return
+    verb, rest = (ctx.args[0].lower(), " ".join(ctx.args[1:])) if ctx.args else ("", "")
+    spec = _SAVE.fullmatch(rest) if verb == "save" else None
+    try:
+        if not verb:
+            text = _overview(await formats.kept(lib))
+        elif spec:
+            name, base, criteria, sections = spec.groups()
+            choice = formats.resolve(base, {})
+            name = await formats.keep(lib, name, formats.spelled_out({
+                "format": choice.format, "criteria": [c for c in map(str.strip, (criteria or "").split(",")) if c],
+                "sections": [s for s in map(str.strip, (sections or "").split(";")) if s]}))
+            text = f"📐 Kept {name}: {formats.describe((await formats.kept(lib))[name])}.\nUse it: /research /format {name} <topic>"
+        elif verb == "delete" and rest:
+            gone = await formats.drop(lib, rest)
+            text = f"🗑 Deleted {gone}." if gone else f"There is no format {rest!r} of yours."
+        else:
+            text = _USAGE
+    except ValueError as e:
+        text = f"⚠️ Not kept: {e}"
+    await update.message.reply_text(text)
 
 
 async def ask_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -133,7 +192,7 @@ async def handle_pending_reply(update: Update,
 
 async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE,
                           ns: str, action: str, run_id: str) -> None:
-    """Run-scoped buttons (``len`` / ``dep`` / ``prof`` / ``rec`` knobs,
+    """Run-scoped buttons (the knobs of ``_KNOBS``,
     ``plan:*``, ``report:*``), routed here by ``app.on_callback`` for every
     namespace not handled before the run lookup. The tapped message becomes
     the gate message of a run the action attaches (one untracked after a
@@ -191,6 +250,21 @@ def _more(n: int) -> list[str]:
     return [f"  _…and {n} more_"] if n > 0 else []
 
 
+_SHOWS = {"table": "Compares {}", "sides": "For and against {}", "scorecard": "Judges {}"}
+
+
+def _planned_format(p: dict) -> tuple[str, str]:
+    """The report's format, and what its table, its scorecard or its for and against is about ("" when it has none
+    or the brief names nothing: the evidence decides then)."""
+    auto, planned = (p.get("format") or "auto") == "auto", p.get("archetype") or ""
+    shape = TEMPLATES.get(planned if auto else p["format"], {})
+    name = f"{shape.get('label', planned)} (auto)" if auto and planned else p.get("format_label") or "Auto"
+    if not (shape.get("block") and p.get("options")):
+        return name, ""
+    by = f" by {', '.join(p['criteria'])}" if shape["block"] != "sides" and p.get("criteria") else ""
+    return name, _SHOWS[shape["block"]].format(", ".join(p["options"])) + by
+
+
 def _format_plan(p: dict) -> str:
     """The plan card, from ``runs`` plan payload (keys optional).
 
@@ -216,8 +290,9 @@ def _format_plan(p: dict) -> str:
         head += f"  ·  depth: {p['depth']}" + (" (auto)" if p.get("depth_auto") else "")
     lines = [head]
     facts = []
-    if p.get("archetype"):
-        facts.append(f"Archetype: {_md_escape(_clip(p['archetype'], _HEAD_CHARS))}")
+    fmt, about = _planned_format(p)
+    if p.get("archetype") or p.get("format"):
+        facts.append(f"Format: {_md_escape(_clip(fmt, _HEAD_CHARS))}")
     if "recency" in p:
         facts.append(f"Recency: {_recency_text(p)}")
     if facts:
@@ -232,6 +307,8 @@ def _format_plan(p: dict) -> str:
         facts.append("Exa: " + ((f"≈ ${est:.3f}" if est is not None else "n/a") if p["exa_enabled"] else "off"))
     if facts:
         lines.append(" · ".join(facts))
+    if about:
+        lines.append(_md_escape(_clip(about, _HEAD_CHARS)))
     if p.get("web") == "free":                    # the free fetchers this install runs, and the ones it lacks
         chain = [r for r in p.get("fetch_chain") or [] if r != "exa_text"]
         missing = [m.split(":", 1)[0] for m in p.get("fetch_missing") or []]
@@ -316,8 +393,8 @@ def _format_plan(p: dict) -> str:
 
 def _plan_keyboard(p: dict) -> InlineKeyboardMarkup:
     """The plan-gate keyboard: lengths (tldr→lecture), depths and Auto (the
-    length's own), the engines profile and recency (each tap cycles),
-    Approve / Edit / Cancel. The ✅ marks the current length and depth (Auto
+    length's own), the engines profile, recency, web mode and report format
+    (each tap cycles), Approve / Edit / Cancel. The ✅ marks the current length and depth (Auto
     while the depth follows the length). Callback data is run-scoped
     (``len:long:<run8>``) so an old card never acts on a newer run."""
     rid = p.get("run_id") or ""
@@ -337,6 +414,7 @@ def _plan_keyboard(p: dict) -> InlineKeyboardMarkup:
         [button(f"⚙ {profile}", "prof:next"),
          button(f"🕒 {_RECENCY_LABELS.get(p.get('recency'), p.get('recency'))}", "rec:next"),
          button(f"🌐 {_WEB_LABELS.get(p.get('web') or 'exa', p.get('web'))}", "web:next")],
+        [button(f"📐 Format: {_clip(p.get('format_label') or 'Auto', 40)}", "fmt:next")],
         [button("✅ Approve", "plan:approve", style="success"), button("✏️ Edit", "plan:edit"),
          button("❌ Cancel", "plan:cancel", style="danger")],
     ])
@@ -470,3 +548,4 @@ def _preview_bodies(values: dict) -> tuple[str, str]:
 def register(app: Application) -> None:
     app.add_handler(CommandHandler("research", research_cmd))
     app.add_handler(CommandHandler("ask", ask_cmd))
+    app.add_handler(CommandHandler("formats", formats_cmd))

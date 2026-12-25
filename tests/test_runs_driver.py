@@ -24,6 +24,7 @@ from telegram.constants import ParseMode
 from telegram.error import BadRequest, EndPointNotFound, RetryAfter
 
 from argus import llm
+from argus import report_formats as formats
 from argus.bot import app as bot_app
 from argus.bot import common, history, progress, runs, tgx
 from argus.bot import media as bot_media
@@ -689,8 +690,39 @@ async def test_approve_passes_the_depth_knob(env):
 
 async def test_a_bad_knob_value_is_refused(env):
     run_id = await _at_plan_gate(env)
-    for knob, value in (("length", "huge"), ("depth", "bottomless"), ("colour", "red")):
+    for knob, value in (("length", "huge"), ("depth", "bottomless"), ("format", "matrix"), ("colour", "red")):
         assert (await runs.set_plan_choice(run_id, knob, value)).code == "refused"
+
+
+async def test_the_format_knob_goes_round_and_reaches_the_run(env):
+    await formats.keep(env.lib, "db-check", formats.Choice("comparison", ("latency", "cost")))
+    run_id = await _at_plan_gate(env)
+    payload = await runs.plan_payload(run_id)
+    assert (payload["format"], payload["format_label"], payload["archetype"]) == ("auto", "Auto", "comparison")
+    seen = []
+    for _ in range(4):
+        await runs.set_plan_choice(run_id, "format", "next")
+        seen.append((await runs.plan_payload(run_id))["format_label"])
+    assert seen == ["Comparison", "Pros and cons", "Evaluation", "db-check"]
+    await runs.set_plan_choice(run_id, "length", "medium")                       # another knob leaves it alone
+    await runs.approve_plan(run_id)
+    rc = require((await _snap(env, run_id)).values)
+    assert (rc.compose.format, rc.compose.criteria) == ("comparison", ["latency", "cost"])
+    assert rc.overrides_applied == {"compose.format": "comparison", "compose.criteria": ["latency", "cost"]}
+    await common._inflight[run_id].task
+
+
+async def test_the_console_approves_with_a_format_and_auto_takes_it_back(env):
+    run_id = (await runs.start_run(chat_id=CHAT, user_id=CHAT, topic="t", length="short",
+                                   overrides={"compose.format": "howto", "research.waves": 1})).run_id
+    await settle_runs()
+    assert (await runs.plan_payload(run_id))["format_label"] == "How-to"         # the plan card shows how it started
+    out = await runs.approve_plan(run_id, actor="webapp", report_format={"format": "evaluation", "criteria": ["speed", ""]})
+    assert out.code == "refused" and (await runs.plan_payload(run_id))["format"] == "howto"
+    await runs.set_plan_choice(run_id, "format", "auto")
+    await runs.approve_plan(run_id, actor="webapp")
+    assert require((await _snap(env, run_id)).values).overrides_applied == {"research.waves": 1}
+    await common._inflight[run_id].task
 
 
 async def test_the_recency_knob_any_turns_the_filter_off_for_a_time_sensitive_brief(env):
@@ -752,7 +784,7 @@ async def test_the_plan_card_shows_the_exa_estimate_only_for_an_enabled_exa(env,
     assert payload["exa_enabled"] is exa_on
     assert (payload["exa_estimate_usd"] is not None) is exa_on
     card = next(t for t in _sent(env) if t.startswith("📋"))
-    assert shown in card and "Archetype: comparison" in card
+    assert shown in card and "Format: Comparison (auto)" in card
     assert ("≈ $" in card) is exa_on
 
 

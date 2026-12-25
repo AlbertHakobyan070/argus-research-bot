@@ -29,6 +29,12 @@ ANALYST_WITH_SCENARIOS = (TAKEAWAYS, AGREEMENT, SCENARIOS, IMPLICATIONS, OPEN_QU
 
 DEFAULT_ARCHETYPE = "explainer"
 
+MAX_CRITERIA, NAME_CHARS = 6, 40        # of a table or a scorecard; NAME_CHARS: of an option too, they are the heads of a table
+MAX_SECTIONS, SECTION_CHARS = 8, 80     # of a format the user wrote
+# Headings the report sets itself (assemble.py, glance.py, the appendices of report_builder): no section of a user's.
+OWN_HEADINGS = ("tl;dr", "at a glance", "findings", "analysis", "worked numbers", "uncited specifics", "flagged claims",
+                "degradation notes", "sources", "appendix")
+
 TEMPLATES: dict[str, dict] = {
     "explainer": {
         "label": "Explainer", "block": None,

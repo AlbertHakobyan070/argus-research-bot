@@ -14,6 +14,7 @@ import pypdf
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
+from argus import report_formats as formats
 from argus.bot import common, runs
 from argus.bot.runs import Outcome
 from argus.engines import registry
@@ -189,6 +190,38 @@ async def test_start_run_passes_the_web_mode(client, fake):
                                          "overrides": {}, "origin": "webapp"})]
     body = await _json(await client.post("/api/runs", headers=auth(), json={"topic": "x", "web": "paid"}), 400)
     assert body["error"]["code"] == "bad_request" and "web must be" in body["error"]["message"]
+
+
+async def test_a_start_may_name_a_format_or_spell_one_out(client, fake):
+    await formats.keep(client.app[api.DEPS].library, "db-check", formats.Choice("comparison", ("latency", "cost")))
+    for sent, overrides in (
+            ({"format": "pros-and-cons"}, {"compose.format": "tradeoffs"}), ({"format": "auto"}, {}),
+            ({"format": "db-check"}, {"compose.format": "comparison", "compose.criteria": ["latency", "cost"]}),
+            ({"format": {"format": "evaluation", "criteria": ["price"], "sections": ["Risks"]}},
+             {"compose.format": "evaluation", "compose.criteria": ["price"], "compose.sections": ["Risks"]})):
+        fake.calls.clear()
+        await _json(await client.post("/api/runs", headers=auth(), json={"topic": "x", **sent}))
+        assert fake.calls[0][1]["overrides"] == overrides
+    for bad in ("matrix", 3, {"format": "evaluation", "criteria": "price"}, {"format": "evaluation", "colour": "red"}):
+        fake.calls.clear()
+        body = await _json(await client.post("/api/runs", headers=auth(), json={"topic": "x", "format": bad}), 400)
+        assert body["error"]["code"] == "bad_request" and fake.calls == []
+
+
+async def test_the_console_keeps_and_deletes_formats(client, engines):
+    kept = await _json(await client.put("/api/formats/DB-Check", headers=auth(), json={
+        "format": "comparison", "criteria": ["latency", "cost"], "sections": []}))
+    mine = {"name": "db-check", "label": "db-check", "format": "comparison", "criteria": ["latency", "cost"], "sections": [],
+            "block": "table", "own": True}
+    assert mine in kept["formats"] and mine in (await _json(await client.get("/api/config/presets", headers=auth())))["formats"]
+    built_in = {f["name"]: f for f in kept["formats"] if not f["own"]}
+    assert (built_in["tradeoffs"]["label"], built_in["tradeoffs"]["block"]) == ("Pros and cons", "sides")
+    assert [f["name"] for f in kept["formats"]][:2] == ["auto", "plain"]
+    for name, body in (("comparison", {"format": "comparison", "criteria": ["a"]}), ("x", {"format": "howto"}), ("y1", {})):
+        assert (await _json(await client.put(f"/api/formats/{name}", headers=auth(), json=body), 400))["error"]["code"] == "bad_request"
+    gone = await _json(await client.delete("/api/formats/db-check", headers=auth()))
+    assert mine not in gone["formats"]
+    assert (await _json(await client.delete("/api/formats/db-check", headers=auth()), 404))["error"]["code"] == "not_found"
 
 
 async def test_start_run_with_only_a_topic(client, fake):

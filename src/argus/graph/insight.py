@@ -231,7 +231,8 @@ def _prompt(state, brief: ResearchBrief, findings: list[dict], smap: dict, evide
         "STANCE MAP (per sub-question):", _stance_lines(brief, smap), "",
         "COVERAGE (strong notes per sub-question):", coverage, "",
         "SOURCE INDEX:", _source_index(cited, {int(n["source_id"]): n for n in evidence}, fetched), "",
-        *([f'THE REPORT OPENS WITH THIS, under "{HEADING}":', block, ""] if (block := shown(state.get("content"))) else []),
+        *([f'THE REPORT OPENS WITH THIS, under "{HEADING}" (the reader has it; write about its subject, not about it):',
+           block, ""] if (block := shown(state.get("content"))) else []),
         "Write the analysis markdown now."])
 
 

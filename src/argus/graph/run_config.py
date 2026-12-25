@@ -8,6 +8,7 @@ node is ``rc = run_config.require(state)`` (never ``state.get``).
 from __future__ import annotations
 
 import copy
+import re
 from collections.abc import Iterator, Mapping
 from datetime import datetime, timezone
 from typing import Any, Literal
@@ -15,7 +16,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from ..engines.schema import EnginesSnapshot, ExaPrices
-from .archetypes import TEMPLATES
+from .archetypes import MAX_CRITERIA, MAX_SECTIONS, NAME_CHARS, OWN_HEADINGS, SECTION_CHARS, TEMPLATES
 from .state import Length
 
 Depth = Literal["quick", "standard", "deep", "exhaustive"]
@@ -78,6 +79,27 @@ class ResearchConfig(BaseModel):
     writer_min_relevance: int = 3
 
 
+_FORMAT_NAMES = {"criteria": (MAX_CRITERIA, NAME_CHARS), "sections": (MAX_SECTIONS, SECTION_CHARS)}
+
+
+def format_names(what: str, names: list[str]) -> list[str]:
+    """The ``criteria`` or ``sections`` a user gave a format, in one line each; ValueError when one does not fit."""
+    most, chars = _FORMAT_NAMES[what]
+    if not isinstance(names, (list, tuple)) or not all(isinstance(n, str) for n in names):
+        raise ValueError(f"{what} must be a list of names")
+    out = [" ".join(n.replace("|", "/").split()) for n in names]
+    if len(out) > most:
+        raise ValueError(f"at most {most} {what}, got {len(out)}")
+    for n in out:
+        if not 0 < len(n) <= chars:
+            raise ValueError(f"each of the {what} has 1 to {chars} characters")
+        if re.search(r"[\[\]]|^#", n):                       # "[1]" cites a source, "#" opens a heading
+            raise ValueError(f"no square brackets and no leading # in {what}: {n!r}")
+        if what == "sections" and n.casefold() in OWN_HEADINGS:
+            raise ValueError(f"the report has a section {n!r} of its own; choose another title")
+    return out
+
+
 class ComposeConfig(BaseModel):
     concurrency: int = 3
     allocate_claims: bool = True
@@ -86,6 +108,8 @@ class ComposeConfig(BaseModel):
     analyst: bool = True
     calculations: Literal["auto", "off"] = "auto"   # graph/calc.py: worked numbers when the request asks for them
     format: str = "auto"                            # the user's report format; "auto": Argus decides, "plain": prose only
+    criteria: list[str] = Field(default_factory=list)       # what its table or scorecard judges by; none: brief and evidence decide
+    sections: list[str] = Field(default_factory=list)       # its section titles, in order; none: the format's own suggestions
 
     @field_validator("format")
     @classmethod
@@ -93,6 +117,11 @@ class ComposeConfig(BaseModel):
         if value not in ("auto", "plain", *TEMPLATES):
             raise ValueError(f"unknown report format {value!r} (expected auto, plain, {', '.join(TEMPLATES)})")
         return value
+
+    @field_validator("criteria", "sections")
+    @classmethod
+    def _fitting_names(cls, value: list[str], info) -> list[str]:
+        return format_names(info.field_name, value)
 
 
 class PanelConfig(BaseModel):

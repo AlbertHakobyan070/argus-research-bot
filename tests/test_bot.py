@@ -254,13 +254,27 @@ def test_plan_keyboard_rows_and_run_scoping():
     assert [t for t, _ in rows[2] if "✅" in t] == ["Exhaustive ✅"]
     assert rows[3] == [("⚙ max-quality ⚠", "prof:next:ab12cd34"), ("🕒 past week", "rec:next:ab12cd34"),
                        ("🌐 Exa", "web:next:ab12cd34")]                       # no web key: Exa, the default
-    assert [d for _, d in rows[4]] == ["plan:approve:ab12cd34", "plan:edit:ab12cd34", "plan:cancel:ab12cd34"]
+    assert rows[4] == [("📐 Format: Auto", "fmt:next:ab12cd34")]
+    assert [d for _, d in rows[5]] == ["plan:approve:ab12cd34", "plan:edit:ab12cd34", "plan:cancel:ab12cd34"]
     assert not any("console" in t.lower() for row in rows for t, _ in row)     # no console button (spec §3)
 
 
 def test_plan_keyboard_web_button_names_the_mode():
     kb = _plan_keyboard({"run_id": "ab12cd34", "web": "free"})
     assert ("🌐 Free web", "web:next:ab12cd34") in [(b.text, b.callback_data) for b in kb.inline_keyboard[3]]
+
+
+def test_the_plan_card_says_what_the_report_will_show():
+    plan = {"plan": {"summary": "s"}, "archetype": "comparison", "options": ["Kafka", "Rabbit_MQ"], "criteria": ["speed", "cost"]}
+    text = _format_plan({**plan, "format": "auto", "format_label": "Auto"})
+    assert "Format: Comparison (auto)" in text and "Compares Kafka, Rabbit\\_MQ by speed, cost" in text
+    text = _format_plan({**plan, "format": "tradeoffs", "format_label": "Pros and cons"})
+    assert "Format: Pros and cons" in text and "(auto)" not in text and "For and against Kafka, Rabbit\\_MQ" in text
+    text = _format_plan({**plan, "format": "evaluation", "format_label": "vendor"})
+    assert "Format: vendor" in text and "Judges Kafka, Rabbit\\_MQ by speed, cost" in text
+    text = _format_plan({**plan, "format": "plain", "format_label": "Prose only"})
+    assert "Format: Prose only" in text and "Kafka" not in text
+    assert "Compares" not in _format_plan({**plan, "options": []}), "nothing named yet: the evidence decides"
 
 
 def test_format_plan_free_web_line_names_the_fetchers_and_what_is_missing():
@@ -295,7 +309,7 @@ def test_format_plan_shows_archetype_recency_depth_and_profile(recency, window, 
                          "recency_window": window, "length": "medium", "depth": "standard", "depth_auto": True,
                          "profile": "free-proxy", "profile_problem": None})
     assert text.splitlines()[0] == "📋 *Research plan*  ·  mode: Medium  ·  depth: standard (auto)"
-    assert "Archetype: forecast" in text and shown in text and "Engines: free-proxy" in text
+    assert "Format: Forecast (auto)" in text and shown in text and "Engines: free-proxy" in text
 
 
 def test_the_auto_depth_button_carries_the_check_while_depth_follows_the_length():
@@ -481,7 +495,7 @@ def test_a_long_plan_card_fits_telegram_and_its_markdown_parses():
     assert _tg_len(text) <= _TG_LIMIT, _tg_len(text)
     parsed = _tg_legacy_markdown(text)
     assert parsed.splitlines()[0] == "📋 Research plan  ·  mode: Medium  ·  depth: standard (auto)"
-    for part in ("Archetype: how_to", "Recency: auto", "Engines: free_proxy", "role panel_grounding",
+    for part in ("Format: how_to (auto)", "Recency: auto", "Engines: free_proxy", "role panel_grounding",
                  "Exa: ≈ $0.123", "bad_[thing]"):
         assert part in parsed, part
     assert all(f"Q{i}:" in parsed for i in range(7)), "the sub-questions are cut last"

@@ -56,6 +56,7 @@ from telegram.constants import ParseMode
 from telegram.error import TelegramError
 
 from .. import llm
+from .. import report_formats as formats
 from ..config import get_settings
 from ..engines import fetchers, registry
 from ..engines.registry import EngineConfigError
@@ -113,12 +114,13 @@ class Outcome:
 class Choices:
     """The plan-gate knobs; None follows the default (depth: the length's;
     profile: the active one; recency: the brief's hint). ``web``: "exa" or
-    "free" (no Exa: RunConfig.from_preset)."""
+    "free" (no Exa: RunConfig.from_preset). ``format``: the report's (``formats.py``)."""
     length: str
     depth: str | None = None
     profile: str | None = None
     recency: str | None = None
     web: str = "exa"
+    format: formats.Choice = formats.Choice()
 
 
 @dataclass(eq=False)
@@ -1041,7 +1043,7 @@ def _default_choices(rc: RunConfig, active: str) -> Choices:
     when it is ``active`` (the active profile's name)."""
     return Choices(length=rc.length, depth=None if rc.depth == RunConfig.default_depth(rc.length) else rc.depth,
                    profile=None if rc.engines.profile == active else rc.engines.profile, recency=rc.recency,
-                   web=rc.web)
+                   web=rc.web, format=formats.Choice.of(rc))
 
 
 def _attached_choices(h: RunHandle, rc: RunConfig, active: str) -> None:
@@ -1061,8 +1063,8 @@ def _attached_choices(h: RunHandle, rc: RunConfig, active: str) -> None:
 
 def _rebuilt(c: Choices, rc: RunConfig, engines) -> RunConfig:
     """``rc`` for the plan-gate choices ``c``, through ``rebuild`` (console
-    overrides survive); the recency knob is the ``recency`` override."""
-    overrides = {k: v for k, v in rc.overrides_applied.items() if k != "recency"}
+    overrides survive); the recency and format knobs are overrides themselves."""
+    overrides = {k: v for k, v in rc.overrides_applied.items() if k not in ("recency", *formats.OVERRIDES)} | c.format.overrides()
     if c.recency is not None:
         overrides["recency"] = c.recency
     return rc.model_copy(update={"overrides_applied": overrides}).rebuild(length=c.length, depth=c.depth,
@@ -1111,6 +1113,7 @@ async def _payload(h: RunHandle, values: dict) -> dict:
         preview, error = rc, str(e)
     # pointer 9: the estimate prices searches even with Exa off — show it only for an enabled Exa
     exa_on = exa_enabled() and "exa" in preview.search.providers_enabled
+    own = await formats.kept(_library())
     estimate = preview.exa_cost_estimate_usd(cfg.pricing.exa) if exa_on and error is None else None
     return {
         "run_id": h.run_id, "topic": h.topic, "plan": values.get("plan") or {},
@@ -1121,6 +1124,9 @@ async def _payload(h: RunHandle, values: dict) -> dict:
         "recency": c.recency,
         "recency_window": resolve_recency(rc.model_copy(update={"recency": c.recency}), brief)[0],
         "exa_enabled": exa_on, "exa_estimate_usd": estimate, "error": error,
+        "format": c.format.format, "format_label": formats.label(c.format, own),
+        "format_criteria": list(c.format.criteria), "format_sections": list(c.format.sections),
+        "options": brief.options, "criteria": list(c.format.criteria) or brief.criteria,
         "web": c.web, "fetch_chain": fetchers.available_chain(preview.fetch.chain),
         "fetch_missing": fetchers.missing_rungs(preview.fetch.chain),
     }
@@ -1174,7 +1180,7 @@ async def _rerender_plan(h: RunHandle) -> None:
         await _edit_gate(h, markup=research._plan_keyboard(payload))
 
 
-async def _choose(h: RunHandle, c: Choices, knob: str, value: str) -> None:
+async def _choose(h: RunHandle, c: Choices, knob: str, value: str | dict) -> None:
     """One knob onto ``c``; a bad value raises ValueError before anything changes."""
     if knob == "length":
         if value not in VALID_LENGTHS:
@@ -1198,6 +1204,9 @@ async def _choose(h: RunHandle, c: Choices, knob: str, value: str) -> None:
         elif value not in WEB_MODES:
             raise ValueError(f"unknown web mode {value!r}")
         c.web = value
+    elif knob == "format":
+        own = await formats.kept(_library())
+        c.format = formats.after(c.format, own) if value == "next" else formats.asked(value, own)
     elif knob == "profile":
         cfg = registry.current_config()
         names = list(cfg.profiles)
@@ -1217,8 +1226,8 @@ async def _choose(h: RunHandle, c: Choices, knob: str, value: str) -> None:
 
 
 async def set_plan_choice(run_id: str, knob: str, value: str, *, message_id: int | None = None) -> Outcome:
-    """A plan-card knob (length, depth, profile, recency; "next" cycles the
-    last two): the card is re-rendered; nothing resumes."""
+    """A plan-card knob (length, depth; profile, recency, web and format, which
+    "next" cycles): the card is re-rendered; nothing resumes."""
     async with _hold(run_id, "update", message_id=message_id, card=PLAN) as h:
         if isinstance(h, Outcome):
             return h
@@ -1236,6 +1245,7 @@ async def set_plan_choice(run_id: str, knob: str, value: str, *, message_id: int
 
 async def approve_plan(run_id: str, *, actor: str = "telegram", length: str | None = None,
                        depth: str | None = None, engines_profile: str | None = None,
+                       report_format: str | dict | None = None,
                        message_id: int | None = None, handle: RunHandle | None = None) -> Outcome:
     """Approve: the RunConfig rebuilt for the choices (``rc.rebuild``) into the
     checkpoint and the library row — everything resolved first (the console's
@@ -1253,7 +1263,8 @@ async def approve_plan(run_id: str, *, actor: str = "telegram", length: str | No
             return refused
         try:
             chosen = dataclasses.replace(h.choices)
-            for knob, value in (("length", length), ("depth", depth), ("profile", engines_profile)):
+            for knob, value in (("length", length), ("depth", depth), ("profile", engines_profile),
+                                ("format", report_format)):
                 if value is not None:
                     await _choose(h, chosen, knob, value)
             engines = await _chosen_engines(h, chosen)

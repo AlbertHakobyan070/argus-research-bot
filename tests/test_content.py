@@ -79,6 +79,13 @@ def _values(out) -> dict:
     return {(e["option"], e["criterion"] or e["side"]): e["value"] for e in out["content"]["entries"]}
 
 
+def test_the_users_criteria_are_the_only_ones(monkeypatch):
+    config = {"compose.format": "comparison", "compose.criteria": [SPEED, "Price"]}
+    out, seen = _run(monkeypatch, _state(config=config), plan={"criteria": [LICENSE]}, fill=lambda human: json.dumps({"entries": []}))
+    assert out["content"]["criteria"] == [SPEED, "Price"]
+    assert f"Criteria the user set, keep exactly these: {SPEED}; Price" in seen["plan"][0]
+
+
 # ---------------------------------------------------------------------------
 # Filling, checking, judging
 # ---------------------------------------------------------------------------

@@ -31,7 +31,7 @@ from .. import llm
 from ..engines.ledger import SpendLedger
 from . import run_config
 from .anchors import brief_context, plan_view, read_anchors
-from .archetypes import DEFAULT_ARCHETYPE, TEMPLATES
+from .archetypes import DEFAULT_ARCHETYPE, MAX_CRITERIA, NAME_CHARS, TEMPLATES
 from .grounding import normalise
 from .jsonx import parse_json_obj
 from .state import ResearchBrief, SubQuestion
@@ -106,8 +106,7 @@ Return ONLY JSON:
 """
 
 _MAX_ENTITIES = 6
-MAX_OPTIONS = MAX_CRITERIA = 6
-NAME_CHARS = 40
+MAX_OPTIONS = MAX_CRITERIA
 # Plain words that ask for a format, the more specific wish first. A topic that only contains the word ("LLM
 # evaluation methods", "compared to last year") is no wish.
 _ASKED = (
@@ -325,6 +324,10 @@ def brief_node(state) -> dict:
     fixed = rc.compose.format if rc.compose.format in TEMPLATES else worded
     if fixed:
         context += f'\nThe user wants the report as: {TEMPLATES[fixed]["label"]} (archetype "{fixed}").\n'
+    if rc.compose.criteria:
+        context += f"It is judged by exactly these criteria: {'; '.join(rc.compose.criteria)}. The sub-questions must cover each.\n"
+    if rc.compose.sections:
+        context += f"It has these sections: {'; '.join(rc.compose.sections)}. The sub-questions must bring evidence for each.\n"
 
     def _draft(extra: str = "") -> ResearchBrief:
         if feedback:
@@ -343,6 +346,8 @@ def brief_node(state) -> dict:
                            validate=lambda text: _parse_brief(text, asked, fixed))
         calls.extend(r.model_dump() for r in res.records)
         res.parsed.fixed = bool(worded)
+        if rc.compose.criteria and TEMPLATES[res.parsed.archetype]["block"]:
+            res.parsed.criteria = list(rc.compose.criteria)
         return res.parsed
 
     brief = _draft()
