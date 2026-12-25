@@ -821,6 +821,40 @@ def test_a_section_its_second_call_completed_has_no_note(monkeypatch):
     assert next(s for s in out["sections"] if s["title"] == "A")["md"] == whole and out["errors"] == []
 
 
+def test_a_second_reply_too_short_for_a_section_leaves_the_first(monkeypatch):
+    """Complete and over half as long, but no section: taking it would drop the text that the first call wrote."""
+    first = "Graphs pause at interrupts and persist state [1]."
+    left = [(first, "length"), "Checkpoints persist state [1]."]
+    _llm(monkeypatch, write={"A": left})
+    out = compose_node(_state())
+    assert not left and out["sections"][0] == {"title": "A", "md": first, "note_ids": [1, 2, 5]}
+
+
+def test_the_notes_on_a_text_go_with_it_when_a_merge_writes_it_anew(monkeypatch):
+    first = f"{CUT_OFF[0]}\n\n[^9]: https://s9.example/p"
+    left = [(first, "length"), (first, "length"), f"{_sentence(1)} {_sentence(3)}"]
+    _llm(monkeypatch, write={"A": left}, fail=lambda title, human: title == "B")
+    out = compose_node(_state())
+    assert not left and out["sections"][0]["md"] == f"{_sentence(1)} {_sentence(3)}"
+    assert [e.split(" (")[0] for e in out["errors"]] == ["[r1] skip: compose.section B"]
+
+
+def test_a_text_keeps_its_notes_when_the_merge_is_skipped(monkeypatch):
+    left = [CUT_OFF, CUT_OFF]
+    _llm(monkeypatch, write={"A": left}, fail=lambda title, human: title == "B" or not left)
+    out = compose_node(_state())
+    assert out["sections"][0]["md"] == CUT_OFF[0]
+    assert '[r1] compose: section "A" — written from a reply cut off at the token limit' in out["errors"]
+
+
+def test_a_section_the_dedupe_pass_drops_takes_its_notes_along(monkeypatch):
+    twice = ("Graphs pause at interrupts here [1]. Checkpoints persist the state here [2].", "length")
+    _llm(monkeypatch, write={"B": twice})
+    out = compose_node(_later(panel_verdict={"next": "compose", "revise_sections": ["B"], "notes": []}))
+    assert [s["title"] for s in out["sections"]] == ["A", "C"]
+    assert [e for e in out["errors"] if "cut off at the token limit" in e] == []
+
+
 def test_an_empty_cut_off_reply_is_the_attempt_marked_not_the_failed_second_call(monkeypatch):
     replies = [("Graphs", "length")]
     _llm(monkeypatch, write={"C": replies}, fail=lambda title, human: title == "C" and not replies)

@@ -382,8 +382,8 @@ def _body(reply: str, title: str = "") -> tuple[str, list[int]]:
 
 
 def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
-                   ) -> tuple[str | None, list[dict], list[str]]:
-    """One ``compose.section`` write: ``(md | None, records, error lines)``."""
+                   ) -> tuple[str | None, list[dict], list[str], list[str]]:
+    """One ``compose.section`` write: ``(md | None, records, error lines, notes on the text)``."""
     mode = get_mode(ctx.rc.length)
     title = section.title
     covered = "\n".join(f"- {ctx.brief.sub_questions[i].q}" for i in section.sub_qs
@@ -400,22 +400,27 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
         f"EVIDENCE NOTES:\n{notes}\n\n"
         "Write the section body markdown now."
     )
+
+    def chars(reply: str) -> int:                               # none for a reply too short to be the section
+        n = len(_body(reply, title)[0])
+        return n if n >= _MIN_CHARS else 0
+
     try:
         res = llm.complete("compose.section", [SystemMessage(content=SECTION_SYSTEM + ctx.grounding_warn),
                                                HumanMessage(content=human)],
                            engines=ctx.rc.engines, temperature=mode.temperature,
                            max_tokens=_MODE_SECTION_TOKENS.get(ctx.rc.length, 1200),
-                           size=lambda reply: len(_body(reply, title)[0]), item=title)
+                           size=chars, item=title)
     except llm.EngineSkipped as e:
         logger.warning("compose.section skipped for %r (%s)", title, e)
-        return None, [a.model_dump() for a in e.attempts], [*lines, f"[r{ctx.rnd}] skip: compose.section {title} ({e})"]
+        return None, [a.model_dump() for a in e.attempts], [*lines, f"[r{ctx.rnd}] skip: compose.section {title} ({e})"], []
     md, defs = _body(res.text, title)
     if len(md) < _MIN_CHARS:
         res.record.ok, res.record.error = False, "empty reply"
         lines.append(f"[r{ctx.rnd}] skip: compose.section {title} (empty reply)")
-        return None, [r.model_dump() for r in res.records], lines
-    lines += [*_cut_lines(ctx.rnd, title, res), *_footnote_lines(ctx.rnd, title, defs)]       # of a written reply only
-    return md, [r.model_dump() for r in res.records], lines
+        return None, [r.model_dump() for r in res.records], lines, []
+    return (md, [r.model_dump() for r in res.records], lines,
+            [*_cut_lines(ctx.rnd, title, res), *_footnote_lines(ctx.rnd, title, defs)])
 
 
 # ---------------------------------------------------------------------------
@@ -653,15 +658,18 @@ def compose_node(state, runtime: Runtime | None = None) -> dict:
     errors: list[str] = []
     note_ids = {s.title: list(s.note_ids) for s in outline}
     mds: dict[str, str] = {}
+    about: dict[str, list[str]] = {}                             # the notes on each text of this run as it stands
     written: set[str] = set()
     failed: set[str] = set()                                     # a write of this run that was skipped
 
     def run(batch: list[tuple[OutlineSection, list[int]]]) -> dict[str, str | None]:
         out: dict[str, str | None] = {}
         with ThreadPoolExecutor(max_workers=pool_size, thread_name_prefix="argus-compose") as ex:
-            for (section, _), (md, recs, lines) in zip(batch, ex.map(lambda b: _write_section(ctx, *b), batch)):
+            for (section, _), (md, recs, lines, notes) in zip(batch, ex.map(lambda b: _write_section(ctx, *b), batch)):
                 calls.extend(recs)
                 errors.extend(lines)
+                if md is not None:
+                    about[section.title] = notes
                 out[section.title] = md
         return out
 
@@ -714,6 +722,7 @@ def compose_node(state, runtime: Runtime | None = None) -> dict:
                           "(each repeats an earlier section)")
             del mds[title]
         order = [t for t in order if t in mds]
+    errors += [line for t in order for line in about.get(t, [])]
 
     sections = [{"title": t, "md": mds[t], "note_ids": note_ids[t]} for t in order]
     findings = [{**f, "id": f"f{i}"} for i, f in enumerate(f for t in order for f in found[t])]
