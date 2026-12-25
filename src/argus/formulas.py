@@ -158,6 +158,7 @@ def mask(md: str) -> tuple[str, list[Formula]]:
                 continue
             tex = m[kind].strip()
             if not _is_formula(tex, kind) or (
+                    kind == "tight" and len(tex) > 5 and tex.isalpha() and re.match(r"\w", text[m.end():m.end() + 1])) or (  # "$PREFIX$SUFFIX"
                     (kind == "bracket" or kind == "block" and _SHELL.search(tex)) and not _LATEX.search(tex)
                     and not _alone(text, m)) or (
                     kind == "bare" and last <= opened > start - _LONGEST and not re.search(_GAP, text[opened:start])):
