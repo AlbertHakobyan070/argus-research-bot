@@ -269,6 +269,9 @@ class _FakeLib:
         self.pending: list[dict] = []
         self.statuses: list[tuple] = []
 
+    async def get_json(self, key, default):
+        return default
+
     async def resolve_run(self, chat_id, ref):
         return self.run
 

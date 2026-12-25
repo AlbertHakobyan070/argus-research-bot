@@ -187,7 +187,8 @@ def test_a_rejected_entry_is_asked_for_once_more_and_the_repair_is_judged(monkey
     assert _values(out)["Kafka", ORDER] == "within a partition"
     assert SPEED not in again and LICENSE in again, "all that is still empty is asked for, nothing that stands"
     assert len(out["content"]["entries"]) == 6
-    assert len(seen["fill"]) == 3 and len(seen["judge"]) == 2 and out["content"]["rejected"] == []
+    assert len(seen["fill"]) == 3 and out["content"]["rejected"] == []
+    assert len(seen["judge"]) == 3, "the entries, the rejected one again, its repair"
 
 
 def test_what_is_rejected_twice_stays_empty_and_is_on_record(monkeypatch):

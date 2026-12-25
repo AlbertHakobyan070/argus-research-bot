@@ -734,7 +734,7 @@ def compose_node(state, runtime: Runtime | None = None) -> dict:
                               role="compose.findings_extract", attempts=_records(ecalls))
     emptied: list[str] = []
     if rc.compose.dedupe_pass:
-        emptied = _dedupe(order, mds, found, written, namer(brief.entities))
+        emptied = _dedupe(order, mds, found, written, namer([*brief.entities, *brief.options]))
         for title in emptied:
             errors.append(f'[r{ctx.rnd}] compose: section "{title}" dropped — the dedupe pass cut every sentence '
                           "(each repeats an earlier section)")

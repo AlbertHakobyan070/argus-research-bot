@@ -79,6 +79,7 @@ def test_every_finding_judged_once_with_its_own_notes(monkeypatch):
 
     prompts = [m[1] for m in seen]
     batches = [_FINDING.findall(p) for p in prompts]
+    assert prompts.pop() and batches.pop() == ["f3", "f20"], "the second look at what was rejected"
     judged_ids = [i for b in batches for i in b]
     assert sorted(judged_ids, key=lambda i: int(i[1:])) == [f["id"] for f in findings], "each exactly once"
     assert all(len(b) <= 5 for b in batches), "batch size from run_config"
@@ -294,18 +295,19 @@ def test_the_old_reply_that_only_names_rejected_findings_is_no_verdict(monkeypat
 
 
 def test_a_finding_without_a_verdict_is_asked_for_again_and_both_replies_count(monkeypatch):
-    replies = iter([_said({"f0": True, "f1": False}), _said({"f2": True, "f3": True})])
+    replies = iter([_said({"f0": True, "f1": False}), _said({"f2": True, "f3": True}), _said({"f1": False})])
     seen = fake_llm(monkeypatch, lambda system, human: next(replies))
     out = panel_node(_state(_findings({"Alpha": 4}, n_notes=1), [_note(1, [("c", "q")])]))
     pv = out["panel_verdict"]
-    assert len(seen) == 2 and pv["flagged_finding_ids"] == ["f1"]
+    assert len(seen) == 3 and pv["flagged_finding_ids"] == ["f1"]
     assert (pv["judged"], pv["total"], pv["skipped_judges"], out["errors"]) == (4, 4, [], [])
 
 
 def test_a_finding_that_never_gets_a_verdict_is_unjudged_the_others_count(monkeypatch, tmp_path):
     evidence = [_note(1, [("c", "q")])]
     findings = _findings({"Alpha": 4}, n_notes=1)
-    fake_llm(monkeypatch, lambda system, human: _said({"f0": True, "f1": False, "f2": "it depends"}))
+    fake_llm(monkeypatch, lambda system, human: _said({i: v for i, v in {"f0": True, "f1": False, "f2": "it depends"}.items()
+                                                       if i in _FINDING.findall(human)}))
     out = panel_node(_state(findings, evidence))
     pv = out["panel_verdict"]
     assert (pv["judged"], pv["total"]) == (2, 4) and pv["flagged_finding_ids"] == ["f1"]
@@ -318,7 +320,7 @@ def test_a_finding_that_never_gets_a_verdict_is_unjudged_the_others_count(monkey
     assert "⚠ Degraded run" not in md, "one batch, and it was judged"
 
 
-def test_a_batch_that_rejects_most_findings_gets_a_second_look(monkeypatch):
+def test_the_rejected_findings_get_a_second_look(monkeypatch):
     """Only what both looks reject is cut: f1 and f2 are cleared, f3 stays rejected with its first reason."""
     asked = []
 
@@ -336,11 +338,25 @@ def test_a_batch_that_rejects_most_findings_gets_a_second_look(monkeypatch):
     assert [c["retry_reason"] for c in out["model_calls"]] == ["", "second_look"]
 
 
-def test_half_of_a_batch_rejected_is_no_reason_for_a_second_look(monkeypatch):
-    seen = fake_llm(monkeypatch, _judge(lambda fid: fid in {"f0", "f1"}))
+def test_a_single_rejected_finding_gets_one_too_with_those_of_the_other_batches(monkeypatch):
+    """Seen in a real run: four claims their sources state word for word were cut, one or two in a batch of ten."""
+    asked = []
+
+    def reply(system, human):
+        asked.append(_FINDING.findall(human))
+        return judge_reply(human, ["f2", "f7"] if len(asked[-1]) > 2 else ["f7"])
+
+    fake_llm(monkeypatch, reply)
+    pv = panel_node(_state(_findings({"Alpha": 5, "Beta": 5}, n_notes=1), [_note(1, [("c", "q")])],
+                           **{"panel.judge_batch_size": 5}))["panel_verdict"]
+    assert sorted(map(len, asked)) == [2, 5, 5] and asked[-1] == ["f2", "f7"]
+    assert pv["flagged_finding_ids"] == ["f7"]
+
+
+def test_nothing_rejected_needs_no_second_look(monkeypatch):
+    seen = fake_llm(monkeypatch, _judge(lambda fid: False))
     pv = panel_node(_state(_findings({"Alpha": 4}, n_notes=1), [_note(1, [("c", "q")])]))["panel_verdict"]
-    assert len(seen) == 1 and pv["flagged_finding_ids"] == ["f0", "f1"]
-    assert "second_look" not in pv["judge_verdicts"]
+    assert len(seen) == 1 and pv["flagged_finding_ids"] == [] and "second_look" not in pv["judge_verdicts"]
 
 
 def test_the_first_verdict_stands_when_the_second_look_fails(monkeypatch):

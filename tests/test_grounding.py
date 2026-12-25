@@ -165,5 +165,20 @@ def test_banner_non_empty_with_counts_when_not_grounded():
     assert "0" in out and "2" in out
 
 
+def test_the_warning_is_about_the_things_the_sources_leave_out(tmp_path):
+    """Of three things compared the sources name two: the report is thin on the third, not on its topic."""
+    state = _state(tmp_path, ["nim", "c++", "micropython"], ["Nim and C++ side by side"] * 4 + ["MicroPython"])
+    r = check_grounding({**state, "user_request": "Nim vs C++ vs MicroPython"})
+    assert (r.grounded, r.thin) == (False, ["MicroPython"])
+    banner = " ".join(grounding_banner(r).replace("\n> ", " ").split())
+    assert "Limited direct evidence" in banner and "fewer than 2 of 5 credible sources mention MicroPython." in banner
+    assert "this topic" not in banner and "C++" not in banner
+    prompt = grounding_warning_prompt(r, "Nim vs C++ vs MicroPython")
+    assert "About MicroPython you MUST be strictly conservative" in prompt and "thin on this topic" not in prompt
+
+    r = check_grounding(_state(tmp_path, ["Nim", "Zig"], ["Rust"] * 4))
+    assert r.thin == ["Nim", "Zig"] and "this topic" in grounding_banner(r), "nothing the user asked about: the topic is thin"
+
+
 def test_default_threshold_constant_matches_documented():
     assert DEFAULT_GROUNDING_THRESHOLD == 2

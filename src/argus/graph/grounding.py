@@ -112,6 +112,7 @@ class GroundingResult:
     n_credible: int
     threshold: int
     sample_evidence_titles: list = field(default_factory=list)
+    thin: list = field(default_factory=list)     # the entities below the threshold, spelled as in the request
 
     def __repr__(self):
         return (
@@ -132,8 +133,8 @@ def check_grounding(state, threshold=DEFAULT_GROUNDING_THRESHOLD):
     ``mention_count`` is the count of the least-supported entity. No
     entities → nothing to check → grounded.
     """
-    entities = [p for p in (normalise(e) for e in ((state.get("brief") or {}).get("entities") or [])) if p]
-    entities = list(dict.fromkeys(entities))
+    given = {p: e for e in (state.get("brief") or {}).get("entities") or [] if (p := normalise(e))}
+    entities = list(given)
     if not entities:
         return GroundingResult(grounded=True, entity_tokens=[], mention_count=0,
                                n_credible=0, threshold=threshold)
@@ -159,7 +160,18 @@ def check_grounding(state, threshold=DEFAULT_GROUNDING_THRESHOLD):
         grounded=mention_count >= threshold, entity_tokens=entities,
         mention_count=mention_count, n_credible=len(credible),
         threshold=threshold, sample_evidence_titles=samples,
+        thin=[_as_written(given[e], state.get("user_request") or "") for e in entities if counts[e] < threshold],
     )
+
+
+def _as_written(name: str, request: str) -> str:
+    m = re.search(rf"(?<!\w){re.escape(name)}(?!\w)", request, re.I)       # the brief keeps its names in lower case
+    return m[0] if m else name
+
+
+def _left_out(result) -> str:
+    """The things the sources say too little of, when they do name the others."""
+    return ", ".join(result.thin) if len(result.thin) < len(result.entity_tokens) else ""
 
 
 def grounding_warning_prompt(result, user_request):
@@ -168,19 +180,20 @@ def grounding_warning_prompt(result, user_request):
     """
     if result.grounded:
         return ""
+    left_out = _left_out(result)
     lines = [
         "",
         "",
         "=== GROUNDING WARNING ===",
         f"The user asked about: {user_request!r}",
         f"Entities looked for: {result.entity_tokens!r}",
-        (
+        f"Fewer than {result.threshold} of {result.n_credible} credible fetched sources mention {left_out}." if left_out else (
             f"Only {result.mention_count} of {result.n_credible} credible "
             "fetched sources mention the entity directly (threshold: "
             f"{result.threshold}). The web is thin on this topic."
         ),
         "",
-        "You MUST be strictly conservative:",
+        f"{f'About {left_out} you' if left_out else 'You'} MUST be strictly conservative:",
         "- State 'insufficient direct evidence' rather than bridging gaps.",
         "- Do NOT invent numbers, model sizes, dates, or paper authors.",
         "- If you must mention specifics, mark them as speculative.",
@@ -197,6 +210,12 @@ def grounding_banner(result):
     """
     if result.grounded:
         return ""
+    if left_out := _left_out(result):
+        return (
+            f"> WARNING: **Limited direct evidence:** fewer than {result.threshold} of {result.n_credible}" + chr(10)
+            + f"> credible sources mention {left_out}. Treat claims about it as" + chr(10)
+            + "> conservative hypotheses." + chr(10) + chr(10)
+        )
     return (
         "> WARNING: **Limited direct evidence:** only" + chr(10)
         + f"> {result.mention_count} of {result.n_credible} credible sources" + chr(10)

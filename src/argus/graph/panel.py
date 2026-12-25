@@ -17,9 +17,9 @@ coverage judge, the precision scan and a deterministic merge that writes
   finding of the batch included. When the judge served a model of a writer's
   family, the batches are rerun once on an engine of the binding from another
   family (``panel.diversity_rerun``); the rerun's verdict counts when it
-  judged as much, else ``judge_not_diverse``. Of a batch that rejects more
-  than half of its findings, the rejected ones are judged once more: only
-  what both looks reject stays flagged (``judge_verdicts["second_look"]``).
+  judged as much, else ``judge_not_diverse``. The rejected findings are
+  judged once more: only what both looks reject stays flagged
+  (``judge_verdicts["second_look"]``).
 - **coverage** (``panel.coverage``, ``skip_item``): weak sections and the
   sub-questions no section answers (``missing_sub_qs``).
 - **precision** (``panel.precision_mode``): the deterministic
@@ -355,25 +355,21 @@ def _judge(pieces: list[tuple[list[dict], str | None]], engines, rnd: int, item:
     return out
 
 
-def _second_look(out: _Judged, pieces: list[tuple[list[dict], str | None]], notes: dict[int, dict], engines,
-                 rnd: int) -> None:
-    """A batch that rejects more than half of its findings says more about the judge than about the
-    report (one small model listed the findings it had found support for, and 43 of 49 were cut): its
-    rejected findings are judged once more, and one supported now is no longer flagged. Without a
-    second verdict the first one stands."""
-    flagged = out.flagged
-    doubtful = [[f for f in batch if f.get("id") in flagged] for batch, _ in pieces]
-    doubtful = [bad for bad, (batch, _) in zip(doubtful, pieces) if 2 * len(bad) > len(batch)]
-    if not doubtful:
+def _second_look(out: _Judged, findings: list[dict], size: int, notes: dict[int, dict], engines, rnd: int) -> None:
+    """The rejected findings are judged once more, and one supported now is no longer flagged: a slip
+    of the judge is rarely repeated (measured on three real runs), a claim its sources do not state is
+    rejected again. Without a second verdict the first one stands."""
+    rejected = [f for f in findings if f.get("id") in out.flagged]
+    if not rejected:
         return
-    again = _judge([piece for bad in doubtful for piece in _fit(bad, notes)], engines, rnd, "second look")
+    again = _judge(_batches(rejected, size, notes), engines, rnd, "second look")
     cleared = [i for i, reason in again.verdicts.items() if reason is None]
     out.verdicts.update(dict.fromkeys(cleared))
     for c in again.calls:
         c["retry_reason"] = c["retry_reason"] or "second_look"
     out.calls += again.calls
     out.errors += again.errors
-    out.second_look = {"findings": sum(map(len, doubtful)), "cleared": len(cleared)}
+    out.second_look = {"findings": len(rejected), "cleared": len(cleared)}
 
 
 def _diverse_engines(rc: run_config.RunConfig, writers: set[str]):
@@ -410,7 +406,7 @@ def ground(state, rc: run_config.RunConfig, findings: list[dict], rnd: int, *,
             rerun.calls = out.calls + rerun.calls
             rerun.events = out.events
             out, engines, not_diverse = rerun, other, bool(rerun.families & writers)
-    _second_look(out, pieces, notes, engines, rnd)
+    _second_look(out, findings, rc.panel.judge_batch_size, notes, engines, rnd)
     return out, not_diverse
 
 

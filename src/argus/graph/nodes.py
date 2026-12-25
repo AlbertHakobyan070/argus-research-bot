@@ -46,7 +46,9 @@ INTAKE_SYSTEM = """You are the intake classifier for Argus, a research bot.
 Given the user's raw request, decide:
 - mode: "quick" for short factual / definitional questions; "deep" for
   anything that wants a report with sources.
-- refined_query: a clean version of the user's request to feed the planner.
+- refined_query: the user's request in clean words: typos and small talk
+  gone, nothing added. An aspect, a name or a comparison that the user did
+  not write is not part of the request.
 
 Return ONLY valid JSON matching the schema:
 {"mode": "quick" | "deep", "refined_query": "..."}
@@ -80,6 +82,8 @@ def intake_node(state: ArgusState, runtime: Runtime | None = None) -> dict:
                 "errors": [f"[r{_round(state)}] degrade: intake.classify → {e.degradation} ({e})"],
                 "messages": [message]}
     mode, refined = res.parsed
+    if len(refined) > 2 * len(raw.strip()) + 60:      # it says more than the user did: the added things would be researched too
+        refined = ""
     return {"mode": mode, "user_request": refined or raw, "model_calls": [r.model_dump() for r in res.records],
             "messages": [message]}
 

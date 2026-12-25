@@ -3,6 +3,8 @@
 request); ``quick.answer`` raises."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from argus import llm
@@ -21,6 +23,15 @@ def test_intake_classifies_and_refines(monkeypatch):
     assert (out["mode"], out["user_request"]) == ("quick", "What is X?")
     assert [c["role"] for c in out["model_calls"]] == ["intake.classify"] and "errors" not in out
     assert seen[0][1] == "  what is X?  "
+
+
+def test_a_rewrite_that_adds_to_the_request_is_not_the_request(monkeypatch):
+    """Seen in a real run: eight aspects and four other languages were added, and then those languages were weighed too."""
+    raw = "Pros and cons of writing embedded firmware in Nim"
+    fake_llm(monkeypatch, lambda system, human: json.dumps({"mode": "deep", "refined_query": raw + (
+        ": language features, toolchain and compiler output, memory management, hardware support, library ecosystem, "
+        "debugging, and comparison with C, C++, Rust, and MicroPython/Zig for embedded development.")}))
+    assert intake_node(_state(user_request=raw))["user_request"] == raw
 
 
 @pytest.mark.parametrize("reply", [

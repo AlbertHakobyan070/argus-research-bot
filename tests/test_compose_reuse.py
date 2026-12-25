@@ -463,6 +463,7 @@ def test_dedupe_keeps_the_same_claim_about_another_named_thing(monkeypatch):
 
     assert section_b() == "Resume takes a command [3].", "near enough to 'Graphs pause at interrupts' for the ratio"
     assert section_b(entities=["graphs", "crews"]) == md
+    assert section_b(options=["Graphs", "Crews"]) == md, "things that are compared need not be proper names"
 
 
 def test_dedupe_can_be_switched_off(monkeypatch):
