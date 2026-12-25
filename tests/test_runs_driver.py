@@ -699,6 +699,7 @@ async def test_the_format_knob_goes_round_and_reaches_the_run(env):
     run_id = await _at_plan_gate(env)
     payload = await runs.plan_payload(run_id)
     assert (payload["format"], payload["format_label"], payload["archetype"]) == ("auto", "Auto", "comparison")
+    assert (payload["format_planned"], payload["format_about"]) == ("Comparison (auto)", "")      # what the console shows too
     seen = []
     for _ in range(4):
         await runs.set_plan_choice(run_id, "format", "next")

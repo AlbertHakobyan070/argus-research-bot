@@ -1115,7 +1115,7 @@ async def _payload(h: RunHandle, values: dict) -> dict:
     exa_on = exa_enabled() and "exa" in preview.search.providers_enabled
     own = await formats.kept(_library())
     estimate = preview.exa_cost_estimate_usd(cfg.pricing.exa) if exa_on and error is None else None
-    return {
+    payload = {
         "run_id": h.run_id, "topic": h.topic, "plan": values.get("plan") or {},
         "sources": list(values.get("sources") or []),
         "archetype": brief.archetype if values.get("brief") else None,
@@ -1130,6 +1130,9 @@ async def _payload(h: RunHandle, values: dict) -> dict:
         "web": c.web, "fetch_chain": fetchers.available_chain(preview.fetch.chain),
         "fetch_missing": fetchers.missing_rungs(preview.fetch.chain),
     }
+    from . import research                          # lazy: research imports this module
+    payload["format_planned"], payload["format_about"] = research._planned_format(payload)
+    return payload
 
 
 async def plan_payload(run_id: str) -> dict | None:

@@ -1,7 +1,8 @@
-// #/new — start a research run (POST /api/runs): topic, length, web mode (Exa or free), depth,
-// recency, engines profile, dotted RunConfig overrides, and the Exa upper-bound estimate for those settings.
-import { ApiError, get, post } from "../api.js";
-import { $, act, esc, exaEstimate, LENGTHS, mainButton, RECENCY, toast, usd } from "./common.js";
+// #/new — start a research run (POST /api/runs): topic, length, report format (and keeping one of your own),
+// web mode (Exa or free), depth, recency, engines profile, dotted RunConfig overrides, and the Exa upper-bound
+// estimate for those settings.
+import { ApiError, get, ownFormats, post } from "../api.js";
+import { $, act, confirmDialog, esc, exaEstimate, formatChoice, formatOptions, LENGTHS, mainButton, RECENCY, toast, usd } from "./common.js";
 
 const DEFAULT_LENGTH = "short";
 
@@ -43,6 +44,22 @@ export async function render(el, _params, ctx) {
         </div>
         <div class="set-row"><span class="set-l"><b>Length</b><small>How long the report is.</small></span>
           <div class="seg seg-s" role="radiogroup" aria-label="Length">${Object.entries(LENGTHS).map(([v, label]) => `<label><input type="radio" name="length" value="${v}"${v === DEFAULT_LENGTH ? " checked" : ""}><span>${esc(label)}</span></label>`).join("")}</div></div>
+        <div class="set-row"><label class="set-l" for="format"><b>Format</b><small id="format-shows"></small></label>
+          <select class="input" id="format" name="format">${formatOptions(presets.formats, "auto")}</select></div>
+        <details class="acc" id="format-own"><summary><span class="acc-t">Criteria, sections, formats of your own</span></summary>
+          <div class="acc-b fields">
+            <div class="field"><label for="criteria">Criteria <span class="faint">(for a table or a scorecard)</span></label>
+              <input class="input" id="criteria" name="criteria" autocomplete="off" placeholder="price, battery life, support">
+              <p class="hint">Separated by commas. The report compares or judges by exactly these.</p></div>
+            <div class="field"><label for="sections">Sections</label>
+              <textarea class="input" id="sections" name="sections" placeholder="What it is&#10;Risks"></textarea>
+              <p class="hint">One title per line, in this order. A TL;DR has none.</p></div>
+            <div class="field"><label for="format-name">Keep it as</label>
+              <div class="btn-row"><input class="input" id="format-name" autocomplete="off" placeholder="laptop-check">
+                <button class="btn" type="button" id="format-keep">Keep</button>
+                <button class="btn btn-danger" type="button" id="format-drop" hidden>Delete…</button></div>
+              <p class="hint">Then it is in this list, on the plan card's button and at <code>/research /format</code>.</p></div>
+          </div></details>
         <div class="set-row"><span class="set-l"><b>Web</b><small>Exa, or free: DuckDuckGo, GitHub and arXiv, with pages read by ${freeChain ? esc(freeChain) : "the free fetchers"}. No Exa spend.</small></span>
           <div class="seg seg-s" role="radiogroup" aria-label="Web">${[["exa", "Exa"], ["free", "Free web"]].map(([v, label]) => `<label><input type="radio" name="web" value="${v}"${v === "exa" ? " checked" : ""}><span>${esc(label)}</span></label>`).join("")}</div></div>
         <div class="set-row"><label class="set-l" for="depth"><b>Depth</b><small>How much it searches and fetches.</small></label>
@@ -92,6 +109,38 @@ export async function render(el, _params, ctx) {
   form.addEventListener("input", estimate);
   form.addEventListener("change", estimate);
   estimate();
+  const picked = () => presets.formats.find((f) => f.name === form.format.value);
+  const typedFormat = () => formatChoice(picked(), form.criteria.value, form.sections.value);
+  const showFormat = () => {
+    const f = picked();
+    $("#format-shows", form).textContent = f.shows;
+    form.criteria.disabled = !["table", "scorecard"].includes(f.block);
+    form.criteria.value = f.criteria.join(", ");
+    form.sections.value = f.sections.join("\n");
+    $("#format-name", form).value = f.own ? f.name : "";
+    $("#format-drop", form).hidden = !f.own;
+  };
+  const relist = (formats, name) => {
+    presets.formats = formats;
+    form.format.innerHTML = formatOptions(formats, name);
+    showFormat();
+  };
+  form.format.addEventListener("change", showFormat);
+  showFormat();
+  $("#format-keep", form).addEventListener("click", async (e) => {
+    const name = $("#format-name", form).value.trim();
+    const { format, criteria, sections } = picked();
+    const typed = typedFormat();
+    const r = await act(e.currentTarget, notice, () => ownFormats.keep(name || " ", typeof typed === "string" ? { format, criteria, sections } : typed));
+    if (r) { relist(r.formats, r.name); toast(`It is in the list as “${r.name}”.`, "cost", "Format kept"); }
+  });
+  $("#format-drop", form).addEventListener("click", async (e) => {
+    const button = e.currentTarget;
+    const { name } = picked();
+    if (!await confirmDialog({ title: `Delete the format “${name}”?`, body: "Runs that used it keep what they were given.", ok: "Delete" })) return;
+    const r = await act(button, notice, () => ownFormats.remove(name));
+    if (r) relist(r.formats, "auto");
+  });
   const submit = $('button[type="submit"]', form);
   const start = async () => {
     const topic = form.topic.value.trim();
@@ -102,6 +151,7 @@ export async function render(el, _params, ctx) {
     if (overrides === null) { form.overrides.focus(); return; }
     const body = { topic, length };
     if (form.elements.namedItem("web").value === "free") body.web = "free";
+    if (typedFormat() !== "auto") body.format = typedFormat();
     if (form.depth.value) body.depth = form.depth.value;
     if (form.recency.value) body.recency = form.recency.value;
     if (profiles.length && form.profile.value !== engines.active_profile) body.engines_profile = form.profile.value;

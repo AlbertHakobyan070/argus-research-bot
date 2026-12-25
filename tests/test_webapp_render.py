@@ -283,6 +283,55 @@ def test_a_swipe_commits_only_when_long_and_flat_enough_and_never_past_the_ends(
     assert got == [1, 1, -1, -1, -1, -1, -1, -1]
 
 
+# --- the report format in the New research form and at the plan gate ---------
+
+FORMATS = [{"name": "auto", "label": "Auto", "format": "auto", "criteria": [], "sections": [], "block": None, "own": False, "shows": "a"},
+           {"name": "comparison", "label": "Comparison", "format": "comparison", "criteria": [], "sections": [], "block": "table",
+            "own": False, "shows": "a table"},
+           {"name": "howto", "label": "How-to", "format": "howto", "criteria": [], "sections": [], "block": None, "own": False,
+            "shows": "prose"},
+           {"name": "db-check", "label": "db-<check>", "format": "comparison", "criteria": ["latency", "cost"], "sections": [],
+            "block": "table", "own": True, "shows": "Comparison by latency, cost"}]
+
+
+def test_a_format_goes_out_by_its_name_until_its_parts_are_changed():
+    common = (server.STATIC_DIR / "views" / "common.js").as_uri()
+    got = _node("""
+        const m = await import(process.argv[1]);
+        const [auto, table, howto, own] = JSON.parse(process.argv[2]);
+        process.stdout.write(JSON.stringify([
+          m.formatChoice(auto, "", ""), m.formatChoice(own, "latency,  cost ,", " \\n"), m.formatChoice(own, "latency", ""),
+          m.formatChoice(howto, "", "Setup\\n\\n Use it "), m.formatOptions([auto, table, howto, own], "db-check")]));
+    """, common, json.dumps(FORMATS))
+    assert got[:4] == ["auto", "db-check", {"format": "comparison", "criteria": ["latency"], "sections": []},
+                       {"format": "howto", "criteria": [], "sections": ["Setup", "Use it"]}]
+    options = got[4]
+    assert [options.index(g) for g in ('value="auto"', "With a table or lists", 'value="comparison"', "Prose with sections",
+                                       'value="howto"', "Yours", 'value="db-check" selected')] == sorted(
+        options.index(g) for g in ('value="auto"', "With a table or lists", 'value="comparison"', "Prose with sections",
+                                   'value="howto"', "Yours", 'value="db-check" selected'))
+    assert "db-&lt;check&gt;" in options and options.count(" selected") == 1
+
+
+def test_the_plan_gate_shows_the_format_and_sends_only_a_changed_one():
+    plan = {"length": "short", "depth": "quick", "depth_auto": True, "profiles": ["p"], "profile": "p", "format": "auto",
+            "format_criteria": [], "format_sections": [], "format_label": "Auto", "format_planned": "Comparison (auto)",
+            "format_about": "Compares A, B by <x>"}
+    own = {**plan, "format": "comparison", "format_criteria": ["latency", "cost"], "format_label": "db-check"}
+    spelled = {**plan, "format": "howto", "format_sections": ["Setup"], "format_label": "How-to with its own sections"}
+    got = _node("""
+        const m = await import(process.argv[1]);
+        const [formats, plans] = JSON.parse(process.argv[2]);
+        const s = { presets: { presets: { quick: {} }, formats } };
+        process.stdout.write(JSON.stringify(plans.map((p) => m.formatRow(s, p))
+          .concat([m.changedFormat("auto", "auto"), m.changedFormat("howto", "auto"), m.changedFormat("", "")])));
+    """, RUN_JS.as_uri(), json.dumps([FORMATS, [plan, own, spelled]]))
+    assert "Comparison (auto) — Compares A, B by &lt;x&gt;" in got[0] and 'value="auto" selected' in got[0]
+    assert 'value="db-check" selected' in got[1] and 'data-was="db-check"' in got[1]
+    assert '<option value="" selected>How-to with its own sections</option>' in got[2] and got[2].count(" selected") == 1
+    assert got[3:] == [{}, {"format": "howto"}, {}]
+
+
 # --- the CSP backstop ------------------------------------------------------
 
 def _directives(csp: str) -> dict[str, list[str]]:

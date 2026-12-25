@@ -212,10 +212,13 @@ async def test_the_console_keeps_and_deletes_formats(client, engines):
     kept = await _json(await client.put("/api/formats/DB-Check", headers=auth(), json={
         "format": "comparison", "criteria": ["latency", "cost"], "sections": []}))
     mine = {"name": "db-check", "label": "db-check", "format": "comparison", "criteria": ["latency", "cost"], "sections": [],
-            "block": "table", "own": True}
+            "block": "table", "own": True, "shows": "Comparison by latency, cost"}
+    assert kept["name"] == "db-check"
     assert mine in kept["formats"] and mine in (await _json(await client.get("/api/config/presets", headers=auth())))["formats"]
     built_in = {f["name"]: f for f in kept["formats"] if not f["own"]}
     assert (built_in["tradeoffs"]["label"], built_in["tradeoffs"]["block"]) == ("Pros and cons", "sides")
+    assert built_in["tradeoffs"]["shows"] == "what speaks for and against each option"
+    assert built_in["howto"]["shows"].startswith("prose: Prerequisites · Step-by-step · ")
     assert [f["name"] for f in kept["formats"]][:2] == ["auto", "plain"]
     for name, body in (("comparison", {"format": "comparison", "criteria": ["a"]}), ("x", {"format": "howto"}), ("y1", {})):
         assert (await _json(await client.put(f"/api/formats/{name}", headers=auth(), json=body), 400))["error"]["code"] == "bad_request"

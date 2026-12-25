@@ -108,8 +108,9 @@ def after(choice: Choice, own: dict[str, Choice]) -> Choice:
 def listed(own: dict[str, Choice]) -> list[dict]:
     """Every format for the console: Auto and prose, those with a block of their own, the others, the user's."""
     def row(name: str, title: str, c: Choice, mine: bool) -> dict:
+        shows = describe(c) if mine else SHOWS.get(name) or f"prose: {' · '.join(t for t, _ in TEMPLATES[name]['sectioned'])}"
         return {"name": name, "label": title, "format": c.format, "criteria": list(c.criteria), "sections": list(c.sections),
-                "block": TEMPLATES.get(c.format, {}).get("block"), "own": mine}
+                "block": TEMPLATES.get(c.format, {}).get("block"), "own": mine, "shows": shows}
 
     rows = [row(name, title, Choice(name), False) for name, title in LABELS.items()]
     return [*rows[:2], *sorted(rows[2:], key=lambda r: r["block"] is None), *(row(n, n, c, True) for n, c in own.items())]

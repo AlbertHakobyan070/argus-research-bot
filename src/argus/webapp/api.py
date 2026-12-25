@@ -637,10 +637,10 @@ async def put_format(request: web.Request) -> web.Response:
     """Keep a report format of the user's own under the name in the path."""
     d, body = _deps(request), await _body(request)
     try:
-        await formats.keep(d.library, request.match_info["name"], formats.spelled_out(body))
+        name = await formats.keep(d.library, request.match_info["name"], formats.spelled_out(body))
     except ValueError as e:
         raise _bad(str(e)) from None
-    return _ok({"formats": formats.listed(await formats.kept(d.library))})
+    return _ok({"name": name, "formats": formats.listed(await formats.kept(d.library))})
 
 
 async def delete_format(request: web.Request) -> web.Response:
