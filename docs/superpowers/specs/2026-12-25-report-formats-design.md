@@ -68,6 +68,7 @@ One without evidence is left out, and the report names it; an Extend offers it t
 
 A later pass fills only what is empty, from evidence that is new. The writers see the block, with the rule not to
 repeat or contradict it; a table a writer makes on its own becomes list lines, whose sentences can be judged and cut.
+A copy of the whole block is left out of the text. A part of it stays: the writer may explain it or go on from there.
 A drawing it makes on its own, of characters or in a diagram language, is left out and noted: nothing stands behind its
 arrows.
 
