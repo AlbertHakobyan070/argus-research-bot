@@ -55,7 +55,8 @@ _VALUE_CHARS = {"table": 60, "scorecard": 90, "sides": 140}
 _SLACK = 1.5                        # small models miss the length they are told by a few characters: no reason to lose an entry
 _MAX_BULLETS = 2                    # sub-questions answered as a list: a report is prose
 _MAX_LINES, _MAX_SOURCES = 3, 2     # what an entry may rest on (the judge is shown three claims of a note)
-_PER_CELL, _PER_SIDE = 2, 5
+_PER_CELL = 2
+_PER_SIDE = {1: 5, 2: 4}            # points for and against, by the number of options; 3 of each for more: it is a glance
 _ENOUGH = 3                         # points on one side: a later pass adds to fewer
 _ALIKE = 0.85
 _SIDES = ("for", "against")
@@ -142,8 +143,8 @@ Return ONLY JSON:
 - "side": "for" for an advantage, "against" for a drawback, a cost, a risk or a
   limit. Look for drawbacks as hard as for advantages. A neutral fact belongs
   on neither side.
-- Up to {_PER_SIDE} entries for each side, the weightiest first. One point each, no
-  point twice.
+- The weightiest points first, for each side no more than the task allows. One
+  point each, no point twice.
 - "value": one sentence of at most {_VALUE_CHARS["sides"]} characters, with the condition it
   holds under if the lines name one.
 {_RULES}""",
@@ -153,6 +154,7 @@ _CITATION = re.compile(r"\s*\[\d+(?:\s*,\s*\d+)*\]")
 _EMPHASIS = re.compile(r"(\*\*|`)(.+?)\1")
 _LINK = re.compile(r"https?://|\bwww\.|</?[a-z]", re.I)
 _LETS_GO = re.compile(r"\b(?:remove|drop|delete|without|only|just|instead|rather than|replace|rename|leave out|omit|exclude|no)\b", re.I)
+_ADDS = re.compile(r"\b(?:add(?:ing|s|ed)?|includ(?:e|es|ing)|also|too|plus|another|others?|more|new|extra|missing|misses|needs?)\b", re.I)
 _NOTHING = re.compile(          # "not stated in the sources": no value, whatever line it cites
     r"(?:n/?a|unknown|unclear|unspecified|[-–—?]+|no (?:data|info(?:rmation)?|evidence|mention|details?)"
     r"|not (?:stated|specified|mentioned|given|reported|clear|found|known|disclosed|covered|discussed|applicable))"
@@ -224,11 +226,13 @@ def _same(a: str, b: str) -> bool:
 
 
 def _distinct(criteria: list[str]) -> list[str]:
-    """``criteria`` without one that says an earlier one in other words ("small-model accuracy", "accuracy of small models")."""
+    """``criteria`` without one that says an earlier one in other words ("small-model accuracy", "accuracy of small models")
+    or leaves its end out ("memory cost", "memory cost per parameter")."""
     out: list[tuple[str, set[str]]] = []
     for name in criteria:
         words = {_ENDING.sub("", w) for w in _words(name)}
-        if not any(len(words & seen) >= 0.6 * len(words | seen) for _, seen in out if words):
+        if not any(len(words & seen) >= 0.6 * len(words | seen) or f"{normalise(other)} ".startswith(f"{normalise(name)} ")
+                   for other, seen in out if words):
             out.append((name, words))
     return [name for name, _ in out]
 
@@ -246,7 +250,7 @@ def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[
     named = [names[0] for names in groups if namer(names)(asked) and not any(_same(names[0], o) for o in options)]
     if named:
         options = [*options, *named][:MAX_OPTIONS]
-    elif asked or not options or (block == "table" and len(options) < 2):
+    elif _ADDS.search(asked) or not options or (block == "table" and len(options) < 2):
         heads = {normalise(n) for n in (*options, *(names[0] for names in groups))}
         for name, *more in groups:
             mentions = namer([name, *(n for n in more if normalise(n) not in heads)])
@@ -269,12 +273,15 @@ def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[
 
 def _criteria(offered: list[str], brief: ResearchBrief, rc: run_config.RunConfig, asked: str) -> list[str]:
     """The user's own, else those of the plan and what the planner adds. After a Revise request the plan holds
-    what the report shows, and only a request that lets something go loses one the planner left out."""
+    what the report shows: only a request that lets something go loses one the planner left out, and only
+    one that adds something, or names it, gets a new one."""
     if rc.compose.criteria and not asked:
         return short_names(rc.compose.criteria)
     there = brief.criteria
     if offered and _LETS_GO.search(asked):
         there = [c for c in there if any(len(_distinct([o, c])) == 1 for o in offered)]
+    if asked and brief.criteria and not _ADDS.search(asked):
+        offered = [o for o in offered if _words(o) & _words(asked)]
     return _distinct(short_names([*there, *offered]))[:MAX_CRITERIA]
 
 
@@ -392,16 +399,20 @@ def _entry(raw: dict, content: dict, option: str, slots: list[str], lines: list[
              "reading": reading if content["block"] == "scorecard" and reading in _READINGS else "", "value": value,
              "evidence": [{k: ln[k] for k in ("source_id", "claim", "quote")} for ln in rests], "judged": None}
     limit, length = _VALUE_CHARS[content["block"]], len(mask(value)[0])
+    names = "|".join(map(re.escape, (option, *content["also"].get(option, []))))
     unstated = _unstated(value, " ".join([option, criterion, *(f"{ln['claim']} {ln['quote']}" for ln in rests)]))
     why = ("no value: leave out what the lines do not say" if not value or _NOTHING.fullmatch(value)
            else "names no evidence line of the list" if not rests
            else "holds a link or markup" if _LINK.search(value)
            else f"too long: {length} characters, at most {limit}" if length > _SLACK * limit
-           else f"{', '.join(unstated)} is in none of the lines it names" if unstated else "")
+           else f"{', '.join(unstated)} is in none of the lines it names" if unstated
+           # "AdamW generalizes better than Adam" speaks for AdamW
+           else f"compares something else with {option}: no point for it" if side == "for" and re.search(
+               rf"\b(?:than|beats?|outperform(?:s|ed|ing)?) (?:the |plain |standard )?(?:{names})(?!\w)", value, re.I) else "")
     return entry, why
 
 
-def _repeats(entry: dict, others: list[dict], block: str, differs: bool) -> bool:
+def _repeats(entry: dict, others: list[dict], block: str, differs: bool, room: int) -> bool:
     """``entry`` adds nothing to the ``others`` of its place: the same point again, or a second value
     of the source that gave the first. A cell takes a second one only where the sources differ (a
     table) or its reading is another (a scorecard)."""
@@ -415,10 +426,15 @@ def _repeats(entry: dict, others: list[dict], block: str, differs: bool) -> bool
         a, b = normalise(a), normalise(b)
         return a == b or SequenceMatcher(None, a, b, autojunk=False).ratio() >= _ALIKE
 
-    return len(others) >= (_PER_SIDE if block == "sides" else _PER_CELL) or any(
+    return len(others) >= room or any(
         normalise(entry["value"]) == normalise(o["value"])
         or (bool(key(entry) & key(o)) and alike(entry["value"], o["value"]) if block == "sides" else key(entry) <= key(o))
         for o in others)
+
+
+def _room(content: dict) -> int:
+    """The entries one place has room for."""
+    return _PER_SIDE.get(len(content["options"]), 3) if content["block"] == "sides" else _PER_CELL
 
 
 def _sentence(e: dict) -> str:
@@ -451,7 +467,7 @@ def _prompt(request: str, content: dict, option: str, slots: list[str], lines: l
     there = [f"- {_slot(e)}: {e['value']}" for e in content["entries"] if e["option"] == option and e["side"]]
     return "\n\n".join(x for x in [
         f"Question: {request}\nOption: {option}" + (f" (also called {', '.join(also)})" if also else ""),
-        "Sides: " + ", ".join(slots) if content["block"] == "sides"
+        f"Sides: {', '.join(slots)} (at most {_room(content)} points each)" if content["block"] == "sides"
         else "Criteria:\n" + "\n".join(f"{content['criteria'].index(c) + 1}. {c}" for c in slots),
         "Already listed, do not repeat:\n" + "\n".join(there) if there else "",
         "Evidence lines:\n" + "\n".join(f"[{k}] {clip(ln['claim'], _FILL_LINE)}" for k, ln in enumerate(lines, start=1)),
@@ -502,7 +518,7 @@ def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd
                 there = [e for e in (*content["entries"], *proposed) if e["option"] == option and _slot(e) == _slot(entry)]
                 if why:
                     rejected[option].append({**entry, "reason": why})
-                elif not _repeats(entry, there, block, str(raw.get("differs")).lower() == "true"):
+                elif not _repeats(entry, there, block, str(raw.get("differs")).lower() == "true", _room(content)):
                     proposed.append(entry)
         verdicts, jcalls, jerrors = _judge(proposed, state, rc, calls, rnd)
         calls += jcalls
@@ -550,7 +566,7 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
     before, asked = content, clip(content.pop("asked", ""), _ASKED_CHARS)
     if asked and lines:
         content, calls, errors = _plan(state, rc, brief, lines, rnd, asked)
-        if content["block"] == before.get("block"):
+        if content["block"] and content["block"] == before.get("block"):
             content["entries"] = _still(before["entries"], content, asked)
         content["asked"] = asked
     elif content and not asked and (content["block"] or content["format"] not in _BLOCKS):

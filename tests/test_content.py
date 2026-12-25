@@ -320,6 +320,23 @@ def test_a_criterion_in_other_words_is_no_second_one(monkeypatch):
     assert out["content"]["criteria"] == ["reasoning accuracy on small models", "read speed", "write speed", "license"]
 
 
+def test_a_shorter_name_of_a_criterion_is_no_second_one(monkeypatch):
+    offered = ["Memory cost", "Accuracy on small models", "Cost"]
+    out, _ = _run(monkeypatch, _state(brief={"criteria": ["Memory cost per parameter", "Accuracy"]}), plan={"criteria": offered},
+                  fill=lambda human: json.dumps({"entries": []}))
+    assert out["content"]["criteria"] == ["Memory cost per parameter", "Accuracy", "Accuracy on small models", "Cost"]
+
+
+@pytest.mark.parametrize("options,room", [(["Kafka"], 5), (["Kafka", "RabbitMQ"], 4), (["Kafka", "RabbitMQ", "NATS"], 3)])
+def test_the_more_options_the_fewer_points_each(monkeypatch, options, room):
+    """Five for and five against each of four options are no glance."""
+    points = [f"Kafka keeps its {w} messages in order" for w in ("small", "urgent", "compressed", "encrypted", "replicated", "archived")]
+    out, seen = _run(monkeypatch, _state([_note(k, p) for k, p in enumerate(points, start=1)],
+                                         brief={"archetype": "tradeoffs", "options": options}), plan={"format": "tradeoffs"},
+                     fill=lambda human: json.dumps({"entries": [{"side": "for", "value": p, "lines": [_line(human, p)]} for p in points]}))
+    assert f"at most {room} points each" in seen["fill"][0] and len(out["content"]["entries"]) == room
+
+
 def test_a_planner_that_fails_leaves_the_plan_made_before_the_research(monkeypatch):
     out, _ = _run(monkeypatch, _state(), plan="no JSON")
     assert len(out["content"]["entries"]) == 6
@@ -371,6 +388,25 @@ def test_pros_and_cons_have_a_side_and_no_point_twice(monkeypatch):
     assert _values(out) == {("microservices", "for"): "Each service is deployed on its own",
                             ("microservices", "against"): "Network calls fail and need retries"}
     assert "A drawback of microservices: Network calls fail" in seen["judge"][0]
+
+
+def test_a_point_for_an_option_does_not_say_that_another_is_better(monkeypatch):
+    """Seen in a real run: "AdamW generalizes better than Adam" as an advantage of Adam. The judge let it through."""
+    evidence = [_note(1, "AdamW generalizes better than Adam with L2", "Adam trains faster than SGD")]
+
+    def fill(human):
+        if "Option: Adam\n" not in human:
+            return json.dumps({"entries": [{"side": "for", "value": "Generalizes better than Adam with L2", "lines": [1]}]})
+        return json.dumps({"entries": [{"side": side, "value": value, "lines": [_line(human, value[:6])]} for side, value in [
+            ("for", "AdamW generalizes better than Adam with L2"), ("for", "AdamW outperforms plain Adam"),
+            ("for", "Adam trains faster than SGD"),
+            ("against", "AdamW generalizes better than Adam with L2")]]})
+    out, seen = _run(monkeypatch, _state(evidence, brief={"archetype": "tradeoffs", "options": ["Adam", "AdamW"], "criteria": []}),
+                     plan={"format": "tradeoffs"}, fill=fill)
+    assert [(e["option"], e["side"], e["value"]) for e in out["content"]["entries"]] == [
+        ("Adam", "for", "Adam trains faster than SGD"), ("Adam", "against", "AdamW generalizes better than Adam with L2"),
+        ("AdamW", "for", "Generalizes better than Adam with L2")]
+    assert any("compares something else with Adam" in h for h in seen["fill"]), "asked for once more, with the reason"
 
 
 def test_an_evaluation_has_a_reading(monkeypatch):
@@ -449,6 +485,14 @@ def test_a_revise_drops_only_what_its_words_let_go(monkeypatch, asked, left):
     before, out, _ = _revise(monkeypatch, asked, plan={"criteria": [LICENSE]})
     assert out["content"]["criteria"] == left
     assert out["content"]["entries"] == [e for e in before["entries"] if e["criterion"] in left]
+
+
+@pytest.mark.parametrize("asked", ["only Kafka and RabbitMQ in the table", "the throughput of Kafka in the table is wrong"])
+def test_a_revise_that_adds_nothing_gets_nothing_new(monkeypatch, asked):
+    before, out, _ = _revise(monkeypatch, asked, evidence=[*EVIDENCE, _note(4, "Pulsar is newer"), _note(5, "Pulsar is slower")],
+                             plan={"criteria": [ORDER, SPEED, LICENSE, "Community"],
+                                   "options": [{"name": "Kafka"}, {"name": "RabbitMQ"}, {"name": "Pulsar"}]})
+    assert (out["content"]["options"], out["content"]["criteria"]) == (["Kafka", "RabbitMQ"], [ORDER, SPEED, LICENSE])
 
 
 def test_a_value_the_reader_questions_is_looked_up_again(monkeypatch):
