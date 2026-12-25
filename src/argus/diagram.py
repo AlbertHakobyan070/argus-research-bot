@@ -47,9 +47,9 @@ def parse(code: str) -> tuple[list[str], list[Link]] | None:
     parts: list[str] = []
     links: list[Link] = []
     for line in rest:
-        if (m := re.fullmatch(r'\s*p(\d+)\["([^"]+)"\]\s*', line)) and int(m[1]) == len(parts) + 1 and not links:
+        if (m := re.fullmatch(r'\s*p(\d{1,2})\["([^"]+)"\]\s*', line)) and int(m[1]) == len(parts) + 1 and not links:
             parts.append(re.sub(r"#(\d{2,7});", lambda c: chr(int(c[1])) if int(c[1]) < 0x110000 else c[0], m[2]))
-        elif (m := re.fullmatch(r"\s*p(\d+) -->\|(\d+)\| p(\d+)\s*", line)) and int(m[2]) == len(links) + 1:
+        elif (m := re.fullmatch(r"\s*p(\d{1,2}) -->\|(\d{1,2})\| p(\d{1,2})\s*", line)) and int(m[2]) == len(links) + 1:
             links.append((int(m[1]) - 1, int(m[3]) - 1))
         else:
             return None
@@ -142,7 +142,7 @@ def _wrap(name: str, limit: float, measure: Callable[[str], float]) -> tuple[str
         rest = word.strip()
         lines += [""] * bool(lines[-1].strip())
         while measure(rest) > limit and len(rest) > 1:
-            cut = next((k for k in range(len(rest) - 1, 1, -1) if measure(rest[:k]) <= limit), 1)
+            cut = max(1, next(k for k in range(1, len(rest) + 1) if measure(rest[:k]) > limit) - 1)
             lines[-1], rest = rest[:cut], rest[cut:]
             lines.append("")
         lines[-1] = rest

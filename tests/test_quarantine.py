@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 from difflib import SequenceMatcher
+from time import perf_counter
 
 import pytest
 
@@ -30,6 +31,15 @@ def test_sentences_end_at_a_terminator_before_a_capital_a_digit_or_markup():
     md = "One is here. Two follows! 3 starts with a digit? **Bold** opens the next. last one"
     assert sentences(md) == ["One is here.", "Two follows!", "3 starts with a digit?",
                              "**Bold** opens the next. last one"]
+
+
+@pytest.mark.parametrize("sentence", ["The broker sends data, e.g. to the consumer.", "Yes."])
+def test_a_page_of_one_paragraph_is_split_in_a_moment(sentence):
+    """A diagram's sentences are looked for on whole pages."""
+    count = 60_000 // (len(sentence) + 1)
+    started = perf_counter()
+    assert len(sentences(" ".join([sentence] * count))) == count
+    assert perf_counter() - started < 1
 
 
 def test_trailing_citation_markers_stay_with_their_sentence():

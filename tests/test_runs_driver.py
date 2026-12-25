@@ -701,10 +701,10 @@ async def test_the_format_knob_goes_round_and_reaches_the_run(env):
     assert (payload["format"], payload["format_label"], payload["archetype"]) == ("auto", "Auto", "comparison")
     assert (payload["format_planned"], payload["format_about"]) == ("Comparison (auto)", "")      # what the console shows too
     seen = []
-    for _ in range(4):
+    for _ in range(5):
         await runs.set_plan_choice(run_id, "format", "next")
         seen.append((await runs.plan_payload(run_id))["format_label"])
-    assert seen == ["Comparison", "Pros and cons", "Evaluation", "db-check"]
+    assert seen == ["Comparison", "Pros and cons", "Evaluation", "System map", "db-check"]
     plan = await runs.plan_payload(run_id, service=True)                         # the name is the owner's
     assert (plan["format_label"], plan["format_planned"]) == ("Comparison by latency, cost",) * 2 and "db-check" not in str(plan)
     await runs.set_plan_choice(run_id, "length", "medium")                       # another knob leaves it alone

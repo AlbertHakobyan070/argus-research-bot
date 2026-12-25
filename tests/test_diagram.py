@@ -9,6 +9,7 @@ from __future__ import annotations
 import random
 import re
 from pathlib import Path
+from time import perf_counter
 from xml.etree import ElementTree
 
 import pypdf
@@ -65,6 +66,8 @@ def test_a_name_survives_the_markdown_and_cannot_break_it(name):
     'flowchart TD\n    p1["A"]\n    p2["B"]\n    p1 -->|1| p0',
     'flowchart TD\n    p1["A"]\n    p2["B"]\n    p1 -->|1| p1',
     'flowchart TD\n    p1["A"]\n    p2["B"]\n    p1 -->|1| p2\n    style p1 fill:#f00',
+    f'flowchart TD\n    p{"1" * 5000}["A"]',
+    f'flowchart TD\n    p1["A"]\n    p2["B"]\n    p1 -->|{"1" * 5000}| p2',
     _code([f"Part {k}" for k in range(diagram.MAX_PARTS + 1)], [(0, 1)]),
     _code(["A", "B"], [(0, 1)] * (diagram.MAX_LINKS + 1)),
 ])
@@ -162,6 +165,12 @@ def test_the_arrows_are_numbered_from_the_top_down():
     d = diagram.layout(parts, ordered, _width)
     gaps = [sum(b.y < a.badge[1] for b in d.boxes) for a in d.arrows]
     assert gaps == sorted(gaps) and len(set(gaps)) > 3
+
+
+def test_a_very_long_name_takes_no_time():
+    started = perf_counter()
+    assert "".join(re.findall(r">(x+)<", diagram.svg(["x" * 800, "B"], [(0, 1)]))) == "x" * 800
+    assert perf_counter() - started < 1
 
 
 def test_the_numbers_do_not_move_the_drawing():

@@ -61,6 +61,7 @@ _ITEM = re.compile(r"^(\s*(?:[-*+•]|\d+[.)])\s+)")
 _FIXED_LINE = re.compile(r"^\s*[|>]|^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$")      # tables, quotes, rules
 _END = re.compile(r"[.!?]+[\"'”’)\]]*(?:\s*\[\d{1,3}\])*")                    # terminator, closers, trailing [n]
 _ENDED = re.compile(_END.pattern + r"\s*$")
+_SPACE = re.compile(r"\s+")
 _DISPLAYED = re.compile(r"\s*\$\$.+\$\$\s*(?:\[\d{1,3}\]\s*)*")                 # a displayed formula's line
 _OPENERS = "\"'“‘([*_`"
 # ponytail: an English abbreviation list and single-letter initials guard the "."
@@ -94,8 +95,8 @@ class _Block:
     sentences: list[str] = field(default_factory=list)
 
 
-def _abbreviation(before: str) -> bool:
-    word = re.search(r"([A-Za-z][A-Za-z.]*)$", before)
+def _abbreviation(text: str, end: int) -> bool:
+    word = re.search(r"([A-Za-z][A-Za-z.]*)$", text[max(0, end - 20):end])          # longer than any abbreviation
     return word is not None and (len(word.group(1)) == 1 or word.group(1).lower() in _ABBREV)
 
 
@@ -106,16 +107,16 @@ def _split(text: str) -> list[str]:
     text, found = mask(text)
     out, start = [], 0
     for m in _END.finditer(text):
-        ws = re.match(r"\s+", text[m.end():])
-        if not ws or m.end() + ws.end() >= len(text):
+        ws = _SPACE.match(text, m.end())
+        if not ws or ws.end() >= len(text):
             continue
-        nxt = text[m.end() + ws.end()]
-        if not (nxt.isupper() or nxt.isdigit() or nxt in _OPENERS or PLACEHOLDER.match(text, m.end() + ws.end())):
+        nxt = text[ws.end()]
+        if not (nxt.isupper() or nxt.isdigit() or nxt in _OPENERS or PLACEHOLDER.match(text, ws.end())):
             continue
-        if m.group(0) == "." and _abbreviation(text[:m.start()]):
+        if m.group(0) == "." and _abbreviation(text, m.start()):
             continue
         out.append(text[start:m.end()].strip())
-        start = m.end() + ws.end()
+        start = ws.end()
     tail = text[start:].strip()
     return [unmask(s, found) for s in ([*out, tail] if tail else out)]
 
