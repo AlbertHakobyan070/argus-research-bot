@@ -65,6 +65,7 @@ from .jsonx import parse_json_obj
 from .outline import (OUTLINE_SYSTEM, _allocate, _ints, _keep_known, _merge_into, _merge_repeated,  # noqa: F401
                       _title_key, default_outline, outline_node, usable_notes)  # (re-export: moved to outline.py)
 from .research import _round
+from .samples import HEADING as CODE_HEADING
 from .state import OutlineSection, ResearchBrief
 from .synthesis_modes import get_mode
 
@@ -381,6 +382,9 @@ class _Ctx:
                       f"what it states"
                       + ("; what the revision notes ask of a table is done there, write none" if revision_notes else "")
                       + f"):\n{block}" if block else "")
+        if copied := (state.get("content") or {}).get("samples"):
+            self.shown += (f"\n\nSHOWN BELOW YOUR TEXT, under \"{CODE_HEADING}\" (write no code yourself, and never that the evidence "
+                           "shows none): " + "; ".join(f"{s['shows'] or 'code'} [{s['source_id']}]" for s in copied))
         self._forms = (state.get("content") or {}).get("forms") or {}
 
     def ask(self, k: int) -> str:

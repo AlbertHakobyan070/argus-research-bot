@@ -19,6 +19,7 @@ import re
 from itertools import zip_longest
 
 from .glance import HEADING
+from .samples import HEADING as CODE_HEADING
 
 CITE_RE = re.compile(r"\[(\d{1,3})\]")
 ANALYSIS_SECTION = "Analysis"
@@ -272,14 +273,15 @@ def tables_as_lists(md: str) -> str:
 
 def assemble_draft(*, tldr: str | None, sections: list[dict], analysis_md: str | None,
                    appendices: list[str] | None = None, fetched: list[dict], flat: bool,
-                   tldr_heading: str = "TL;DR", glance: str = "") -> str:
+                   tldr_heading: str = "TL;DR", glance: str = "", code: str = "") -> str:
     """``## <tldr_heading>`` → ``## At a glance`` (``glance``, drawn by
     ``glance.py``) → sections (flat: ``## Findings`` + body) →
-    ``## Analysis`` → appendices → ``## Sources``.
+    ``## Code samples`` (``code``, by ``samples.py``) → ``## Analysis`` →
+    appendices → ``## Sources``.
 
     Each appendix is a markdown block with its own heading. Blank ``tldr``,
-    ``glance``, ``analysis_md`` and appendices are omitted; Sources lists the
-    ids cited anywhere above it, appendices included.
+    ``glance``, ``code``, ``analysis_md`` and appendices are omitted; Sources
+    lists the ids cited anywhere above it, appendices included.
     """
     if flat:
         body = "## Findings\n\n" + "\n\n".join(s["md"] for s in sections)
@@ -287,6 +289,8 @@ def assemble_draft(*, tldr: str | None, sections: list[dict], analysis_md: str |
         body = "\n\n".join(f"## {s['title']}\n\n{s['md']}" for s in sections)
     if glance:
         body = f"## {HEADING}\n\n{glance}\n\n{body}"
+    if code:
+        body = f"{body}\n\n## {CODE_HEADING}\n\n{code}"
     if tldr and tldr.strip():
         body = f"## {tldr_heading}\n\n{tldr.strip()}\n\n{body}"
     if analysis_md and analysis_md.strip():

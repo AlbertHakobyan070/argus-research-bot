@@ -18,6 +18,9 @@ never the report. What the evidence says nothing about is listed in ``gaps``; in
 the first round, while a gap wave is left, research runs once more for these alone.
 A later pass (that one, a gap wave, Extend) fills only what is empty, from the
 notes that are new.
+
+Where the plan finds that the reader needs code, one more call names blocks of it
+on the pages read and the lines are copied from there (``samples.py``).
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
+from pathlib import Path
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
@@ -33,9 +37,9 @@ from langgraph.runtime import Runtime
 from .. import llm
 from ..engines.roles import DEGRADABLE_ROLES
 from ..formulas import clip, mask
-from . import run_config
+from . import run_config, samples
 from .archetypes import DEFAULT_ARCHETYPE, TEMPLATES
-from .brief import MAX_CRITERIA, MAX_OPTIONS, short_names
+from .brief import MAX_CRITERIA, MAX_OPTIONS, asked_block, asked_code, short_names
 from .calc import _matches, number_readings, stated_numbers
 from .glance import HEADING
 from .grounding import namer, normalise
@@ -78,7 +82,8 @@ Return ONLY JSON:
  "options": [{{"name": "<thing compared or judged>", "also": ["<other name of it in the evidence>"]}}],
  "criteria": ["<what the options are judged by>"],
  "steps": [<numbers of the sub-questions that ask for a procedure>],
- "bullets": [<numbers of at most {_MAX_BULLETS} whose answer is a list of parallel items>]}}
+ "bullets": [<numbers of at most {_MAX_BULLETS} whose answer is a list of parallel items>],
+ "code": false}}
 
 - format: what opens the report.
   "comparison": a table of two or more things measured by the same criteria;
@@ -94,6 +99,8 @@ Return ONLY JSON:
 - criteria: 3-{MAX_CRITERIA} names of at most four words, those of the plan first. The
   evidence must say something about each, for most of the options.
 - steps, bullets: the exceptions. Every other sub-question is answered in prose.
+- code: true only if the reader will write, call, configure or install something,
+  or asks to see code. Lines of it are then copied from the sources.
 """
 
 _RULES = """- Use only what the lines say about this option. A line about something else
@@ -348,7 +355,8 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
                       for form in ("steps", "bullets"))
     forms = {**{str(k): "bullets" for k in [k for k in bullets if k not in steps][:_MAX_BULLETS]}, **{str(k): "steps" for k in steps}}
     return {"format": fmt, "from": brief.archetype, "why": why, "block": block, "options": options, "also": also,
-            "criteria": criteria, "forms": forms, "entries": [], "rejected": [], "seen": 0}, calls, errors
+            "criteria": criteria, "forms": forms, "entries": [], "rejected": [], "seen": 0,
+            "code": raw.get("code") is True, "samples": []}, calls, errors
 
 
 # ---------------------------------------------------------------------------
@@ -548,6 +556,55 @@ def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd
 
 
 # ---------------------------------------------------------------------------
+# The code samples
+# ---------------------------------------------------------------------------
+
+def _samples(state, rc: run_config.RunConfig, sources: dict[int, str], shown: list[dict], request: str,
+             rnd: int) -> tuple[list[dict], list[dict], list[str]]:
+    """Code from the pages of ``sources`` (id → title), chosen by number and copied: ``(samples, model calls, notes)``.
+    What a sample shows is said only where the grounding judge finds it in the code itself."""
+    fetched, pages = state.get("fetched") or [], []
+    for i, title in sources.items():
+        path = fetched[i - 1].get("markdown_path")
+        if path and Path(path).is_file():
+            pages.append((i, title, Path(path).read_text(encoding="utf-8", errors="replace")))
+    blocks = samples.offer(request, pages)
+    found: list[dict] = []
+    calls: list[dict] = []
+    errors: list[str] = []
+    rejected: list[str] = []
+    for _ in range(_ROUNDS if blocks else 0):
+        try:
+            res = llm.complete(FILL, [SystemMessage(content=samples.SYSTEM),
+                                      HumanMessage(content=samples.prompt(request, blocks, shown, rejected))],
+                               engines=rc.engines, temperature=0.1, max_tokens=800, validate=samples.parse, item="code")
+        except llm.QuotaExhausted:
+            raise
+        except llm.EngineError as e:
+            calls += [a.model_dump() for a in e.attempts]
+            errors.append(f"[r{rnd}] skip: {FILL} code samples ({e})")
+            break
+        calls += [r.model_dump() for r in res.records]
+        for raw in res.parsed:
+            sample, why = samples.take(raw, blocks)
+            if why:
+                rejected.append(f"- block {raw.get('block')}, lines {raw.get('first')}-{raw.get('last')}: {why}")
+            elif len(found) < samples.MAX_SAMPLES and not any(set(sample["at"]) & set(s["at"]) or sample["code"] == s["code"]
+                                                              for s in found):
+                says = " ".join(_EMPHASIS.sub(r"\2", _CITATION.sub("", str(raw.get("shows") or ""))).split()).rstrip(" .;,:")
+                found.append({**sample, "shows": "" if _LINK.search(says) or len(says) > _SLACK * samples.SHOWS_CHARS else says})
+        if found or not rejected:
+            break
+    said = [s for s in found if s["shows"]]
+    verdicts, jcalls, jerrors = _judge([{"option": "The code", "criterion": "what its lines do", "side": "", "value": s["shows"],
+                                         "evidence": [{"source_id": s["source_id"], "claim": s["code"], "quote": ""}]}
+                                        for s in said], state, rc, calls, rnd)
+    for k, s in enumerate(said):
+        s["shows"] = s["shows"] if k in verdicts and verdicts[k] is None else ""
+    return [{k: s[k] for k in ("source_id", "language", "code", "shows")} for s in found], calls + jcalls, errors + jerrors
+
+
+# ---------------------------------------------------------------------------
 # The node
 # ---------------------------------------------------------------------------
 
@@ -569,33 +626,36 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
     content: ``revise_prep`` sent a request about it, which holds for this pass alone."""
     rc = run_config.require(state)
     brief = ResearchBrief.model_validate(state.get("brief") or {})
+    content = dict(state.get("content") or {})
+    before, asked = content, clip(content.pop("asked", ""), _ASKED_CHARS)
+    code = asked_code(asked)[0]
     shaped = rc.compose.format in TEMPLATES or brief.fixed
-    if rc.compose.format == "plain" or (rc.length == "tldr" and not shaped):
+    prose = rc.compose.format == "plain" or (rc.length == "tldr" and not shaped)     # code only where a Revise asked for it
+    if prose and not code and not content.get("samples"):
         return {"content": None}
     rnd = _round(state)
     if PLAN not in rc.engines.roles:              # a run whose engines snapshot predates the step
         return {"content": None, "errors": [f"[r{rnd}] format: skipped — this run's engines snapshot has no {PLAN} binding"]}
     lines = _lines(state, rc)
-    content = dict(state.get("content") or {})
-    before, asked = content, clip(content.pop("asked", ""), _ASKED_CHARS)
-    if asked and lines:
+    about = bool(asked) and not prose and (code is None or asked_block(asked, before.get("block")) is not None)
+    if about and lines:
         content, calls, errors = _plan(state, rc, brief, lines, rnd, asked)
         if content["block"] and content["block"] == before.get("block"):
             content["entries"] = _still(before["entries"], content, asked)
-        content["asked"] = asked
-    elif content and not asked and (content["block"] or content["format"] not in _BLOCKS):
+        content.update({k: before[k] for k in ("code", "samples") if k in before}, asked=asked)
+    elif content and not about and (prose or code is not None or content["block"] or content["format"] not in _BLOCKS):
         content = {**content, "entries": list(content["entries"]), "rejected": list(content["rejected"])}
         calls, errors = [], []
-    elif lines:                                   # the first pass, or one whose evidence was too thin for its block
+    elif lines and not prose and code is None:    # the first pass, or one whose evidence was too thin for its block
         content, calls, errors = _plan(state, rc, brief, lines, rnd)
     else:
         fmt = rc.compose.format if rc.compose.format in TEMPLATES else brief.archetype
         content = {"format": fmt, "from": brief.archetype, "why": "", "block": None, "options": [], "also": {}, "criteria": [],
-                   "forms": {}, "entries": [], "rejected": [], "seen": 0}
+                   "forms": {}, "entries": [], "rejected": [], "seen": 0, "code": False, "samples": []}
         calls, errors = [], ([f"[r{rnd}] format: {_BLOCKS[fmt]} → prose: no claim with a quote found in its source"]
-                             if fmt in _BLOCKS else [])
+                             if fmt in _BLOCKS and not prose and code is None else [])
     label = TEMPLATES[content["format"]]["label"]
-    if content["block"]:
+    if content["block"] and (about or not asked):
         _emit(runtime, {"format": label, "options": content["options"], "criteria": content["criteria"]})
         fresh = [ln for ln in lines if asked or ln["source_id"] > content["seen"]]
         if fresh:
@@ -605,16 +665,28 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
         if asked and all(content[k] == before.get(k) for k in ("block", "options", "criteria", "entries")):
             errors.append(f"[r{rnd}] format: your request changed nothing in the {content['block']} (Extend looks for more sources)")
     content.pop("asked", None)
+    there = content.get("samples") or []
+    content["code"] = code if code is not None else bool(content.get("code"))
+    content["samples"] = there if content["code"] else []
+    if content["code"] and (code or not there):
+        sources = {ln["source_id"]: ln["title"] for ln in lines if code or ln["source_id"] > content["seen"]}
+        request = (state.get("user_request") or "") + (f'\nThe reader asks: "{asked}"' if code else "")
+        found, more, notes = _samples(state, rc, sources, there, request, rnd)
+        content["samples"], calls, errors = found or there, calls + more, errors + notes
+    if code is not None and content["samples"] == there:
+        errors.append(f"[r{rnd}] format: " + ("no code sample that fits was found on the pages read (Extend looks for more sources)"
+                                              if code else "there was no code sample to remove"))
     content["gaps"] = _gaps(content) if content["block"] else []         # an Extend asks for them too
     again = (content["gaps"] and rnd == 1 and "searched" not in content
              and int(state.get("gap_waves") or 0) < rc.research.gap_waves_max)
     if again:
         content["searched"] = content["gaps"]
-    content["next"] = "compose" if asked else "research" if again else "outline"      # a Revise keeps its outline, all of it to be rewritten
+    content["next"] = ("research" if again else "outline" if not asked      # a Revise keeps its outline, and its text too
+                       else "report_builder" if state.get("compose_runs") else "compose")   # where revise_prep reset nothing
     content["seen"] = max((int(n["source_id"]) for n in state.get("evidence") or []), default=0)
     out = {"content": content, "model_calls": calls, "errors": errors, "messages": [{"role": "assistant", "content": (
         f"🧩 {label}: {len(content['entries'])} checked entries for {', '.join(content['options'])}." if content["block"]
-        else f"🧩 {label}: prose, no table.")}]}
+        else f"🧩 {label}: prose, no table.") + (f" Code samples from the sources: {len(content['samples'])}." if content["samples"] else "")}]}
     effective = {"archetype": content["format"], **({"options": content["options"], "criteria": content["criteria"]}
                                                      if content["block"] else {})}
     if any(getattr(brief, k) != v for k, v in effective.items()):

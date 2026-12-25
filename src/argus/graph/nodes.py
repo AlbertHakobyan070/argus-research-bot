@@ -22,10 +22,10 @@ from ..engines.registry import summarize_calls
 from ..formulas import autoformat
 from ..sources_block import sanitize_sources_block
 from ..tools import markdown_to_pdf
-from . import calc, precision, run_config
+from . import calc, precision, run_config, samples
 from .archetypes import TEMPLATES
 from .assemble import ANALYSIS_SECTION, assemble_draft
-from .brief import asked_block
+from .brief import asked_block, asked_code
 from .content import PLAN
 from .evidence_export import DEGRADATION_LINE, run_config_dump, write_evidence
 from .glance import draw, stands
@@ -123,10 +123,12 @@ def report_builder_node(state: ArgusState) -> dict:
        An entry of the "At a glance" block goes with the flagged finding it
        says the same as; then the block is drawn (``glance.draw``).
     2. The deterministic TL;DR over what was kept (``tldr_md``), then
-       ``assemble_draft``: TL;DR → At a glance → sections → Analysis
-       (dropped when the cuts left only its label) → appendices (cut,
-       unlocated, uncited specifics) → Sources over all of them. Without
-       sections (no usable evidence) the draft is the body.
+       ``assemble_draft``: TL;DR → At a glance → sections → Code samples
+       (``samples.draw``) → Analysis (dropped when the cuts left only its
+       label) → appendices (cut, unlocated, uncited specifics) → Sources
+       over all of them. Without sections (no usable evidence) the draft is
+       the body. Copied code is a mark until the text is finished: no pass
+       below may take ``data[1]`` for a citation or strip its addresses.
     3. Title block with the engines / recency / research lines; the
        grounding banner and the "⚠ Not fact-checked" (unjudged findings, and
        each section or the Analysis citing ``[n]`` with no finding) /
@@ -184,6 +186,9 @@ def report_builder_node(state: ArgusState) -> dict:
             new_errors.append(f"[r{rnd}] format: left out {gone} {'entry' if gone == 1 else 'entries'} whose claim was cut from the text")
     glance, notes = draw(content, keep=lambda e: e["status"] == "kept")
     new_errors += [f"[r{rnd}] format: {n}" for n in notes]
+    copied = (content or {}).get("samples") or []
+    marks = {f"COPIED-CODE-{k}": s["code"] for k, s in enumerate(copied)}
+    code = samples.draw([{**s, "code": mark} for s, mark in zip(copied, marks)])
 
     # 2. the TL;DR and the body
     tldr_md = None
@@ -222,7 +227,7 @@ def report_builder_node(state: ArgusState) -> dict:
             return assemble_draft(tldr=tldr_md, sections=kept_sections, analysis_md=analysis_md or None,
                                   appendices=appendices, fetched=fetched,
                                   flat=not (state.get("outline") or {}).get("sections"),
-                                  tldr_heading="Executive TL;DR" if rc.length == "lecture" else "TL;DR", glance=glance)
+                                  tldr_heading="Executive TL;DR" if rc.length == "lecture" else "TL;DR", glance=glance, code=code)
     else:
         def assembled(glance: str) -> str:
             return "\n\n".join(x for x in [(state.get("draft_md") or "# (empty draft)").rstrip(), *appendices] if x)
@@ -255,7 +260,10 @@ def report_builder_node(state: ArgusState) -> dict:
 
     def render() -> str:
         notes = render_degradation_notes([*(state.get("errors") or []), *new_errors], rnd)
-        return autoformat(text.rstrip() + ("\n\n" + notes if notes else "") + footer + appendix)
+        md = autoformat(text.rstrip() + ("\n\n" + notes if notes else "") + footer + appendix)
+        for mark, lines in marks.items():
+            md = md.replace(mark, lines)
+        return md
 
     # 4. the files
     md_text = render()
@@ -374,33 +382,40 @@ def revise_prep_node(state: ArgusState) -> dict:
     the bot appended before resuming; the writers read them newest first).
 
     A request that names the block under "At a glance" or its parts
-    (``brief.asked_block``) goes through the content step first: ``asked`` in
-    ``content`` holds it, and another format becomes the run's, as if chosen on
-    the plan card.
+    (``brief.asked_block``) or the code samples (``brief.asked_code``) goes
+    through the content step first: ``asked`` in ``content`` holds it, and
+    another format becomes the run's, as if chosen on the plan card. One about
+    the code alone resets nothing: the text stands, and with it its verdict.
     """
     rnd = int(state.get("revise_rounds") or 0) + 1
-    out = {
+    asked = {
         "revision_requested": False,
         "revise_rounds": rnd,
+        "messages": [{"role": "assistant",
+                      "content": f"🔁 Applying your revision (round {rnd})…"}],
+    }
+    out = {
+        **asked,
         "revision_rounds": 0,   # a fresh panel budget for the revision round
         "compose_runs": 0,      # per-round counter (spec §2.4)
         "panel_verdict": None,  # no stale targeted rewrite
-        "messages": [{"role": "assistant",
-                      "content": f"🔁 Applying your revision (round {rnd})…"}],
     }
     outline = state.get("outline") or {}
     if outline.get("sections"):
         out["outline"] = {**outline, "changed_sections": [s["title"] for s in outline["sections"]]}
     note = (state.get("revision_notes") or [""])[-1].removeprefix(REVISE_NOTE)
     content = state.get("content")
-    want = asked_block(note, (content or {}).get("block"))
-    if want is None:
+    want, (code, alone) = asked_block(note, (content or {}).get("block")), asked_code(note)
+    if want is None and code is None:
         return out
     rc = run_config.require(state)
     if want == "plain":
-        out["content"] = None
+        rest = {**content, "block": None, "entries": [], "rejected": [], "gaps": []}
+        out["content"] = {**rest, "asked": note} if code is not None else rest if content.get("samples") else None
     elif PLAN in rc.engines.roles:
         out["content"] = {**(content or {}), "asked": note}
+        if want is None and alone:
+            return {**asked, "content": out["content"]}
     else:                                           # a run whose engines snapshot predates the step
         out["errors"] = [f"[r{_round(state)}] format: skipped — this run's engines snapshot has no {PLAN} binding"]
         return out

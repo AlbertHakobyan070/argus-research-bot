@@ -12,7 +12,7 @@ import json
 import pytest
 
 from argus.graph.archetypes import TEMPLATES
-from argus.graph.brief import BRIEF_SYSTEM, _parse_brief, asked_block, asked_format, brief_node
+from argus.graph.brief import BRIEF_SYSTEM, _parse_brief, asked_block, asked_code, asked_format, brief_node
 from argus.graph.run_config import RunConfig
 
 from helpers import fake_engines_snapshot, fake_llm, make_run_config
@@ -117,6 +117,36 @@ def test_plain_words_in_the_request_name_the_format(request_, expected):
 ])
 def test_a_revise_request_changes_the_block_only_when_its_words_name_it(note, block, wanted):
     assert asked_block(note, block) == wanted
+
+
+@pytest.mark.parametrize("note,wanted,alone", [
+    ("add a code example", True, True),
+    ("Please add code samples.", True, True),
+    ("show me the code", True, True),
+    ("can you include a Python snippet for the lazy API?", True, True),
+    ("give me the install commands", True, True),
+    ("more code examples please", True, True),
+    ("remove the code", False, True),
+    ("no code, please", False, True),
+    ("drop the second code sample", True, True),                       # not all of it: chosen anew
+    # more than that: the writers read it too
+    ("add a code example and explain the lazy API", True, False),
+    ("Make it shorter. Add a code snippet.", True, False),
+    ("explain the results in more depth, without code", False, False),
+    ("the text never says how it scales; a code sample would help", True, False),
+    # no wish for code samples
+    ("add the install command to the table", None, False),
+    ("no code in the table", None, False),
+    ("compare the code quality of both", None, False),
+    ("add Claude Code to the table", None, False),
+    ("which no-code tools are there?", None, False),
+    ("add the open-source code license of each", None, False),
+    ("explain what the error code in the log means", None, False),
+    ("say more about VS Code and its extensions", None, False),
+    ("make it shorter", None, False),
+])
+def test_what_a_revise_request_wants_of_the_code_samples(note, wanted, alone):
+    assert asked_code(note) == (wanted, alone)
 
 
 # ---------------------------------------------------------------------------

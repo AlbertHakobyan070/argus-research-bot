@@ -238,6 +238,28 @@ def asked_block(note: str, block: str | None) -> str | None:
     return None
 
 
+_WORD = r"[\w.+#'-]+"
+_OF_BLOCK = r"(?! (?:to|in|into|of|from) (?:the|a|this|that|your) (?:table|scorecard|list|row|column))"
+_CODE = (r"\bcode[ -](?:samples?|examples?|snippets?|blocks?|listings?)\b|\b(?:example|sample) code\b|\bsnippets?\b"
+         r"|\b(?:show|give|see|add|include|want|need|provide|insert|put|remove|drop|delete|cut|omit|skip|no|without)"
+         rf"(?: {_WORD}){{0,3}}? (?<!claude )(?<!vs )(?:code|commands?)\b{_OF_BLOCK}"
+         r"(?=\s*(?:[.,;:!?)]|$|(?:please|too|also|and|for|to|that|of|in|with|from)\b))")      # not "code quality"
+_NO_CODE = (r"\b(?:(?<!is there )(?<!there is )(?<!there's )no|without|remove|drop|delete|cut|omit|skip|leave out|get rid of"
+            r"|do(?:n['’]?t| not) (?:want|need|show|include|add))"
+            rf"(?: (?!(?:first|second|last|one|other|but|and|only|just)\b){_WORD}){{0,3}}? (?:code|snippets?|commands?)\b{_OF_BLOCK}")
+_ORDER = (r"(?:(?:please|can you|could you|i(?:'d like| want| need)(?: to see)?),? )*"
+          r"(?:show|give|see|add|include|provide|insert|put|remove|drop|delete|cut|omit|skip|no|without|with|more|another|some|an?)\b"
+          r"(?:(?!\b(?:and|then|also|but|plus)\b)[^.,;:!?]){0,100}(?:,? (?:please|thanks|thank you))?[.!?]*")
+
+
+def asked_code(note: str) -> tuple[bool | None, bool]:
+    """What a Revise request wants of the code samples, by its words: ``(wanted, alone)`` — True: some, or others;
+    False: none; None: they name no code — and whether it is one short order that asks for nothing else."""
+    note = " ".join(note.split())
+    wanted = False if re.search(_NO_CODE, note, re.I) else True if re.search(_CODE, note, re.I) else None
+    return wanted, wanted is not None and re.fullmatch(_ORDER, note, re.I) is not None
+
+
 def short_names(raw, ok=lambda name: True) -> list[str]:
     """The strings of ``raw`` as short distinct names (compared the way the grounding check normalises them), those
     that are too long, empty or not ``ok`` left out. No "|": they become the heads of a table."""

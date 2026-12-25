@@ -822,11 +822,18 @@ def _render_pdf_reportlab(md_text: str, pdf_path: str, *, title: str) -> list[st
     def _code_card(text: str) -> list:
         """Fenced code block as a dark panel — Table-painted background
         (reliable) rather than Preformatted's own backColor (proved to
-        not paint reliably, leaving code nearly invisible pale-on-pale)."""
-        pre = Preformatted(text, codeblock)
-        tbl = Table([[pre]], colWidths=[content_width - 6])
+        not paint reliably, leaving code nearly invisible pale-on-pale).
+        A line too long for the panel is set smaller, down to 6.5 pt, then
+        wrapped."""
+        room = (content_width - 32) / 0.6                       # less the paddings; a letter of Courier is 0.6 em wide
+        size = max(6.5, min(codeblock.fontSize, room / max(1, *map(len, text.split("\n")))))
+        fits = ParagraphStyle("ArgusCodeFits", parent=codeblock, fontSize=size, leading=size * codeblock.leading / codeblock.fontSize)
+        pre = Preformatted(text, fits, maxLineLength=round(room / size), splitChars=" ,;", newLineChars="    ")
+        tbl = Table([[pre]], colWidths=[content_width - 6],
+                    splitInRow=least * (pre.wrap(content_width, 0)[1] > PAGE_H - 2 * MARGIN - 16)) # only where no page holds it
         tbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), CODE_DARK_BG),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("TOPPADDING", (0, 0), (-1, -1), 8),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
             ("LEFTPADDING", (0, 0), (-1, -1), 10),

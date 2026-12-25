@@ -141,7 +141,8 @@ def test_revise_loops_through_compose_with_notes(monkeypatch):
     assert int(snap.values.get("revise_rounds") or 0) == 1
 
 
-@pytest.mark.parametrize("asked,route", [("make it a table", ["content", "compose"]), ("add more detail", ["compose"])])
+@pytest.mark.parametrize("asked,route", [("make it a table", ["content", "compose"]), ("add more detail", ["compose"]),
+                                         ("add a code example", ["content"])])
 def test_a_revise_about_the_block_passes_the_content_step(monkeypatch, asked, route):
     """…and never the outline, which would take back that every section is rewritten."""
     synth_calls: list = []
@@ -151,7 +152,7 @@ def test_a_revise_about_the_block_passes_the_content_step(monkeypatch, asked, ro
     def content(s):
         passed.append("content")
         words = (s.get("content") or {}).get("asked")
-        return {"content": {"block": None, "next": "compose" if words else "outline"}}
+        return {"content": {"block": None, "next": "outline" if not words else "report_builder" if "code" in words else "compose"}}
 
     monkeypatch.setattr(graph_mod, "content_node", content)
     monkeypatch.setattr(graph_mod, "outline_node", lambda s: passed.append("outline") or {"outline": {"sections": []}})
@@ -190,6 +191,21 @@ def test_a_revise_of_the_block_there_is_leaves_the_format():
     assert out["content"] == {**_TABLE, "asked": "add a column for the license"} and "run_config" not in out
     out, _ = _prepared("make it shorter", content=_TABLE)
     assert "content" not in out and "run_config" not in out
+
+
+def test_a_revise_for_code_alone_keeps_the_text_and_its_verdict():
+    """Nothing is written anew, so nothing may be passed anew: without the verdict what was cut would be back."""
+    out, _ = _prepared("add a code example", content=_TABLE)
+    assert out["content"]["asked"] == "add a code example" and not {"panel_verdict", "compose_runs", "outline", "run_config"} & set(out)
+    out, _ = _prepared("add a code example and more detail", content=_TABLE)
+    assert out["content"]["asked"] and out["panel_verdict"] is None and out["compose_runs"] == 0
+
+
+def test_the_code_stays_when_the_table_goes():
+    code = {"source_id": 1, "language": "", "code": "x", "shows": ""}
+    out, compose = _prepared("no table, please", content={**_TABLE, "rejected": [], "gaps": ["x"], "code": True, "samples": [code]})
+    assert compose["format"] == "plain" and out["content"]["block"] is None and out["content"]["samples"] == [code]
+    assert nodes_mod.route_after_revise_prep(out) == "compose"
 
 
 def test_a_run_from_before_the_formats_says_that_it_cannot_make_a_table():

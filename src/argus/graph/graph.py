@@ -51,6 +51,7 @@ deliver
   ├── extend ─► extend_prep ─► research (never re-hits the plan gate)
   └── revise ─► revise_prep ─► compose (same evidence + user notes)
                        └─────► content ─► compose (notes about the table)
+                                     └──► report_builder (a code sample alone)
 
 
 Quick Path
@@ -113,7 +114,7 @@ def build_graph(*, checkpointer=None) -> CompiledStateGraph:
     g.add_edge("scout", "research")
     g.add_edge("research", "content")
     g.add_conditional_edges("content", route_after_content,
-                            {"research": "research", "outline": "outline", "compose": "compose"})
+                            {"research": "research", "outline": "outline", "compose": "compose", "report_builder": "report_builder"})
     g.add_edge("outline", "compose")
     g.add_edge("compose", "analyst")
     g.add_edge("analyst", "panel")
@@ -126,7 +127,8 @@ def build_graph(*, checkpointer=None) -> CompiledStateGraph:
     # After the report-preview gate: finish, extend (more sources →
     # rejoin at research; never re-triggers the plan gate), or revise
     # (same evidence + user notes → rejoin at compose, a request about
-    # the table by way of content).
+    # the table or the code by way of content; code alone needs no text
+    # written anew and goes straight to the report).
     g.add_conditional_edges(
         "deliver",
         route_after_deliver,
