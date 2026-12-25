@@ -215,7 +215,7 @@ def fits(doc: str) -> bool:
 
 
 _DRAWN = re.compile(r'<pre><code class="language-mermaid">(.+?)</code></pre>', re.S)
-_ELSEWHERE = "<p><em>The drawing of it is in report.pdf and in the console.</em></p>"        # no message can hold one
+_ELSEWHERE = "<p><em>It is drawn in the console, and in report.pdf if there is one.</em></p>"        # no message can hold a drawing
 
 
 def md_to_rich_html(md: str) -> str:
