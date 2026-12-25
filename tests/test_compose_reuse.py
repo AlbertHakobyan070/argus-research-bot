@@ -762,10 +762,12 @@ def test_a_text_that_goes_round_in_circles_says_each_thing_once(monkeypatch, loo
     assert [md.count(s) for s in said] == [1, 1, 1] and len(md) < len(loop(said)) + 10
 
 
-def test_what_a_text_may_say_twice_stays(monkeypatch):
-    whole = (f"{_sentence(1)} It holds. {_sentence(2)} It holds.\n\n```python\nprint('the same line')\nprint('the same line')\n"
-             "```\n\n### SQLite\n\n- Speed: 10 ms [1]\n- Cost: not stated in the evidence that was found\n\n"
-             "### PostgreSQL\n\n- Speed: 20 ms [2]\n- Cost: not stated in the evidence that was found")
+@pytest.mark.parametrize("whole", [
+    f"{_sentence(1)} It holds. {_sentence(2)} It holds.\n\n```python\nprint('the same line')\nprint('the same line')\n"
+    "```\n\n### SQLite\n\n- Speed: 10 ms [1]\n- Cost: not stated in the evidence that was found\n\n"
+    "### PostgreSQL\n\n- Speed: 20 ms [2]\n- Cost: not stated in the evidence that was found",
+    "### SQLite\n\n- It has transactions [1].\n\n### PostgreSQL\n\n- It has transactions [1]."])     # the same of two things
+def test_what_a_text_may_say_twice_stays(monkeypatch, whole):
     _llm(monkeypatch, write={"A": whole})
     assert next(s for s in compose_node(_state())["sections"] if s["title"] == "A")["md"] == whole
 

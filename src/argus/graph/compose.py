@@ -429,7 +429,10 @@ def _body(reply: str, title: str = "", above: str = "") -> tuple[str, list[int]]
         strip_duplicate_heading(strip_drawings(strip_fences(reply)), title)))))
     if above:
         md = _uncopied(md, _body(above)[0])                     # its tables are lists by now, as the copy's are
-    said = quarantine.sentences(md := md.strip())
+    head, said = "", []                                         # the sentences, each with the heading it stands under
+    for b in quarantine._blocks(md := md.strip()):
+        head = b.lines[0] if b.kind == "heading" else head
+        said += [(head, s) for s in b.sentences]
     if 2 * len(set(said)) <= len(said):                         # at least half of it is there a second time
         md = quarantine.cut(md, [i for i, s in enumerate(said) if s in said[:i]])
     return md, defs
