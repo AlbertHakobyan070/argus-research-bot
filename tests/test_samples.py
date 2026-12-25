@@ -7,6 +7,7 @@ Run with:
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -132,6 +133,19 @@ def test_the_words_that_lead_into_a_block_are_the_pages():
     assert _found(f"Example: q = {code}\nq.show()") == [("", f"q = {code}\nq.show()")]
     typed = "Vector: TypeAlias = list[float]\nx: Vector = [1.0]"
     assert _found(typed) == [("", typed)], "a name with its type"
+
+
+def test_a_tab_stays_a_tab():
+    """A Makefile's recipe line has to begin with one."""
+    assert _found("```make\n\tall: x.c\n\t\tcc -o x x.c\n```") == [("make", "all: x.c\n\tcc -o x x.c")]
+    assert _found("Build it like this.\nfunc main() {\n\tx := f(1)\n\tg(x)\n}\nThen run it.") == [
+        ("", "func main() {\n\tx := f(1)\n\tg(x)\n}")]
+
+
+def test_a_line_that_begins_like_a_fence_does_not_end_the_block():
+    """Else the real end would open one, and the page's words after it would be code."""
+    page = "~~~python\nx = 1\n~~~ (no end)\ny = 2\n~~~\n\nWords of the page.\n\n```python\nz = 3\n```"
+    assert _found(page) == [("python", "x = 1\n~~~ (no end)\ny = 2"), ("python", "z = 3")]
 
 
 def test_a_block_the_report_cannot_show_is_left_out():
@@ -268,6 +282,19 @@ def test_a_page_that_is_gone_has_no_code(monkeypatch, tmp_path):
     (tmp_path / "p1.md").unlink()
     out, seen = _run(monkeypatch, state, chosen=[{"block": 2, "shows": "Uses Lion"}])
     assert out["content"]["samples"][0]["source_id"] == 2 and "Lazy API" not in seen["choose"][0]
+
+
+def test_a_page_that_cannot_be_read_costs_its_code_alone(monkeypatch, tmp_path):
+    state, read = _state(tmp_path, ("Locked", BARE), ("Lazy API", BARE)), Path.read_text
+
+    def denied(self, *args, **kw):
+        if self.name == "p1.md":
+            raise PermissionError(13, "Permission denied")
+        return read(self, *args, **kw)
+    monkeypatch.setattr(Path, "read_text", denied)
+    out, _ = _run(monkeypatch, state, chosen=[{"block": 1, "language": "python", "shows": "Groups a CSV by species"}])
+    assert [s["source_id"] for s in out["content"]["samples"]] == [2]
+    assert out["errors"] == ["[r1] format: no code from source 1: its saved page could not be read (Permission denied)"]
 
 
 def test_a_later_pass_looks_only_at_the_new_pages(monkeypatch, tmp_path):
@@ -415,6 +442,13 @@ def test_the_code_stands_in_the_report_letter_by_letter(monkeypatch, tmp_path):
     assert evidence["content"]["samples"][0]["code"] == code and out["content"]["samples"][0]["code"] == code
     html = report_html(md)
     assert '<pre><code class="language-python">x = data[1]  # not a citation\n' in html and "$5 and $x$" in html
+
+
+def test_code_that_names_the_reports_own_marks_is_left_alone(monkeypatch, tmp_path):
+    first, second = 'print("COPIED-CODE-1")', "COPIED-CODE-0 = 2"
+    _, md, *_ = _built(monkeypatch, tmp_path, {"source_id": 1, "language": "python", "code": first, "shows": ""},
+                       {"source_id": 2, "language": "", "code": second, "shows": ""})
+    assert f"```python\n{first}\n```" in md and f"```\n{second}\n```" in md
 
 
 @pytest.mark.parametrize("length,lines", [(60, 1), (110, 1), (190, 2)])

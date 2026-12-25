@@ -6,6 +6,7 @@ Run with:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -13,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from argus import report_formats as formats
-from argus.bot import research
+from argus.bot import common, research
 from argus.graph.archetypes import MAX_CRITERIA, TEMPLATES
 from argus.graph.brief import brief_node
 from argus.graph.outline import OUTLINE_SYSTEM, outline_node
@@ -207,6 +208,29 @@ async def test_a_kept_format_that_no_longer_fits_is_left_out(tmp_path):
         await lib.close()
 
 
+async def test_a_list_too_long_for_one_message_comes_in_several(tmp_path, allowed):
+    lib, update = await _lib(tmp_path), _update()
+    try:
+        for k in range(formats.MAX_KEPT):
+            await formats.keep(lib, f"mine-{k}", formats.Choice("howto", (), tuple(f"{k}.{n} " + "t" * 70 for n in range(8))))
+        await research.formats_cmd(update, _ctx(lib, []))
+        said = [call.args[0] for call in update.message.reply_text.await_args_list]
+        assert len(said) > 1 and all(common._tg_len(text) <= common.TG_LIMIT for text in said)
+        assert "\n".join(said) == research._overview(await formats.kept(lib)), "nothing left out, no line in two"
+    finally:
+        await lib.close()
+
+
+async def test_formats_saved_and_deleted_at_once_do_not_undo_each_other(tmp_path):
+    lib = await _lib(tmp_path)
+    try:
+        await formats.keep(lib, "old", CHECK)
+        await asyncio.gather(formats.keep(lib, "one", CHECK), formats.drop(lib, "old"), formats.keep(lib, "two", REVIEW))
+        assert await formats.kept(lib) == {"one": CHECK, "two": REVIEW}
+    finally:
+        await lib.close()
+
+
 # ---------------------------------------------------------------------------
 # What a run makes of the choice
 # ---------------------------------------------------------------------------
@@ -217,7 +241,8 @@ def test_the_run_config_checks_criteria_and_sections():
                                                                             ["What it is", "Risks"])
     assert formats.Choice.of(rc) == REVIEW and formats.Choice().overrides() == {}
     for bad in ({"compose.criteria": ["x"] * (MAX_CRITERIA + 1)}, {"compose.criteria": [""]}, {"compose.sections": ["y" * 200]},
-                {"compose.sections": ["Risks", "ANALYSIS"]}):
+                {"compose.sections": ["Risks", "ANALYSIS"]},
+                {"compose.criteria": ["latency, p99"]}):        # every form that shows them splits them at commas
         with pytest.raises(ValueError):
             RunConfig.from_preset(length="medium", engines=fake_engines_snapshot(), origin="telegram", overrides=bad)
     with pytest.raises(ValueError, match="criteria belong to a table or a scorecard"):
@@ -287,6 +312,13 @@ def test_without_a_plan_the_questions_are_dealt_out_to_the_users_sections(monkey
     out = _outline()
     assert out["errors"][0].startswith("[r1] degrade: outline.plan")
     assert [(s["title"], s["sub_qs"]) for s in out["outline"]["sections"]] == [("What it is", [0, 2]), ("Risks", [1])]
+
+
+def test_a_plan_with_none_of_the_users_titles_is_no_plan(monkeypatch):
+    fake_llm(monkeypatch, lambda system, human: _planned(Overview=[1, 2, 3, 4, 5, 6]))
+    out = _outline()
+    assert [(s["title"], s["sub_qs"]) for s in out["outline"]["sections"]] == [("What it is", [0, 2]), ("Risks", [1])]
+    assert all(s["note_ids"] for s in out["outline"]["sections"])
 
 
 def test_an_extension_opens_no_section_beside_the_users(monkeypatch):

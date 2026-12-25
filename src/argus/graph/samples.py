@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from itertools import starmap
+from os.path import commonprefix
 
 from .jsonx import parse_json_obj
 
@@ -76,6 +77,7 @@ Return ONLY JSON:
 # ---------------------------------------------------------------------------
 
 def _indent(line: str) -> int:
+    line = line.expandtabs(4)
     return len(line) - len(line.lstrip())
 
 
@@ -85,7 +87,7 @@ def _tidy(lines: list[str]) -> list[str]:
         lines = lines[1:]
     while lines and not lines[-1].strip():
         lines = lines[:-1]
-    shared = min((_indent(ln) for ln in lines if ln.strip()), default=0)
+    shared = len(commonprefix([ln[:len(ln) - len(ln.lstrip())] for ln in lines if ln.strip()]))      # tabs or spaces
     return [ln[shared:].rstrip() for ln in lines]
 
 
@@ -108,7 +110,8 @@ def _fenced(lines: list[str]) -> list[tuple[str, list[str]]]:
         if not opening:
             continue
         start = k
-        while k < len(lines) and not ((m := _FENCE.match(lines[k])) and not m[2] and m[1].startswith(opening[1])):
+        while k < len(lines) and not ((m := _FENCE.match(lines[k])) and m[1].startswith(opening[1])
+                                      and not lines[k][m.end(1):].strip()):
             k += 1
         out.append((re.sub(r"^(?:i?python3?|pycon|py3?)$", "python", opening[2].lower()), lines[start:k]))
         k += 1
@@ -153,7 +156,7 @@ def _bare(lines: list[str]) -> list[tuple[str, list[str]]]:
             start -= 1
         while k < len(lines) and k - end <= _BETWEEN and (k == first or not led[k]):
             ln = lines[k]
-            if code[k] or (ln.startswith("  ") and ln.strip() and not _LIST.match(ln) and not _PROSE.match(ln)
+            if code[k] or (_indent(ln) >= 2 and ln.strip() and not _LIST.match(ln) and not _PROSE.match(ln)
                            and not _label(ln, lines[start:k])):
                 end = k
             elif ln.strip() and not _COMMENT.match(ln):
@@ -168,7 +171,7 @@ def _bare(lines: list[str]) -> list[tuple[str, list[str]]]:
 def find(text: str) -> list[tuple[str, list[str]]]:
     """The blocks of code in a page's saved text as ``(language or "", lines)``: its fenced ones, or
     where the page has lost its fences the lines that are code by their form."""
-    lines = text.expandtabs(4).split("\n")
+    lines = text.split("\n")
     blocks = starmap(_typed, _fenced(lines) if any(map(_FENCE.match, lines)) else _bare(lines))
     return [(language, tidy) for language, block in blocks if (tidy := _tidy(block)) and _prints(tidy)]
 

@@ -17,7 +17,7 @@ One node run is one *pass*, chosen from the state:
           ``gap_waves += 1``, clears ``coverage_gaps``; refused at
           ``gap_waves_max``;
 - cells   (the content step found places of its table empty) — ONE gap wave
-          for these alone, at most two fetches each; ``gap_waves += 1``;
+          for these alone, twice as many fetches as places; ``gap_waves += 1``;
 - extend  (a user Extend; ``extend_prep`` only bumped its counters) — one
           fresh allowance (``fetch_per_wave`` fetches, ``max_searches //
           waves`` Exa searches), widened queries

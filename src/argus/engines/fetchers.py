@@ -555,7 +555,7 @@ def _with_latex(html: bytes):
     return tree
 
 
-_BEGIN, _END, _LINE_END, _SPACE = _CODE_SIGNS = "␂␃␊␠"             # printable, or the extraction drops them; ␤ is its own
+_BEGIN, _END, _LINE_END, _SPACE, _TAB = _CODE_SIGNS = "␂␃␊␠␉"       # printable, or the extraction drops them; ␤ is its own
 _LANGUAGE = re.compile(r"\b(?:(?:language|lang|highlight-source)-([\w+#]+)|highlight-([\w+#]+) notranslate)")
 _NUMBERED = re.compile(r"line-?_?n(?:o|um)|gutter", re.I)
 
@@ -569,13 +569,13 @@ def _code_of(pre) -> str:
     for el in pre.iter("br", "div", "p", "li", "tr"):
         if el.tag == "br" or not (el.text_content().endswith("\n") or (el.tail or "").startswith("\n")):
             el.tail = "\n" + (el.tail or "")
-    lines = re.sub(r"\r\n?", "\n", pre.text_content()).expandtabs(4).split("\n")
+    lines = re.sub(r"\r\n?", "\n", pre.text_content()).split("\n")
     return "\n".join(ln.rstrip() for ln in lines).strip("\n")
 
 
 def _with_code(page) -> tuple[object, bool]:
-    """``page`` (bytes or tree) with each ``<pre>`` as a paragraph of one line, signs for its line ends and
-    spaces, and whether it has any: the extraction runs one in a list together with the words around it, and
+    """``page`` (bytes or tree) with each ``<pre>`` as a paragraph of one line, signs for its line ends, tabs
+    and spaces, and whether it has any: the extraction runs one in a list together with the words around it, and
     every example of a Sphinx reference is in one. One in a table's cell stays, and so does a page that
     writes such signs itself."""
     tree = page
@@ -587,7 +587,9 @@ def _with_code(page) -> tuple[object, bool]:
         pres = table.findall(".//pre")
         if len(pres) == 2 and re.fullmatch(r"[\d\s]+", pres[0].text_content()):          # line numbers beside the code
             table.addprevious(pres[1])
-            table.drop_tree()
+            pres[0].drop_tree()
+            if not table.text_content().strip():                                         # it may have a caption
+                table.drop_tree()
     for pre in list(tree.iter("pre")):
         if any(a.tag in ("td", "th") for a in pre.iterancestors()) or not (code := _code_of(pre)):
             continue
@@ -596,7 +598,7 @@ def _with_code(page) -> tuple[object, bool]:
         language = (said[1] or said[2]).lower() if said else ""
         paragraph = pre.makeelement("p")
         paragraph.text = "".join([_BEGIN, "" if language in ("default", "none", "fallback") else language, _LINE_END,
-                                  re.sub(r"[^\S\n]", _SPACE, code).replace("\n", _LINE_END), _END])
+                                  re.sub(r"[^\S\n]", _SPACE, code.replace("\t", _TAB)).replace("\n", _LINE_END), _END])
         paragraph.tail = pre.tail
         pre.getparent().replace(pre, paragraph)
     return tree, True
@@ -605,7 +607,7 @@ def _with_code(page) -> tuple[object, bool]:
 def _code_back(text: str) -> str:
     """The blocks ``_with_code`` put on one line, fenced and on lines of their own again."""
     def plain(coded: str) -> str:
-        return coded.replace(_LINE_END, "\n").replace(_SPACE, " ")
+        return coded.replace(_LINE_END, "\n").replace(_SPACE, " ").replace(_TAB, "\t")
 
     def block(m: re.Match) -> str:
         code = plain(m[2])

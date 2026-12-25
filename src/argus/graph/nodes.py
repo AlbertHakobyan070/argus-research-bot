@@ -178,10 +178,12 @@ def report_builder_node(state: ArgusState) -> dict:
     appendices = [quarantine.render_cut_appendix(cut_rows), quarantine.render_unlocated_appendix(unlocated)]
     content = state.get("content")
     if content:
+        # the rejected claims and their near-duplicates; one cut only because it shares a sentence with them was supported
         rejected = [f for f in findings if f.get("id") in flagged]
+        rejected += [f for f in findings if f.get("id") not in flagged and quarantine.twin(f, rejected, named)]
         content = {**content, "entries": [{**e, "status": "cut" if any(
-            quarantine.twins(x["claim"], f.get("claim") or "", [x["source_id"]], f.get("source_ids") or (), named)
-            for x in e["evidence"] for f in rejected) else "kept"} for e in content["entries"]]}
+            quarantine.twin({"claim": x["claim"], "source_ids": [x["source_id"]]}, rejected, named)
+            for x in e["evidence"]) else "kept"} for e in content["entries"]]}
         if gone := sum(e["status"] == "cut" for e in content["entries"]):
             new_errors.append(f"[r{rnd}] format: left out {gone} {'entry' if gone == 1 else 'entries'} whose claim was cut from the text")
     glance, notes = draw(content, keep=lambda e: e["status"] == "kept")
@@ -261,9 +263,7 @@ def report_builder_node(state: ArgusState) -> dict:
     def render() -> str:
         notes = render_degradation_notes([*(state.get("errors") or []), *new_errors], rnd)
         md = autoformat(text.rstrip() + ("\n\n" + notes if notes else "") + footer + appendix)
-        for mark, lines in marks.items():
-            md = md.replace(mark, lines)
-        return md
+        return re.sub(r"(?m)^(```.*\n)(COPIED-CODE-\d)$", lambda m: m[1] + marks.get(m[2], m[2]), md)
 
     # 4. the files
     md_text = render()

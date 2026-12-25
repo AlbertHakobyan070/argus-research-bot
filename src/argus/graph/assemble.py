@@ -244,7 +244,7 @@ def tables_as_lists(md: str) -> str:
     """Each markdown table outside code as a list, one item per row: "- **first cell**: Head:
     cell; …", empty cells left out. A row is no sentence: the judge could reject what it says
     and nothing could cut it (``quarantine.sentences``); an item can be cut. The report's own
-    table is drawn from checked entries (``glance.py``)."""
+    table is drawn from checked entries (``glance.py``). What the first head cites, every row does."""
     lines = md.split("\n")
     code = _code_lines(lines)
     out: list[str] = []
@@ -257,11 +257,14 @@ def tables_as_lists(md: str) -> str:
             k += 1
             continue
         heads, items, k = _row(head), [], k + 2
-        while k < len(lines) and lines[k].strip() and "|" in lines[k]:
+        sources = [m.group(0) for m in CITE_RE.finditer(heads[0])]
+        while k < len(lines) and not code[k] and lines[k].strip() and "|" in lines[k]:
             label, *cells = _row(lines[k])
             said = "; ".join(f"{h}: {c}" if h else c for h, c in zip_longest(heads[1:], cells, fillvalue="") if c not in ("", "-", "–", "—"))
             label = label.strip("*_ ")
-            items.append("- " + ": ".join(x for x in (label and f"**{label}**", said) if x))
+            item = "- " + ": ".join(x for x in (label and f"**{label}**", said) if x)
+            unsaid = "".join(s for s in sources if s not in item)
+            items.append(f"{item} {unsaid}" if unsaid else item)
             k += 1
         if out and out[-1].strip():
             out.append("")

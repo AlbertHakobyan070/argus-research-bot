@@ -5,6 +5,8 @@ A format of one's own is a built-in one with criteria, sections or both, kept un
 ``compose.criteria``, ``compose.sections``), never the name: changing or deleting a format touches no run."""
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import logging
 import re
 from dataclasses import dataclass
@@ -16,6 +18,7 @@ logger = logging.getLogger("argus.formats")
 
 SETTING = "formats"             # {name: {"format": ..., "criteria": [...], "sections": [...]}}
 MAX_KEPT = 20
+_CHANGE = asyncio.Lock()        # each change reads all of them and writes them back
 _NAME = re.compile(r"[a-z0-9][a-z0-9-]{1,23}")
 LABELS = {"auto": "Auto", "plain": "Prose only", **{name: t["label"] for name, t in TEMPLATES.items()}}
 SHOWS = {"auto": "Argus reads the question and the evidence and decides", "plain": "no table, no lists of its own",
@@ -133,24 +136,27 @@ async def kept(lib) -> dict[str, Choice]:
 
 async def keep(lib, name: str, choice: Choice) -> str:
     """Store ``choice`` under ``name`` (a format of that name is replaced) → the name as stored."""
-    key, stored = _key(name), await lib.get_json(SETTING, {})
+    key = _key(name)
     if key in _BUILT_IN:
         raise ValueError(f"{key!r} is a built-in format; choose another name")
     if not _NAME.fullmatch(key):
         raise ValueError("a name has 2 to 24 letters, digits or hyphens")
     if not (choice.criteria or choice.sections):
         raise ValueError(f"a format of your own needs criteria or sections; /format {choice.format} is there already")
-    if key not in stored and len(stored) >= MAX_KEPT:
-        raise ValueError(f"{MAX_KEPT} formats are kept already; delete one first")
-    spelled = {"format": choice.format, "criteria": list(choice.criteria), "sections": list(choice.sections)}
-    await lib.set_json(SETTING, {**stored, key: spelled})
+    async with _CHANGE:
+        stored = await lib.get_json(SETTING, {})
+        if key not in stored and len(stored) >= MAX_KEPT:
+            raise ValueError(f"{MAX_KEPT} formats are kept already; delete one first")
+        await lib.set_json(SETTING, {**stored, key: dataclasses.asdict(choice)})
     return key
 
 
 async def drop(lib, name: str) -> str | None:
     """Delete the user's format ``name`` → its name as it was stored, None when there is none."""
-    key, stored = _key(name), await lib.get_json(SETTING, {})
-    if stored.pop(key, None) is None:
-        return None
-    await lib.set_json(SETTING, stored)
+    key = _key(name)
+    async with _CHANGE:
+        stored = await lib.get_json(SETTING, {})
+        if stored.pop(key, None) is None:
+            return None
+        await lib.set_json(SETTING, stored)
     return key

@@ -934,17 +934,22 @@ GUTTER = """<table class="rouge-table"><tbody><tr><td class="gutter"><pre class=
 </pre></td><td class="code"><pre>for x in y:
     f(x)
 </pre></td></tr></tbody></table>"""
+NAMED = GUTTER.replace("<tbody>", "<caption>Listing 1: the loop of the example</caption><tbody>").replace(
+    "</tbody>", '<tr><td colspan="2">It never ends for an endless iterator.</td></tr></tbody>')
+MAKE = "<ol><li>Write<pre>all:\n\tcc -o x x.c</pre></li></ol>"
 OWN_LINES = """<pre class="shiki"><code><div class="line">a = 1</div><div class="line">b = 2</div></code></pre>"""
 
 
 @pytest.mark.parametrize("html, wanted", [
     (SPHINX, ['Examples\n```\n>>> lf = pl.scan_csv(\n...     "a.csv",\n... )\n```\nSink to a buffer.']),
-    (STEPS, ["Install it:\n```bash\npip install x\n```\n", "Then write\n```python\ndef f(x):\n    return  x\n```\nand run it."]),
+    (STEPS, ["Install it:\n```bash\npip install x\n```\n", "Then write\n```python\ndef f(x):\n\treturn  x\n```\nand run it."]),
     (GUTTER, ["\n```\nfor x in y:\n    f(x)\n```\n"]),
+    (NAMED, ["Listing 1: the loop of the example", "\n```\nfor x in y:\n    f(x)\n```\n", "It never ends for an endless iterator."]),
+    (MAKE, ["\n```\nall:\n\tcc -o x x.c\n```"]),
     (OWN_LINES, ["\n```\na = 1\nb = 2\n```\n"]),
     ('<pre><code class="language-fallback" data-lang="fallback">up</code></pre>', ["\n```\nup\n```\n"]),
     ("<pre>a ``` b\n````\nc</pre>", ["\n`````\na ``` b\n````\nc\n`````\n"]),
-], ids=["a method's definition", "steps", "beside its line numbers", "a div per line", "no language", "fences inside"])
+], ids=["a method's definition", "steps", "beside its line numbers", "a listing with a caption", "a Makefile", "a div per line", "no language", "fences inside"])
 def test_a_pages_code_keeps_its_lines(net, html, wanted):
     """The extraction runs a <pre> in a list together into one sentence: every example of a Sphinx reference is in one."""
     text = _native(net, _maths_page(html))

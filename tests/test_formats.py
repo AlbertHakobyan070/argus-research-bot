@@ -79,6 +79,9 @@ def test_plain_words_in_the_request_name_the_format(request_, expected):
     ("drop the criterion Price", "scorecard", ""),
     ("the pros and cons of NATS are missing", "sides", ""),
     ("show the pros and cons as a list", "sides", ""),
+    ("drop the con about the price", "sides", ""),
+    ("add another advantage", "sides", ""),
+    ("the second drawback is wrong", "sides", ""),
     # another one in its place
     ("turn the table into pros and cons", "table", "tradeoffs"),
     ("pros and cons instead of a table", "table", "tradeoffs"),
@@ -114,6 +117,8 @@ def test_plain_words_in_the_request_name_the_format(request_, expected):
     ("assess the risks more critically", "table", None),
     ("explain the trade-offs between them in more depth", "table", None),
     ("mention the license in the text", "table", None),
+    ("say what the Pro plan costs", "sides", None),
+    ("explain the consequences", "sides", None),
 ])
 def test_a_revise_request_changes_the_block_only_when_its_words_name_it(note, block, wanted):
     assert asked_block(note, block) == wanted
@@ -195,6 +200,9 @@ def test_options_are_the_things_the_request_names_in_its_own_spelling(monkeypatc
     ("Compare Cloudflare Code Mode with MCP (Model Context Protocol) servers", ["Cloudflare Code Mode", "MCP servers"],
      ["Cloudflare Code Mode", "MCP servers"]),                              # the brackets of the request may be left out
     ("Evaluate the 'argus-bot' project (https://github.com/x/argus-bot)", ["argus-bot", "GitHub"], ["argus-bot"]),
+    ("Compare C++ vs Rust", ["c++", "Rust"], ["C++", "Rust"]), ("C#, F# or Go?", ["C#", "F#", "Go"], ["C#", "F#", "Go"]),
+    ("Compare C++17 and C#", ["C", "C++", "C#"], ["C++", "C#"]), ("C or C++?", ["C", "C++"], ["C", "C++"]),      # no C in C++
+    ("Compare RestSharp and Flurl", ["RestSharp", "Flurl"], ["RestSharp", "Flurl"]),
 ])
 def test_an_option_skips_brackets_and_is_no_part_of_a_link(asked, offered, options):
     reply = json.dumps({"sub_questions": ["a", "b", "c"], "archetype": "comparison", "entities": offered})

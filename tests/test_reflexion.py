@@ -76,7 +76,7 @@ def test_panel_reflexion_revise_then_pass(monkeypatch, tmp_path):
                     '"source_ids": [1], "confidence": "high"}]}')
         if "grounding auditor" in system:
             judge_calls["grounding"] += 1
-            if judge_calls["grounding"] == 1:
+            if compose_calls["write"] == 1:                  # both looks at the first draft
                 ids = [line.split("]")[0][1:] for line in human.splitlines() if line.startswith("[f")]
                 return judge_reply(human, ids, "no quote", ["quote the supporting evidence directly"])
             return judge_reply(human)
@@ -159,7 +159,7 @@ def test_panel_reflexion_revise_then_pass(monkeypatch, tmp_path):
     assert tuple(snap.next) == ("deliver",), snap.next
 
     # The panel loop ran: a rewrite, then a pass.
-    assert judge_calls["grounding"] == 2, judge_calls
+    assert judge_calls["grounding"] == 3, judge_calls
     assert compose_calls == {"write": 2, "analyst": 2}, compose_calls
     final = snap.values
     assert (final.get("review_verdict") or {}).get("verdict") == "pass"

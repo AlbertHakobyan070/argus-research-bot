@@ -149,7 +149,13 @@ async def formats_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
             text = _USAGE
     except ValueError as e:
         text = f"⚠️ Not kept: {e}"
-    await update.message.reply_text(text)
+    part = ""
+    for line in text.split("\n"):              # many formats with many sections pass Telegram's limit
+        if part and _tg_len(f"{part}\n{line}") > TG_LIMIT:
+            await update.message.reply_text(part)
+            part = ""
+        part = f"{part}\n{line}" if part else line
+    await update.message.reply_text(part)
 
 
 async def ask_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):

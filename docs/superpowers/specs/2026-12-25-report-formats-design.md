@@ -58,7 +58,7 @@ name stands for, never the name, so changing or deleting a format touches no run
    that disagree both stand there.
 3. **Judge.** Every entry goes to the grounding judge as a claim of its own, with the second look every claim gets.
 4. **Search again, once.** From standard depth on, in the first round, empty places become a pass of research of its
-   own (mode `cells`: at most `_GAPS` places, two pages each) on the run's gap-wave budget, and the content step fills
+   own (mode `cells`: at most `_GAPS` places, twice as many pages) on the run's gap-wave budget, and the content step fills
    what it brought. It costs the panel one of its gap waves. A quick run has no wave to spend; Extend asks for the
    empty places at any depth.
 
@@ -68,12 +68,13 @@ repeat or contradict it; a table a writer makes on its own becomes list lines, w
 ### Revise
 Words decide, in code (`brief.asked_block`, `brief.asked_code`; English only). A request about the block sends the plan
 through the step again with the user's words, keeps every entry it does not name, and looks up the rest anew; one that
-names a format sets it as the plan card does. A request about the code alone writes no text anew and keeps the verdict
-on it.
+names a format sets it as the plan card does. A point for or against has no name of its own: a request means those that
+share a word with it, unless it adds points or keeps some, and one it removes does not come back. A request about the
+code alone writes no text anew and keeps the verdict on it.
 
 ## The layout, decided last
-`graph/glance.py` draws the block in the report builder, after the panel's cuts: an entry goes when a cut claim says the
-same as its evidence. What is left decides.
+`graph/glance.py` draws the block in the report builder, after the panel's cuts: an entry goes when a rejected claim, or
+a near-duplicate of one, says the same as its evidence. What is left decides.
 
 - Up to `_ACROSS` options stand across the top; more go down the side, the criteria beside them in groups. Never more
   columns than a phone can show.

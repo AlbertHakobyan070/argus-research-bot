@@ -164,6 +164,8 @@ _CITATION = re.compile(r"\s*\[\d+(?:\s*,\s*\d+)*\]")
 _EMPHASIS = re.compile(r"(\*\*|`)(.+?)\1")
 _LINK = re.compile(r"https?://|\bwww\.|</?[a-z]", re.I)
 _LETS_GO = re.compile(r"\b(?:remove|drop|delete|without|only|just|instead|rather than|replace|rename|leave out|omit|exclude|no)\b", re.I)
+_REMOVES = re.compile(r"\b(?:remove|drop|delete|leave out|omit|exclude)\b", re.I)
+_SPARES = re.compile(rf"\b(?:add|include|keep|(?:only|just)(?! {_REMOVES.pattern}))\b", re.I)        # takes no point away
 _ADDS = re.compile(r"\b(?:add(?:ing|s|ed)?|includ(?:e|es|ing)|also|too|plus|another|others?|more|new|extra|missing|misses|needs?)\b", re.I)
 _NOTHING = re.compile(          # "not stated in the sources": no value, whatever line it cites
     r"(?:n/?a|unknown|unclear|unspecified|[-–—?]+|no (?:data|info(?:rmation)?|evidence|mention|details?)"
@@ -498,11 +500,25 @@ def _prompt(request: str, content: dict, option: str, slots: list[str], lines: l
         "Return the entries JSON."] if x)
 
 
+def _meant(e: dict, content: dict, asked: str, *gone: str) -> bool:
+    """A Revise request is about this entry ("the throughput of Kafka is wrong"). A point for or against has no name:
+    one that shares a word with the request is meant, the names of the options (and of those ``gone``) aside, unless
+    the request adds points or keeps some."""
+    options = content["options"]
+    named = namer(options)(asked) if len(options) > 1 else set(options)
+    if not e["side"]:
+        return e["option"] in named and bool(_words(e["criterion"]) & _words(asked))
+    if _SPARES.search(asked) or (_ADDS.search(asked) and not _REMOVES.search(asked)):
+        return False
+    names = _words(" ".join([*options, *gone, *(n for also in content["also"].values() for n in also)]))
+    return (e["option"] in named or not named) and bool((_words(e["value"]) & _words(asked)) - names)
+
+
 def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd: int) -> tuple[list[dict], list[str]]:
     """Fill the open places of ``content`` (changed in place) from ``lines`` → ``(model calls, notes)``."""
-    block, request = content["block"], state.get("user_request") or ""
-    if content.get("asked"):
-        request += f'\nThe reader asks: "{content["asked"]}"'
+    block, request, asked = content["block"], state.get("user_request") or "", content.get("asked") or ""
+    if asked:
+        request += f'\nThe reader asks: "{asked}"'
     about = {o: _pick(mine, _FILL_CHARS, _FILL_LINE, set().union(*map(_words, content["criteria"])) if content["criteria"] else set())
              for o, mine in _about(lines, content).items()}
     calls: list[dict] = []
@@ -538,6 +554,8 @@ def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd
                 if entry is None:
                     continue
                 there = [e for e in (*content["entries"], *proposed) if e["option"] == option and _slot(e) == _slot(entry)]
+                if entry["side"] and _REMOVES.search(asked) and _meant(entry, content, asked):
+                    continue                        # the point the reader wants gone
                 if why:
                     rejected[option].append({**entry, "reason": why})
                 elif not _repeats(entry, there, block, str(raw.get("differs")).lower() == "true", _room(content)):
@@ -564,14 +582,17 @@ def _samples(state, rc: run_config.RunConfig, sources: dict[int, str], shown: li
     """Code from the pages of ``sources`` (id → title), chosen by number and copied: ``(samples, model calls, notes)``.
     What a sample shows is said only where the grounding judge finds it in the code itself."""
     fetched, pages = state.get("fetched") or [], []
+    errors: list[str] = []
     for i, title in sources.items():
         path = fetched[i - 1].get("markdown_path")
-        if path and Path(path).is_file():
-            pages.append((i, title, Path(path).read_text(encoding="utf-8", errors="replace")))
+        try:
+            if path and Path(path).is_file():
+                pages.append((i, title, Path(path).read_text(encoding="utf-8", errors="replace")))
+        except OSError as e:
+            errors.append(f"[r{rnd}] format: no code from source {i}: its saved page could not be read ({e.strerror})")
     blocks = samples.offer(request, pages)
     found: list[dict] = []
     calls: list[dict] = []
-    errors: list[str] = []
     rejected: list[str] = []
     for _ in range(_ROUNDS if blocks else 0):
         try:
@@ -613,12 +634,11 @@ def _emit(runtime: Runtime | None, data: dict) -> None:
         runtime.stream_writer({"kind": "content", "node": "content", "data": data})
 
 
-def _still(entries: list[dict], content: dict, asked: str) -> list[dict]:
-    """The entries that stand after a Revise request: their place is still there, and the request
-    does not name it ("the throughput of Kafka is wrong": looked up again)."""
-    named = namer(content["options"])(asked) if len(content["options"]) > 1 else set(content["options"])
-    return [e for e in entries if e["option"] in content["options"] and (e["side"] or e["criterion"] in content["criteria"])
-            and not (e["option"] in named and _words(e["criterion"]) & _words(asked))]
+def _still(before: dict, content: dict, asked: str) -> list[dict]:
+    """The entries of ``before`` that stand after a Revise request: their place is still there, and it is not
+    about them (those are looked up again)."""
+    return [e for e in before["entries"] if e["option"] in content["options"] and (e["side"] or e["criterion"] in content["criteria"])
+            and not _meant(e, content, asked, *before["options"])]
 
 
 def content_node(state, runtime: Runtime | None = None) -> dict:
@@ -641,7 +661,7 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
     if about and lines:
         content, calls, errors = _plan(state, rc, brief, lines, rnd, asked)
         if content["block"] and content["block"] == before.get("block"):
-            content["entries"] = _still(before["entries"], content, asked)
+            content["entries"] = _still(before, content, asked)
         content.update({k: before[k] for k in ("code", "samples") if k in before}, asked=asked)
     elif content and not about and (prose or code is not None or content["block"] or content["format"] not in _BLOCKS):
         content = {**content, "entries": list(content["entries"]), "rejected": list(content["rejected"])}
@@ -661,7 +681,9 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
         if fresh:
             more, notes = _fill(state, rc, content, fresh, rnd)
             calls, errors = calls + more, errors + notes
-        _emit(runtime, {"format": label, "entries": len(content["entries"]), "rejected": len(content["rejected"])})
+        unjudged = sum(e["judged"] is None for e in content["entries"])
+        _emit(runtime, {"format": label, "entries": len(content["entries"]) - unjudged, "rejected": len(content["rejected"]),
+                        "unjudged": unjudged})
         if asked and all(content[k] == before.get(k) for k in ("block", "options", "criteria", "entries")):
             errors.append(f"[r{rnd}] format: your request changed nothing in the {content['block']} (Extend looks for more sources)")
     content.pop("asked", None)
@@ -684,8 +706,10 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
     content["next"] = ("research" if again else "outline" if not asked      # a Revise keeps its outline, and its text too
                        else "report_builder" if state.get("compose_runs") else "compose")   # where revise_prep reset nothing
     content["seen"] = max((int(n["source_id"]) for n in state.get("evidence") or []), default=0)
+    checked = sum(e["judged"] is not None for e in content["entries"])
+    unjudged = f"{len(content['entries']) - checked} not checked, " if checked < len(content["entries"]) else ""
     out = {"content": content, "model_calls": calls, "errors": errors, "messages": [{"role": "assistant", "content": (
-        f"🧩 {label}: {len(content['entries'])} checked entries for {', '.join(content['options'])}." if content["block"]
+        f"🧩 {label}: {checked} checked entries, {unjudged}for {', '.join(content['options'])}." if content["block"]
         else f"🧩 {label}: prose, no table.") + (f" Code samples from the sources: {len(content['samples'])}." if content["samples"] else "")}]}
     effective = {"archetype": content["format"], **({"options": content["options"], "criteria": content["criteria"]}
                                                      if content["block"] else {})}

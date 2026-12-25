@@ -311,7 +311,8 @@ def test_a_second_search_looks_for_what_the_table_lacks(fake, tmp_path):
     assert "Research (second search)" in out["messages"][0]["content"]
 
 
-def test_a_second_search_fetches_at_most_two_pages_a_gap(fake, tmp_path):
+def test_a_second_search_fetches_twice_as_many_pages_as_there_are_gaps(fake, tmp_path):
+    """In all: the one gap whose search brings something takes the other's share too."""
     fake.answers["research.followup_querygen"] = lambda human: json.dumps({"queries": [{"sub_q": 2, "q": "q", "provider": "web"}]})
     fake.wave_hits = [_src(f"https://n{i}.example/1", 2) for i in range(9)]
     out = research_mod.research_node(_state(tmp_path, brief=COMPARED, content=_content("research")))

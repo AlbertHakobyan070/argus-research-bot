@@ -219,7 +219,7 @@ def asked_block(note: str, block: str | None) -> str | None:
     (its words name no block: the writers' business, as ever)."""
     unwanted = " ".join(m.group(0) for m in re.finditer(_NO_BLOCK, note, re.I | re.S))
     wanted = re.sub(_NO_BLOCK, " ", note, flags=re.I | re.S)
-    own = _SIDES if block == "sides" else rf"\b{_TABLE}|\bcomparison\b" + (rf"|{_CARD}" if block == "scorecard" else "")
+    own = r"\b(?:pros|cons?|(?:dis)?advantages?|drawbacks?)\b" if block == "sides" else rf"\b{_TABLE}|\bcomparison\b" + (rf"|{_CARD}" if block == "scorecard" else "")
 
     def says(pattern: str, text: str = wanted) -> bool:
         return re.search(pattern, text, re.I | re.S) is not None
@@ -272,9 +272,12 @@ def short_names(raw, ok=lambda name: True) -> list[str]:
 
 
 def _spelled(name: str, asked: str) -> str | None:
-    """``name`` as ``asked`` spells it, None when it does not name it."""
-    m = re.search(r"(?<!\w)" + r"[\W_]*".join(map(re.escape, normalise(name).split())) + r"(?!\w)", asked, re.I)
-    return " ".join(m.group(0).split()) if m and normalise(name) else None
+    """``name`` as ``asked`` spells it, None when it does not name it: "C" is not named by "C++"."""
+    words = r"[\W_]*".join(map(re.escape, normalise(name).split()))
+    for sign, word in (("++", "plusplus"), ("#", "sharp")):         # ``normalise`` writes them out, a request does not
+        words = re.sub(rf"(?<=\w){word}(?!\w)", lambda m: re.escape(sign), words) if sign in name else words
+    m = re.search(rf"(?<!\w){words}(?:(?<=[+#])|(?!\w|\+\+|#))", asked, re.I) if words else None       # "C++17" names C++
+    return " ".join(m.group(0).split()) if m else None
 
 
 def _parse_brief(text: str, asked: str = "", fixed: str | None = None) -> ResearchBrief:

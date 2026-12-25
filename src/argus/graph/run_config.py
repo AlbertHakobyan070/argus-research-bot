@@ -95,6 +95,8 @@ def format_names(what: str, names: list[str]) -> list[str]:
             raise ValueError(f"each of the {what} has 1 to {chars} characters")
         if re.search(r"[\[\]]|^#", n):                       # "[1]" cites a source, "#" opens a heading
             raise ValueError(f"no square brackets and no leading # in {what}: {n!r}")
+        if what == "criteria" and "," in n:                  # it parts them wherever they are typed
+            raise ValueError(f"no comma inside one of the criteria: {n!r}")
         if what == "sections" and n.casefold() in OWN_HEADINGS:
             raise ValueError(f"the report has a section {n!r} of its own; choose another title")
     return out

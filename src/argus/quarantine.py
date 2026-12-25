@@ -72,7 +72,12 @@ _ABBREV = frozenset("e.g i.e vs al fig figs no nos dr mr mrs ms prof st jr sr ap
 # …" says what it means. ponytail: English, a verb known by its form; a language-aware one with the splitter above
 _VERB = (r"(?:is|are|was|were|ha[sd]|have|can|could|may|might|will|would|should|must|do(?:es)?|did|make|made|mean|meant|give|gave"
          r"|let|lead|led|allow(?:ed)?|enabled?|caused?|helped|include|show)")
-_LEANS = re.compile(rf"""[\"'“‘(\[*_`]*(?:(?P<thing>it|its|they|their|he|his|she|her)"""
+# "It is possible to …", "It has been shown that …": this one stands for what follows
+_AHEAD = (rf"\s{_VERB}\s(?:(?:not|also|often|still|be|been|\w+ly)\s)*(?:worth\snoting\b"
+          r"|(?:\w+ed|known|shown|said|clear|unclear|likely|possible|important)\s(?:that|whether|how|why)\b"
+          r"|(?:(?:im)?possible|important|necessary|essential|crucial|common|recommended|best|better)\sto\s"
+          r"(?!(?:the|an?|its?|their|both|all|any|every|each|this|that|these|those|many|most|some)\b)(?-i:[a-z]))")
+_LEANS = re.compile(rf"""[\"'“‘(\[*_`]*(?:(?P<thing>it(?!{_AHEAD})|its|they|their|he|his|she|her)"""
                     rf"|th(?:is|at)\s(?:also\s|in\sturn\s|\w+ly\s)?(?:{_VERB}|\w+(?<![aisu])s)"
                     rf"|th(?:ese|ose)\s(?:also\s|\w+ly\s)?{_VERB})\b", re.I)
 _WINDOW = 3
@@ -365,7 +370,7 @@ def twins(a: str, b: str, a_ids: Iterable[int], b_ids: Iterable[int], named: Nam
     return len(_values(given)) >= 2 and not {int(i) for i in a_ids}.isdisjoint(int(i) for i in b_ids)
 
 
-def _twin(f: dict, cut_findings: list[dict], named: Namer | None) -> str | None:
+def twin(f: dict, cut_findings: list[dict], named: Namer | None) -> str | None:
     """The id of a cut finding whose claim this one's ``twins`` (by their ``source_ids``)."""
     return next((str(c.get("id")) for c in cut_findings
                  if twins(f.get("claim") or "", c.get("claim") or "", f.get("source_ids") or (),
@@ -402,8 +407,8 @@ def apply_cuts(findings: list[dict], mds: Mapping[str, str], flagged: Mapping[st
     # ponytail: every kept claim against every cut one through difflib, O(findings × cuts) over one
     # report (tens to a few hundred findings); an index if reports grow far past that.
     for k, f in enumerate(out):
-        if k not in reasons and (twin := _twin(f, cut_findings, named)):
-            reasons[k] = f"near-duplicate of cut {twin}"
+        if k not in reasons and (of := twin(f, cut_findings, named)):
+            reasons[k] = f"near-duplicate of cut {of}"
 
     def where(f: dict) -> list[int] | None:
         md = mds.get(f.get("section") or "")

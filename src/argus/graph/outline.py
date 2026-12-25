@@ -263,11 +263,11 @@ def _shape_hint(archetype: str, length: str, budget: int, own: list[str]) -> str
 
 def _own_sections(titles: list[str], planned: list[OutlineSection], n_subs: int) -> list[OutlineSection]:
     """The user's sections in their order, each with what the plan gave the section of that title;
-    without a plan the sub-questions are dealt out to them."""
-    given = {_title_key(s.title): s for s in planned}
+    without one, or with none of their titles in it, the sub-questions are dealt out to them."""
+    given = {_title_key(s.title): s for s in planned if _title_key(s.title) in set(map(_title_key, titles))}
     return _merge_repeated([
         given[_title_key(t)].model_copy(update={"title": t}) if _title_key(t) in given
-        else OutlineSection(title=t, sub_qs=[] if planned else list(range(k, n_subs, len(titles)))) for k, t in enumerate(titles)])
+        else OutlineSection(title=t, sub_qs=[] if given else list(range(k, n_subs, len(titles)))) for k, t in enumerate(titles)])
 
 
 def _parse_sections(text: str, n_subs: int, budget: int) -> list[OutlineSection]:

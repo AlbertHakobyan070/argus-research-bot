@@ -27,7 +27,7 @@ import markdown
 from markdown.inlinepatterns import SubstituteTagInlineProcessor
 
 from ..formulas import _BRACES, PLACEHOLDER, SIGNS, Formula, autoformat, mask, unmask
-from ..graph.assemble import CITE_RE
+from ..graph.assemble import CITE_RE, _code_lines
 from ..graph.glance import HEADING
 from ..webapp.render import _DROP_CONTENT, _INVISIBLE, _NO_CITE, _VOID, _Sanitiser
 from .common import _md_escape
@@ -241,11 +241,18 @@ def _folded(section: str) -> str:
     return f"<details><summary>Sources ({len(items)})</summary><ol>{lis}</ol></details>"
 
 
+def _headed(md: str) -> str:
+    """``md`` with its code blanked, letter for letter: to look for headings in, "## Sources" in a sample is none."""
+    lines = md.split("\n")
+    return "\n".join(" " * len(ln) if code else ln for ln, code in zip(lines, _code_lines(lines)))
+
+
 def _section(md: str, heading: re.Pattern) -> str:
     """The section under ``heading``, with it; "" without one."""
-    if not (m := heading.search(md)):
+    seen = _headed(md)
+    if not (m := heading.search(seen)):
         return ""
-    end = _H2.search(md, m.end())
+    end = _H2.search(seen, m.end())
     return md[m.start():end.start() if end else len(md)]
 
 
@@ -254,14 +261,15 @@ def report_html(md_text: str) -> str | None:
     title block, the TL;DR, "At a glance" where it fits too, a pointer to the
     attached files and the folded Sources; None when even that breaks a limit."""
     before, folded, after = md_text, "", ""
-    if m := _SOURCES.search(md_text):
-        end = _SECTION_END.search(md_text, m.end())
+    seen = _headed(md_text)
+    if m := _SOURCES.search(seen):
+        end = _SECTION_END.search(seen, m.end())
         stop = end.start() if end else len(md_text)
         before, folded, after = md_text[:m.start()], _folded(md_text[m.end():stop]), md_text[stop:]
     full = md_to_rich_html(before) + folded + md_to_rich_html(after)
     if fits(full):
         return full
-    head = _H2.search(before)
+    head = _H2.search(seen, 0, len(before))
     parts = [before[:head.start()] if head else before, _section(before, _TLDR), _section(before, _GLANCE)]
     for some in (parts, parts[:2]):
         short = md_to_rich_html("\n\n".join(some)) + _TOO_LONG + folded

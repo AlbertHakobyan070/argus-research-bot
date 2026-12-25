@@ -506,6 +506,35 @@ def test_a_value_the_reader_questions_is_looked_up_again(monkeypatch):
         e for e in before["entries"] if (e["option"], e["criterion"]) != ("Kafka", SPEED)]
 
 
+POINTS = [("for", "Keeps the order of messages"), ("for", "Reached 605 MB/s in a benchmark"),
+          ("against", "Kafka needs a cluster of brokers, RabbitMQ none")]
+
+
+@pytest.mark.parametrize("asked,now,left", [
+    ("remove the benchmark claim from the pros and cons", POINTS, [POINTS[0], POINTS[2]]),       # and it does not come back
+    ("just remove the benchmark from the pros and cons too", POINTS, [POINTS[0], POINTS[2]]),
+    ("drop the point on brokers from the pros and cons and add one on the benchmark", [], POINTS),     # rather nothing than the wrong one
+    ("the benchmark claim in the pros and cons is wrong", [("for", "Reached 605 MB/s with three brokers")],
+     [POINTS[0], POINTS[2], ("for", "Reached 605 MB/s with three brokers")]),
+    ("add another benchmark to the pros and cons", [], POINTS), ("only the benchmark in the pros and cons", [], POINTS),
+    ("remove RabbitMQ from the pros and cons, Kafka is enough", [], POINTS),                       # the names are no word of a point
+])
+def test_a_revise_can_name_a_point_by_its_words(monkeypatch, asked, now, left):
+    evidence = [_note(1, "Kafka keeps the order of messages"), _note(2, "Kafka reached 605 MB/s in a benchmark with three brokers"),
+                _note(3, "Kafka needs a cluster of brokers, RabbitMQ none")]
+
+    def points(some):
+        return lambda human: json.dumps({"entries": [
+            {"side": side, "value": value, "lines": [_line(human, next(w for w in ("605", "order", "none") if w in value))]}
+            for side, value in some if "Option: Kafka" in human]})
+    state = _state(evidence, brief={"archetype": "tradeoffs", "options": ["Kafka", "RabbitMQ"], "criteria": []})
+    done, _ = _run(monkeypatch, state, plan={"format": "tradeoffs"}, fill=points(POINTS))
+    assert [(e["side"], e["value"]) for e in done["content"]["entries"]] == POINTS
+    state |= done | {"content": {**done["content"], "asked": asked}}
+    out, _ = _run(monkeypatch, state, plan={"format": "tradeoffs", "options": [{"name": "Kafka"}]}, fill=points(now))
+    assert [(e["side"], e["value"]) for e in out["content"]["entries"]] == left
+
+
 def test_a_revise_to_another_format_starts_its_entries_afresh(monkeypatch):
     _, out, seen = _revise(monkeypatch, "turn the table into pros and cons", config={"compose.format": "tradeoffs"}, plan={},
                            fill=lambda human: json.dumps({"entries": [

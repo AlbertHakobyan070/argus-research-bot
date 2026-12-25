@@ -273,6 +273,39 @@ def test_a_failed_rerun_keeps_the_first_verdict(monkeypatch):
     assert not any(e.startswith("[r1] skip: panel.grounding") for e in out["errors"]), "the batch was judged"
 
 
+@pytest.mark.parametrize("cleared", [True, False])
+def test_a_second_look_by_the_writers_family_counts_when_it_clears_a_claim(monkeypatch, cleared):
+    served = []
+
+    def reply(model, system, human):
+        served.append(model)
+        if model == "fake-model" and len(served) > 1:
+            raise DriverError("provider fake: bad request")
+        return judge_reply(human, [] if cleared and model == "other-model" else ["f0"], "x")
+    _served_by_engine(monkeypatch, reply)
+    writer = {**WRITER, "served_model": "other-model"}
+    pv = panel_node(_panel_state(run_config=_rc_with_judge_fallback("other-model"), model_calls=[writer]))["panel_verdict"]
+    assert served[-1] == "other-model"
+    assert (pv["flagged_finding_ids"], pv["judge_not_diverse"]) == (([], True) if cleared else (["f0"], False))
+
+
+def test_a_claim_the_rerun_says_nothing_about_keeps_its_first_verdict(monkeypatch):
+    others = []
+
+    def reply(model, system, human):
+        if model == "other-model":
+            others.append(human)
+            if len(others) == 1:                             # the first pass falls back on it in vain
+                raise DriverError("provider other: bad request")
+        said = json.loads(judge_reply(human, ["f0"] if model == "fake-model" else [], "x"))
+        silent = "f3" if model == "fake-model" else "f0"
+        return json.dumps({**said, "verdicts": [v for v in said["verdicts"] if v["id"] != silent]})
+    _served_by_engine(monkeypatch, reply)
+    pv = panel_node(_panel_state(run_config=_rc_with_judge_fallback("other-model"), model_calls=[WRITER]))["panel_verdict"]
+    assert len(others) > 1 and (pv["judged"], pv["flagged_finding_ids"]) == (4, ["f0"])
+    assert pv["judge_not_diverse"] is True, "one of the verdicts is the writers' own family's"
+
+
 def test_a_judge_of_another_family_needs_no_rerun(monkeypatch):
     seen = _served_by_engine(monkeypatch, _flag_on({}))
     writer = {**WRITER, "served_model": "llama-3"}

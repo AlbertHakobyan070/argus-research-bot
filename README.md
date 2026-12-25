@@ -84,8 +84,11 @@ answers 404, any other route 401 (a `Bearer` on a Host outside
 `ARGUS_SERVICE_HOSTS` is answered as if the token were off). It cannot Send a
 report to the chat. At start it may set `length`, `depth` and `recency` (a
 search filter, not a cost knob), but not `overrides` or an engines profile; on
-approve it may set none of `length`, `depth` or an engines profile. Its actions
-are recorded with the actor `service`, never as the console's.
+approve it may set none of `length`, `depth` or an engines profile. At both it
+may set a report `format`: the name of a built-in one, or
+`{"format", "criteria", "sections"}`; the formats you keep yourself are unknown
+to it. Its actions are recorded with the actor `service`, never as the
+console's.
 
 `POST /api/runs` takes these start options beside `topic` (from the console
 too):

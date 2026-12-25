@@ -208,6 +208,15 @@ async def test_a_start_may_name_a_format_or_spell_one_out(client, fake):
         assert body["error"]["code"] == "bad_request" and fake.calls == []
 
 
+async def test_an_approval_hands_the_driver_what_the_formats_name_stands_for(client, fake):
+    await formats.keep(client.app[api.DEPS].library, "db-check", formats.Choice("comparison", ("latency", "cost")))
+    seed_run(fake, client.app, "own00001", status="awaiting_plan", next_=("research",), origin="webapp")
+    for sent, means in (("db-check", formats.Choice("comparison", ("latency", "cost"))), ("auto", formats.Choice())):
+        fake.calls.clear()
+        await _json(await client.post("/api/runs/own00001/plan", headers=auth(), json={"action": "approve", "format": sent}))
+        assert formats.asked(fake.calls[0][1]["report_format"], {}) == means
+
+
 async def test_the_console_keeps_and_deletes_formats(client, engines):
     kept = await _json(await client.put("/api/formats/DB-Check", headers=auth(), json={
         "format": "comparison", "criteria": ["latency", "cost"], "sections": []}))
@@ -732,6 +741,19 @@ async def test_a_service_approve_refuses_the_knobs(svc, fake, knob):
                                       json={"action": "approve", **knob}), 400)
     assert body["error"]["code"] == "bad_request" and next(iter(knob)) in body["error"]["message"]
     assert fake.calls == []
+
+
+async def test_the_service_learns_nothing_of_the_owners_formats(svc, fake):
+    await formats.keep(svc.app_[api.DEPS].library, "db-check", formats.Choice("comparison", ("latency", "cost")))
+    seed_run(fake, svc.app_, "svc00001", status="awaiting_plan", next_=("research",), origin="api")
+    for path, body in (("/api/runs", {"topic": "x"}), ("/api/runs/svc00001/plan", {"action": "approve"})):
+        for name in ("db-check", "matrix"):
+            refused = await _json(await svc.post(path, headers=bearer(), json={**body, "format": name}), 400)
+            assert refused["error"]["code"] == "bad_request" and refused["error"]["message"].count("db-check") == (name == "db-check")
+        assert fake.calls == []
+        await _json(await svc.post(path, headers=bearer(), json={**body, "format": {"format": "evaluation", "criteria": ["price"]}}))
+        assert len(fake.calls) == 1
+        fake.calls.clear()
 
 
 async def test_start_options_reach_the_driver(client, svc, fake):

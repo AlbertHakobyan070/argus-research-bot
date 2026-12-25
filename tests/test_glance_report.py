@@ -66,6 +66,26 @@ def test_an_entry_goes_with_the_finding_the_judge_rejected(monkeypatch, tmp_path
     assert "[r1] format: left out 1 entry whose claim was cut from the text" in out["errors"]
 
 
+def test_an_entry_goes_with_a_near_duplicate_of_the_rejected_finding(monkeypatch, tmp_path):
+    """What is cut only because it shares a sentence with a rejected claim was supported: its entry stays."""
+    from test_cut_not_flag import FINDINGS, _f
+    twin = "The pause always keeps the whole state in a checkpoint"       # of f1, which the judge rejected
+    entry = "A pause always keeps the whole graph state in one checkpoint"          # the twin's, not f1's
+    shared = "Approvals wait for a person [1] and time out after a day [2]."
+    state = _state(content=_content(_entry("Kafka", ORDER, "waits for a person", 1, "Approvals wait for a person"),
+                                    _entry("RabbitMQ", ORDER, "in one checkpoint", 2, entry),
+                                    _entry("Kafka", SPEED, "605 MB/s", 3), _entry("RabbitMQ", SPEED, "38 MB/s", 3)))
+    state["sections"][1]["md"] = f"{twin} [2]. {shared}"
+    state["findings"] = [dict(FINDINGS[1]), _f("f8", "Usage", f"{twin} [2].", [2]),
+                         _f("f9", "Usage", shared, [1], "Approvals wait for a person"),
+                         _f("f10", "Usage", shared, [2], "Approvals time out after a day")]
+    state["panel_verdict"] = {"flagged_finding_ids": ["f1", "f10"], "judged": 4, "total": 4, "judge_verdicts": {"grounding": "revise"}}
+    out, md, *_ = _report(monkeypatch, tmp_path, state)
+    assert [f["status"] for f in out["findings"]] == ["cut"] * 4
+    assert "| **Ordering** | waits for a person [1] | – |" in md
+    assert "[r1] format: left out 1 entry whose claim was cut from the text" in out["errors"]
+
+
 def test_what_the_block_could_not_show_stands_in_the_notes(monkeypatch, tmp_path):
     out, md, *_ = _report(monkeypatch, tmp_path, _state(content=_content(
         _entry("Kafka", ORDER, "per partition", 1), _entry("Kafka", SPEED, "605 MB/s", 3))))
@@ -194,6 +214,17 @@ def test_the_progress_card_names_the_step():
         "Pros and cons: Kafka")
     assert describe(RunEvent(**fields, data={"format": "Comparison", "entries": 5, "rejected": 1})) == (
         "Comparison: 5 checked entries, 1 rejected")
+    assert describe(RunEvent(**fields, data={"format": "Comparison", "entries": 3, "rejected": 1, "unjudged": 2})) == (
+        "Comparison: 3 checked entries, 1 rejected, 2 not checked")
+
+
+def test_entries_without_a_verdict_are_not_called_checked(monkeypatch):
+    from test_content import _run, _state as _run_state
+    events = []
+    monkeypatch.setattr("argus.graph.content._emit", lambda runtime, data: events.append(data))
+    out, _ = _run(monkeypatch, _run_state(config={"panel.grounding": False}))
+    assert events[-1] == {"format": "Comparison", "entries": 0, "rejected": 0, "unjudged": 6}
+    assert out["messages"][0]["content"] == "🧩 Comparison: 0 checked entries, 6 not checked, for Kafka, RabbitMQ."
 
 
 def test_the_step_streams_its_events(monkeypatch):

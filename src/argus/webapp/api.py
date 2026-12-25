@@ -456,12 +456,13 @@ async def send(request: web.Request) -> web.Response:
     return _ok({"outcome": "sent", "message": f"Sent {', '.join(sent)} to the chat.{note}", "sent": sent})
 
 
-async def _asked_format(d: Deps, value: Any) -> formats.Choice:
-    """A format by its name or by its parts ({format, criteria, sections}); one that does not fit is a 400."""
+async def _asked_format(request: web.Request, value: Any) -> formats.Choice:
+    """A format by its name or by its parts ({format, criteria, sections}); one that does not fit is a 400. A
+    service token knows the built-in names alone: those the owner keeps are the owner's."""
     if not isinstance(value, (str, dict)):
         raise _bad("format must be a name or an object")
     try:
-        return formats.asked(value, await formats.kept(d.library))
+        return formats.asked(value, {} if request[USER].service else await formats.kept(_deps(request).library))
     except ValueError as e:
         raise _bad(str(e)) from None
 
@@ -480,7 +481,7 @@ async def start_run(request: web.Request) -> web.Response:
     if recency is not None:
         overrides["recency"] = recency                   # an overridable root of RunConfig
     if body.get("format") is not None:
-        overrides.update((await _asked_format(d, body["format"])).overrides())
+        overrides.update((await _asked_format(request, body["format"])).overrides())
     options = {k: _opt(body, k, kind) for k, kind in _START_OPTIONS.items()}
     if options["external_ref"] is not None and not _EXTERNAL_REF.fullmatch(options["external_ref"]):
         raise _bad("external_ref must be 1-128 characters of A-Z, a-z, 0-9, '.', '_', ':' or '-'")
@@ -499,8 +500,7 @@ async def plan_action(request: web.Request) -> web.Response:
         _service_refuses(request, body, ("length", "depth", "engines_profile"), "approve")
         knobs = {k: _opt(body, k) for k in ("length", "depth", "engines_profile")}
         if body.get("format") is not None:
-            await _asked_format(d, body["format"])                     # a 400 here; the driver reads it again
-            knobs["report_format"] = body["format"]
+            knobs["report_format"] = dataclasses.asdict(await _asked_format(request, body["format"]))
         return _outcome(await d.runs.approve_plan(run_id, actor=_actor(request), **knobs))
     if action == "edit":
         feedback = _opt(body, "feedback")

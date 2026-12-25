@@ -156,6 +156,19 @@ def test_what_does_not_lean_on_the_cut_sentence_stays(after, stays):
     assert mds["S"].split() == ("Kafka is a log [1]. " + (after if stays else "")).split()
 
 
+@pytest.mark.parametrize("after,stays", [
+    ("It is possible to run RabbitMQ without a cluster [3].", True), ("It is also important to size RabbitMQ [3].", True),
+    ("It is not known whether RabbitMQ is older [3].", True), ("It is worth noting that RabbitMQ is older [3].", True),
+    ("It has been shown that RabbitMQ is faster [3].", True), ("It should be noted that RabbitMQ is older [3].", True),
+    ("It is essential to the project [3].", False), ("It is a system that scales [3].", False),
+    ("It is used to move logs [3].", False), ("It is likely to lose messages [3].", False), ("It is known for its speed [3].", False),
+])
+def test_an_it_that_stands_for_what_follows_leans_on_nothing(after, stays):
+    cut_one = "Kafka is the oldest broker [2]."
+    _, mds, _, _ = apply_cuts([_f("f1", cut_one, [2])], {"S": f"{cut_one} {after}"}, {"f1": "it is not"}, 3)
+    assert mds["S"] == (after if stays else "")
+
+
 def test_a_kept_near_duplicate_of_a_cut_finding_takes_the_stricter_verdict():
     findings, mds, rows, _ = apply_cuts(
         [_f("f1", "QISA runs 2.6x longer inference time [1].", [1]),

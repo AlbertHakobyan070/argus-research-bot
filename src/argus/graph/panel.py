@@ -384,6 +384,8 @@ def _second_look(out: _Judged, findings: list[dict], size: int, notes: dict[int,
     again = _judge(_batches(rejected, size, notes), engines, rnd, "second look")
     cleared = [i for i, reason in again.verdicts.items() if reason is None]
     out.verdicts.update(dict.fromkeys(cleared))
+    if cleared:
+        out.families |= again.families
     for c in again.calls:
         c["retry_reason"] = c["retry_reason"] or "second_look"
     out.calls += again.calls
@@ -424,9 +426,12 @@ def ground(state, rc: run_config.RunConfig, findings: list[dict], rnd: int, *,
         else:
             rerun.calls = out.calls + rerun.calls
             rerun.events = out.events
-            out, engines, not_diverse = rerun, other, bool(rerun.families & writers)
+            if out.verdicts.keys() - rerun.verdicts.keys():     # what it says nothing about keeps its first verdict
+                rerun.verdicts = {**out.verdicts, **rerun.verdicts}
+                rerun.families |= out.families
+            out, engines = rerun, other
     _second_look(out, findings, rc.panel.judge_batch_size, notes, engines, rnd)
-    return out, not_diverse
+    return out, bool(out.families & writers)
 
 
 # ---------------------------------------------------------------------------

@@ -211,6 +211,15 @@ def test_a_condensed_report_keeps_what_it_shows_at_a_glance():
     assert rich.fits(doc) and "<h2>TL;DR</h2>" in doc and "At a glance" not in doc
 
 
+def test_a_line_of_copied_code_is_no_heading_of_the_report():
+    code = "```python\nx = 1\n## At a glance\ny = 2\n## Sources\nz = 3\n```"
+    doc = rich.report_html(_with_findings(code))
+    assert "x = 1\n## At a glance\ny = 2\n## Sources\nz = 3" in doc and FOLDED in doc
+    long = "\n\n".join(f"Paragraph {i} " + "x" * 100 for i in range(400))
+    doc = rich.report_html(_with_findings(f"{long}\n\n## Code samples\n\n{code}"))
+    assert rich.fits(doc) and doc.endswith(FOLDED) and "At a glance" not in doc and "y = 2" not in doc
+
+
 def test_a_report_is_measured_by_its_text_not_by_its_tags():
     doc = rich.report_html(_with_findings("\n\n".join(" ".join(f"$x_{{{i}, {j}}}$" for j in range(20)) for i in range(80))))
     assert len(doc) > rich.MAX_CHARS and doc.count("<tg-math>") == 1600 and "attached report.md" not in doc

@@ -189,9 +189,16 @@ def test_a_footnote_definitions_indented_continuation_lines_go_with_it():       
     ("Step | Command\n--- | ---\n1 | `a \\| b`", "- **1**: Command: `a | b`"),                    # no outer bars
     ("| | A |\n|---|---|\n| Loss | $\\vert x \\vert$ [4] |\n| | none |\n| B |", "- **Loss**: A: $\\vert x \\vert$ [4]\n- A: none\n- **B**"),
     ("| A | B |\n|---|---|\n| 1 | 2 | 3 |", "- **1**: B: 2; 3"),                                  # a cell too many is kept
+    ("| Part [1][4] | Role |\n|---|---|\n| Worker | Takes tasks. |\n| Broker | Keeps them [4]. |",        # the first head's sources
+     "- **Worker**: Role: Takes tasks. [1][4]\n- **Broker**: Role: Keeps them [4]. [1]"),
 ])
 def test_a_writers_own_table_becomes_a_list(table, items):
     assert tables_as_lists(f"Text before [1].\n{table}\n\nAfter.") == f"Text before [1].\n\n{items}\n\nAfter."
+
+
+def test_a_table_ends_where_a_block_of_code_begins():
+    fence = "```python | demo\nx = 1\n```"
+    assert tables_as_lists(f"| A | B |\n|---|---|\n| 1 | 2 |\n{fence}") == f"- **1**: B: 2\n\n{fence}"
 
 
 @pytest.mark.parametrize("md", [
