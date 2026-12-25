@@ -752,6 +752,12 @@ def test_no_writers_prompt_holds_a_formula_to_copy(prompt):
     assert not re.findall(r"\$[^$\n]*[\\_^=][^$\n]*\$", prompt)
 
 
+@pytest.mark.parametrize("prompt, asks", [(SECTION_SYSTEM, "topic"), (FLAT_SYSTEM, "question")], ids=["section", "flat"])
+def test_the_formula_rule_wants_no_remark_where_there_is_none(prompt, asks):
+    """A free model answered the rule in the report: "Evidence notes do not contain explicit formulas." """
+    assert f"If they give none, do not say so unless the {asks} asks for one." in " ".join(prompt.split())
+
+
 @pytest.mark.parametrize("loop", ["\n".join, "\n\n".join, " ".join, lambda said: "\n".join(f"{n}. {s}" for n, s in enumerate(said, 1))],
                          ids=["lines", "paragraphs", "one-paragraph", "list"])
 def test_a_text_that_goes_round_in_circles_says_each_thing_once(monkeypatch, loop):
