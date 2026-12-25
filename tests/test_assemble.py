@@ -238,7 +238,7 @@ DRAWN = '''+----------+        1. Write Message        +------------------------
     "[Producer] --> [Broker] --> [Consumer]\n                   |\n                   v\n               [Replica]\n",
     "+--------+\n| Broker |\n+--------+\n\n    |\n    v\n\n+----------+\n| Consumer |\n+----------+",
     "```mermaid\nflowchart TD\n    A[Producer] --> B[Broker]\n\n    B --> C[Consumer]\n```",
-    "~~~ dot\ndigraph { a -> b }\n~~~",
+    "~~~ dot\ndigraph { a -> b }\n~~~", "[Producer] --> [Broker] --> [Consumer]", "(Producer) --> (Broker) [1]",
     "    Producer ---> Leader broker (partition P) ---> Consumer (reads from leader) [6]\n"                # a real one, too
     "                          |\n                          | followers fetch from leader like consumers [6]\n"
     "                          v\n                  Follower brokers (identical logs) [6]"])
@@ -255,7 +255,9 @@ def test_the_prose_around_a_drawing_stays():
 @pytest.mark.parametrize("md", [
     "| A | B |\n|---|---|\n| 1 | 2 |\n| | |", "| Part |\n|---|\n| Broker |", "Kafka ── a log ── keeps order [1].",
     "Heading\n---\n\n- C++ [1]\n- a | b, `a --> b`, x^2\n\n---\n\nSee [1] -> [2].", "$$\n\\|x\\|_2\n+ \\lambda |w|\n= v\n$$",
-    "```python\nprint('+-----+')\nx = a | b\n```", "```\na | b\n\nc --> d\n```", "A → B → C [1].", ""])
+    "```python\nprint('+-----+')\nx = a | b\n```", "```\na | b\n\nc --> d\n```", "A → B → C [1].", "",
+    "The transition (pending) --> (running) starts the worker [1].",                   # an arrow inside a sentence
+    "A job goes (new) --> (queued) first [1].\nThen (queued) --> (running) follows [2]."])
 def test_what_is_no_drawing_is_left_alone(md):
     assert strip_drawings(md) == md
 
@@ -263,7 +265,8 @@ def test_what_is_no_drawing_is_left_alone(md):
 @pytest.mark.parametrize("tree", [
     "app/\n├── main.py\n├── routers/\n│   ├── users.py\n│   └── items.py\n└── tests/",
     "app/\n│\n├── main.py        # starts the app\n│\n└── .env",
-    "app/\n|\n|-- main.py\n|   `-- users.py\n|\n`-- tests/"])
+    "app/\n|\n|-- main.py\n|   `-- users.py\n|\n`-- tests/",
+    "app/\n├── main.py\n├── current -> releases/v1\n└── python -> python3.12"])                  # links, as "tree" prints them
 def test_the_listing_of_a_folder_is_no_drawing(tree):
     """What "How do I structure a FastAPI project?" is answered with."""
     for md in (f"The layout [1]:\n\n```\n{tree}\n```\n\nEach router has its file [2].", f"The layout [1]:\n\n{tree}\n\nMore [2]."):
@@ -272,6 +275,6 @@ def test_the_listing_of_a_folder_is_no_drawing(tree):
 
 @pytest.mark.parametrize("drawing", [
     "Producer ──► Leader\n              ├── Follower 1\n              └── Follower 2",       # it has an arrow
-    "├── Broker ──┐\n└── Consumer ┘"])
+    "├── Broker ──┐\n└── Consumer ┘", "Kafka\n├── Producer -> Broker\n└── Broker -> Consumer"])
 def test_branches_do_not_make_a_drawing_a_listing(drawing):
     assert strip_drawings(f"Before [1].\n\n```\n{drawing}\n```\n\nAfter [2].") == "Before [1].\n\nAfter [2]."

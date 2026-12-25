@@ -276,12 +276,14 @@ def tables_as_lists(md: str) -> str:
     return "\n".join(out)
 
 
-# What only a drawing made of characters has: a box's edge or corner, an arrow from box to box …
-_EDGE = re.compile(r"\+[-=]{3,}|[-=]{3,}\+|[┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬]|[\])]\s*[-=]{2,}>\s*[\[(]")
+# What only a drawing made of characters has: a box's edge or corner, an arrow from box to box that no sentence is around …
+_EDGE = re.compile(r"\+[-=]{3,}|[-=]{3,}\+|[┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬]")
+_TO_BOX = re.compile(r"[\])]\s*[-=]{2,}>\s*[\[(]")
 # … and a line of nothing but the strokes and arrowheads between the boxes.
 _STROKES = re.compile(r"(?=.*[|v^│↑↓▲▼])[\s|/\\v^<>+=.\-─│←-↓▲▼◀▶]+", re.I)
-# The listing of a folder, as "tree" prints it, has strokes of its own, but no box and no arrow.
+# The listing of a folder, as "tree" prints it, has strokes of its own, but no box and no arrow but a link's.
 _BRANCH = re.compile(r"^[\s│|]*(?:[├└╰][─-]{1,3}|[|`]-{2,3}) ?(?=[^\s─-])")
+_LINK = re.compile(r" -> (?=\S*[./])\S+(?=\s*(?:#.*)?$)")                                    # "current -> releases/v1"
 _ARROW = re.compile(r"[-─=][>►▶]|[→←↔⇒]")
 _SENTENCE = re.compile(r"[.!?:](?:\s*\[\d{1,3}\])*\s*$")                                   # how a line of prose ends
 _DRAWS = re.compile(r"\s*(?:mermaid|dot|graphviz|plantuml|puml|ascii)", re.I)        # a fence that says so itself
@@ -305,8 +307,9 @@ def strip_drawings(md: str) -> str:
             end = next((j for j in range(k + 1, len(lines)) if not lines[j].strip() or _FENCE.fullmatch(lines[j])), len(lines))
         block = lines[k:end]
         k = end
-        marks = [i for i, line in enumerate(block) if _EDGE.search(line) or _STROKES.fullmatch(line)]
-        if any(map(_BRANCH.match, block)) and not any(_EDGE.search(_BRANCH.sub("", line)) or _ARROW.search(line) for line in block):
+        marks = [i for i, line in enumerate(block) if _EDGE.search(line) or _STROKES.fullmatch(line)
+                 or _TO_BOX.search(line) and not _SENTENCE.search(line)]
+        if any(map(_BRANCH.match, block)) and not any(_EDGE.search(_BRANCH.sub("", line)) or _ARROW.search(_LINK.sub("", line)) for line in block):
             marks = []
         table = sum(bool(_DELIMITER_ROW.fullmatch(line)) for line in block) == 1
         if fence:
