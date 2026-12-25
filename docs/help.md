@@ -89,8 +89,8 @@ The other formats (an explainer, a how-to, a news update…) are prose with
 sections of their own; `/formats` lists them all.
 
 - **Argus decides**, unless you do. It takes the format from the question
-  ("compare…", "pros and cons of…", "evaluate…", "with a diagram"), then reads the evidence it
-  found and settles the rows and columns, which parts read better as steps or
+  ("compare…", "pros and cons of…", "evaluate…", "is it good enough for…", "with a diagram"),
+  then reads the evidence it found and settles the rows and columns, which parts read better as steps or
   bullets, and whether you need code. The evidence may change the plan: a
   comparison that finds only one thing to compare becomes an evaluation.
 - **You decide**: `/research /format pros-and-cons <topic>`, **📐 Format** on

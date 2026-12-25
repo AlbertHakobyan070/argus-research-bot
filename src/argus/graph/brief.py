@@ -117,6 +117,7 @@ _ASKED = (
                               r"|\bdifferences? between\b", re.I)),
     ("evaluation", re.compile(r"\A\W*(?:please |can you |could you )?(?:\w+ly )?(?:evaluate|assess|rate)\b"
                               r"(?! (?:the |this )?(?:integral|limit|expression|sum|product|derivative)\b)"
+                              r"|\A\W*(?:is|are|will|would|can|does|do)\b[^.!?\n]*\bgood enough\b|\bhow good (?:is|are)\b"
                               r"|\bscore ?card\b", re.I)),
     ("system", re.compile(r"(?<!not )\b(?:with|as|plus|including|and) (?:an? |one )(?:(?:simple|small|clear|architecture|system|block|flow) )*"
                           r"(?:diagrams?|flow ?charts?)\b"

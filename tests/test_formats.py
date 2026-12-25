@@ -40,6 +40,12 @@ def test_five_formats_have_a_block_of_their_own():
     ("evaluate Kafka vs RabbitMQ", "comparison"),
     ("Critically assess the DecisionRAG paper. Check its results versus the baselines.", "evaluation"),
     ("I need a database. Compare DuckDB and Polars.", "comparison"),
+    ("Is SQLite good enough as the main database of a small web shop?", "evaluation"),
+    ("How good is the Framework laptop 16 for travel?", "evaluation"),
+    ("Is SQLite good enough, or PostgreSQL? Compare them.", "evaluation"),       # its first sentence says what it is
+    ("Is DuckDB good enough vs Polars", "comparison"),
+    ("Winnicott's idea of the good enough mother", None),
+    ("How good practice in API design came about", None),
     ("architecture diagram of Kubernetes", "system"),
     ("Draw me how OAuth 2.0 works as a diagram", "system"),
     ("Explain Kafka with a diagram", "system"),
