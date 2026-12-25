@@ -71,8 +71,8 @@ repeat or contradict it; a table a writer makes on its own becomes list lines, w
 A drawing it makes on its own, of characters or in a diagram language, is left out and noted: nothing stands behind its
 arrows.
 
-With the free proxy both calls ask for little hidden thinking (`reasoning_effort` in `argus_engines.json`): a model that
-thinks as long as it likes uses the reply's token limit up, and its JSON is cut off.
+With the free proxy both calls, and the writers', ask for little hidden thinking (`reasoning_effort` in
+`argus_engines.json`): a model that thinks as long as it likes uses the reply's token limit up, and its text is cut off.
 
 ### Revise
 Words decide, in code (`brief.asked_block`, `brief.asked_code`; English only). A request about the block sends the plan
