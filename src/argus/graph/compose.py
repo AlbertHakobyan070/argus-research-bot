@@ -49,6 +49,7 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from difflib import SequenceMatcher
+from itertools import groupby
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
@@ -382,7 +383,7 @@ class _Ctx:
         self.n_sections = n_sections
         self.rnd = _round(state)
         self.grounding_warn = grounding_warning_prompt(check_grounding(state), state.get("user_request") or "")
-        block = shown(state.get("content"))
+        self.block = block = shown(state.get("content"))
         self.shown = (f"\n\nSHOWN ABOVE YOUR TEXT, under \"{HEADING}\" (the reader has read it: do not repeat it, "
                       f"explain it, say what it rests on and where it does not hold, never write that the evidence lacks "
                       f"what it states"
@@ -399,12 +400,32 @@ class _Ctx:
         return f"- {self.brief.sub_questions[k].q}{_FORMS.get(self._forms.get(str(k)), '')}"
 
 
-def _body(reply: str, title: str = "") -> tuple[str, list[int]]:
+_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+
+
+def _uncopied(md: str, above: str) -> str:
+    """``md`` without what it copies of the block ``above`` it: two entries or more in a row, and the labels that lead to
+    them. A single one may lead to what the writer has to say about it."""
+    def words(line: str) -> str:
+        return " ".join(re.findall(r"\w+", CITE_RE.sub("", _ITEM.sub("", line)).lower()))
+
+    said = {words(line): bool(CITE_RE.search(line)) for line in ("", HEADING, *above.split("\n"))}    # an entry has a source
+    out: list[str] = []
+    for own, lines in groupby(md.split("\n"), key=lambda line: words(line) not in said):
+        run = list(lines)
+        copied = [i for i, line in enumerate(run) if said.get(words(line))]
+        out += run if own or len(copied) < 2 else ["", *run[copied[-1] + 1:]]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip()
+
+
+def _body(reply: str, title: str = "", above: str = "") -> tuple[str, list[int]]:
     """A writer's reply after its clean-up — without a fence around it, a repeated ``title`` and footnote definitions,
-    a table as a list, no drawing, no loop (a small model can fall into one) — and the definitions' ids. A cut-off reply
-    and the second one are weighed after it, too."""
+    a table as a list, no drawing, no copy of the block ``above`` it, no loop (a small model can fall into one) — and
+    the definitions' ids. A cut-off reply and the second one are weighed after it, too."""
     md, defs = strip_footnote_definitions(tables_as_lists(normalize_cite_markers(autoformat(
         strip_duplicate_heading(strip_drawings(strip_fences(reply)), title)))))
+    if above:
+        md = _uncopied(md, _body(above)[0])                     # its tables are lists by now, as the copy's are
     said = quarantine.sentences(md := md.strip())
     if 2 * len(set(said)) <= len(said):                         # at least half of it is there a second time
         md = quarantine.cut(md, [i for i, s in enumerate(said) if s in said[:i]])
@@ -448,7 +469,7 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
     )
 
     def chars(reply: str) -> int:                               # none for a reply too short to be the section
-        n = len(_body(reply, title)[0])
+        n = len(_body(reply, title, ctx.block)[0])
         return n if n >= _MIN_CHARS else 0
 
     try:
@@ -460,7 +481,7 @@ def _write_section(ctx: _Ctx, section: OutlineSection, note_ids: list[int]
     except llm.EngineSkipped as e:
         logger.warning("compose.section skipped for %r (%s)", title, e)
         return None, [a.model_dump() for a in e.attempts], [*lines, f"[r{ctx.rnd}] skip: compose.section {title} ({e})"], []
-    md, defs = _body(res.text, title)
+    md, defs = _body(res.text, title, ctx.block)
     if len(md) < _MIN_CHARS:
         res.record.ok, res.record.error = False, "empty reply"
         lines.append(f"[r{ctx.rnd}] skip: compose.section {title} (empty reply)")
@@ -571,7 +592,7 @@ def _json_object(text: str) -> bool:
 _JSON_FENCE = re.compile(r"```json[ \t\r]*\n", re.IGNORECASE)            # a leading ```json fence line
 
 
-def _flat_body(text: str) -> tuple[str, list[int]]:
+def _flat_body(text: str, above: str = "") -> tuple[str, list[int]]:
     """``compose.flat``'s validate hook: the reply as a body without its
     footnote definitions (and their ids), at least as long as a section's and
     no JSON object — bare, or behind a leading ```json fence line, closed or
@@ -582,7 +603,7 @@ def _flat_body(text: str) -> tuple[str, list[int]]:
         obj = re.sub(r"\n[ \t]*```[ \t]*\Z", "", obj[fence.end():]).strip()
     if obj.startswith("{") and _json_object(obj):
         raise ValueError("a JSON object is no report body")
-    md, defs = _body(text)
+    md, defs = _body(text, above=above)
     if len(md) < _MIN_CHARS:
         raise ValueError(f"a {len(md)}-char reply is no report body (at least {_MIN_CHARS})")
     return md, defs
@@ -610,7 +631,8 @@ def _flat(state, ctx: _Ctx, pv: dict, runtime: Runtime | None) -> dict:
                  "Write the markdown now.")
         res = llm.complete("compose.flat", [SystemMessage(content=system), HumanMessage(content=human)],
                            engines=rc.engines, temperature=mode.temperature, max_tokens=mode.max_tokens,
-                           validate=_flat_body, size=lambda reply: len(_body(reply)[0]))
+                           validate=lambda text: _flat_body(text, ctx.block),
+                           size=lambda reply: len(_body(reply, above=ctx.block)[0]))
         calls = [r.model_dump() for r in res.records]
         md, defs = res.parsed
         md = _whole(md, res)

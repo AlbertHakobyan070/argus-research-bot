@@ -31,8 +31,9 @@ from argus import config as config_mod
 from argus import llm
 from argus.engines.llm_openai import DriverError
 from argus.graph import nodes as nodes_mod
-from argus.graph.compose import (EXTRACT_SYSTEM, FLAT_SYSTEM, OUTLINE_SYSTEM, SECTION_SYSTEM, TLDR_SYSTEM,
+from argus.graph.compose import (EXTRACT_SYSTEM, FLAT_SYSTEM, OUTLINE_SYSTEM, SECTION_SYSTEM, TLDR_SYSTEM, _body,
                                  compose_node, extract_findings, render_notes)
+from argus.graph.glance import shown
 from argus.graph.insight import ANALYST_SYSTEM
 from argus.graph.nodes import revise_prep_node
 from argus.graph.report_builder_helpers import render_degradation_notes
@@ -767,6 +768,57 @@ def test_what_a_text_may_say_twice_stays(monkeypatch):
              "### PostgreSQL\n\n- Speed: 20 ms [2]\n- Cost: not stated in the evidence that was found")
     _llm(monkeypatch, write={"A": whole})
     assert next(s for s in compose_node(_state())["sections"] if s["title"] == "A")["md"] == whole
+
+
+# ---------------------------------------------------------------------------
+# A writer that copies "At a glance", the block above its text: seen in a report on Kafka
+# ---------------------------------------------------------------------------
+
+def _block(kind, options, criteria, *entries):
+    return {"format": "comparison", "block": kind, "options": options, "criteria": criteria, "entries": [
+        {"option": o, "criterion": c, "side": side, "reading": "", "value": v, "judged": True,
+         "evidence": [{"source_id": i, "claim": v, "quote": "q"}]} for o, c, side, v, i in entries]}
+
+
+FLOW = _block("diagram", ["Producer", "Broker", "Consumer"], [], ("Producer", "Broker", "to", "The producer sends records to the leader", 1),
+              ("Broker", "Consumer", "to", "The broker hands them out in order", 2), ("Consumer", "Broker", "to", "The consumer commits its offset", 3))
+SPEEDS = _block("table", ["uv", "PDM"], ["Speed", "Lockfile"], ("uv", "Speed", "", "2 s", 1), ("PDM", "Speed", "", "38 s", 2),
+                ("uv", "Lockfile", "", "universal", 1))
+POINTS = _block("sides", ["Nim"], [], ("Nim", "", "for", "Small binaries", 1), ("Nim", "", "for", "Few pauses", 2), ("Nim", "", "against", "Few libraries", 3))
+OWN = "- **Producers** map events to partitions [1].\n- **Brokers** keep the logs [2]."
+
+
+@pytest.mark.parametrize("block, reply, kept", [
+    (FLOW, "**At a glance**\n\n{block}\n\n{own}", "{own}"),
+    (FLOW, "{own}\n\n## At a Glance\n{block}", "{own}"),
+    (FLOW, "- The producer sends records to the leader.\n- **The broker** hands them out in order [2].\n\n{own}", "{own}"),
+    (SPEEDS, "### At a glance\n\n{block}\n\n{own}", "{own}"),
+    (POINTS, "{block}\n\n**Against**\n\n{own}", "**Against**\n\n{own}"),
+    (FLOW, "1. The producer sends records to the leader [1]\n   It waits for the acks [1].\n2. The broker hands them out in order [2]\n"
+           "   One partition, one order [2].", None),
+    (FLOW, "At a glance, the producer sends records to the leader [1].\n\n{own}", None),
+    (POINTS, "**For**\n\n{own}\n\n**Against**\n\n- Few libraries [3]", None)],
+    ids=["above", "below", "without-numbers", "table", "a-label-of-its-own", "one-by-one-to-explain-it", "a-sentence", "its-labels"])
+def test_a_writer_does_not_say_the_block_above_its_text_again(block, reply, kept):
+    reply, kept = (t and t.format(block=shown(block), own=OWN) for t in (reply, kept))
+    assert _body(reply, above=shown(block))[0] == (kept or reply)
+
+
+def test_a_copy_of_the_block_is_no_text(monkeypatch):
+    text = f"{_sentence(1)} {_sentence(2)}"
+    _llm(monkeypatch, write={"A": f"{shown(FLOW)}\n\n{text}", "B": shown(FLOW)})
+    out = compose_node(_state(content=FLOW))
+    assert next(s for s in out["sections"] if s["title"] == "A")["md"] == text
+    assert "B" not in [s["title"] for s in out["sections"]] and any("skip: compose.section B (empty reply)" in e for e in out["errors"])
+
+
+def test_a_short_report_that_only_copies_the_block_is_asked_for_again(monkeypatch):
+    text = f"{_sentence(1)} {_sentence(2)}"
+    replies = iter([shown(FLOW), f"{shown(FLOW)}\n\n{text}"])
+    seen = fake_llm(monkeypatch, lambda system, human: next(replies) if system.startswith(FLAT_SYSTEM) else json.dumps(
+        {"findings": [{"claim": "Graphs pause", "sentence": "Graphs pause at interrupts [1].", "source_ids": [1]}]}))
+    out = compose_node(_state(length="short", run_config=make_run_config("short"), content=FLOW, outline={"sections": [], "changed_sections": []}))
+    assert out["sections"][0]["md"] == text and len([m for m in seen if m[0].startswith(FLAT_SYSTEM)]) == 2
 
 
 @pytest.mark.parametrize("reply", [
