@@ -377,7 +377,10 @@ class _Ctx:
         self.grounding_warn = grounding_warning_prompt(check_grounding(state), state.get("user_request") or "")
         block = shown(state.get("content"))
         self.shown = (f"\n\nSHOWN ABOVE YOUR TEXT, under \"{HEADING}\" (the reader has read it: do not repeat it, "
-                      f"explain it, say what it rests on and where it does not hold):\n{block}" if block else "")
+                      f"explain it, say what it rests on and where it does not hold, never write that the evidence lacks "
+                      f"what it states"
+                      + ("; what the revision notes ask of a table is done there, write none" if revision_notes else "")
+                      + f"):\n{block}" if block else "")
         self._forms = (state.get("content") or {}).get("forms") or {}
 
     def ask(self, k: int) -> str:

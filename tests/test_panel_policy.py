@@ -292,7 +292,7 @@ def test_the_v4_topology():
     assert {("compose", "analyst"), ("analyst", "panel")} <= edges
     assert {("panel", "research"), ("panel", "compose"), ("panel", "report_builder")} <= edges
     assert ("compose", "panel") not in edges
-    assert {("revise_prep", "compose"), ("extend_prep", "research")} <= edges
+    assert {("revise_prep", "compose"), ("revise_prep", "content"), ("content", "compose"), ("extend_prep", "research")} <= edges
 
 
 _WORDS = ["the runtime pauses graphs", "checkpoints persist state", "interrupts raise an error",

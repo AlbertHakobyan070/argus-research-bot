@@ -116,6 +116,14 @@ def test_section_writers_see_the_block_and_the_form_of_their_answers(monkeypatch
     assert "- A? (answer as numbered steps)" in first and "- B?\n" in second and "- C? (answer as a bulleted list)" in third
     assert "| **Ordering** | per partition [1] | per queue [2] |" in first
     assert "do not repeat it" in first.split("| **Ordering**")[0]
+    assert "never write that the evidence lacks what it states" in first.split("| **Ordering**")[0]
+
+
+def test_a_writer_is_told_that_the_table_a_revise_asks_for_is_made(monkeypatch):
+    state = _compose_state(content=_content())
+    assert "write none" not in _prompts(monkeypatch, state)[SECTION_SYSTEM][0]
+    human = _prompts(monkeypatch, {**state, "revision_notes": ["USER REVISION REQUEST: make it a table"]})[SECTION_SYSTEM][0]
+    assert "what the revision notes ask of a table is done there, write none):\n" in human
 
 
 def test_the_flat_writer_sees_them_too_and_its_formats_emphasis(monkeypatch):

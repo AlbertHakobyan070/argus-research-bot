@@ -23,7 +23,10 @@ from ..formulas import autoformat
 from ..sources_block import sanitize_sources_block
 from ..tools import markdown_to_pdf
 from . import calc, precision, run_config
+from .archetypes import TEMPLATES
 from .assemble import ANALYSIS_SECTION, assemble_draft
+from .brief import asked_block
+from .content import PLAN
 from .evidence_export import DEGRADATION_LINE, run_config_dump, write_evidence
 from .glance import draw, stands
 from .grounding import check_grounding, grounding_banner, namer
@@ -306,6 +309,7 @@ MAX_EXTEND_ROUNDS = 2
 
 
 MAX_REVISE_ROUNDS = 2
+REVISE_NOTE = "USER REVISION REQUEST: "         # opens the revision note of a user's request
 
 
 def _will_extend(state: ArgusState) -> bool:
@@ -364,6 +368,11 @@ def revise_prep_node(state: ArgusState) -> dict:
     panel verdict, and marks every outline section changed, so ``compose``
     rewrites every section with the user's notes (``revision_notes``, which
     the bot appended before resuming; the writers read them newest first).
+
+    A request that names the block under "At a glance" or its parts
+    (``brief.asked_block``) goes through the content step first: ``asked`` in
+    ``content`` holds it, and another format becomes the run's, as if chosen on
+    the plan card.
     """
     rnd = int(state.get("revise_rounds") or 0) + 1
     out = {
@@ -378,7 +387,30 @@ def revise_prep_node(state: ArgusState) -> dict:
     outline = state.get("outline") or {}
     if outline.get("sections"):
         out["outline"] = {**outline, "changed_sections": [s["title"] for s in outline["sections"]]}
+    note = (state.get("revision_notes") or [""])[-1].removeprefix(REVISE_NOTE)
+    content = state.get("content")
+    want = asked_block(note, (content or {}).get("block"))
+    if want is None:
+        return out
+    rc = run_config.require(state)
+    if want == "plain":
+        out["content"] = None
+    elif PLAN in rc.engines.roles:
+        out["content"] = {**(content or {}), "asked": note}
+    else:                                           # a run whose engines snapshot predates the step
+        out["errors"] = [f"[r{_round(state)}] format: skipped — this run's engines snapshot has no {PLAN} binding"]
+        return out
+    if want:
+        criteria = rc.compose.criteria if TEMPLATES.get(want, {}).get("block") in ("table", "scorecard") else []
+        applied = {k: v for k, v in rc.overrides_applied.items() if k != "compose.criteria" or criteria}
+        out["run_config"] = rc.model_copy(update={
+            "compose": rc.compose.model_copy(update={"format": want, "criteria": criteria}),
+            "overrides_applied": {**applied, "compose.format": want}}).model_dump()
     return out
+
+
+def route_after_revise_prep(state: ArgusState) -> str:
+    return "content" if (state.get("content") or {}).get("asked") else "compose"
 
 
 def extend_prep_node(state: ArgusState) -> dict:

@@ -119,6 +119,21 @@ _ASKED = (
                               r"(?! (?:the |this )?(?:integral|limit|expression|sum|product|derivative)\b)"
                               r"|\bscore ?card\b", re.I)),
 )
+# The words of a Revise request for the block under "At a glance" (content.py).
+_TABLE = r"(?<!hash )(?<!truth )(?<!lookup )(?<!routing )(?<!database )(?:tables?|matrix)\b(?! of contents| \d)"
+_CARD = r"score ?cards?\b"
+_SIDES = r"(?:pros\b.{0,8}\bcons|advantages\b.{0,20}\b(?:disadvantages|drawbacks))\b"
+_NO_BLOCK = (r"(?<!there )(?<!there is )(?<!there's )(?<!there’s )\b(?:no|without|remove|drop|delete|skip|omit|leave out|get rid of"
+             r"|(?:don['’]?t|do not) (?:use|want|need|show|include|put|make|add|give(?: me)?)) (?:(?:an?|any|all|the|that|this|whole|entire"
+             rf"|comparison|summary) )*(?:{_TABLE}|{_CARD}|{_SIDES})(?!'?s? (?:row|column|cell|head))"
+             rf"|\b(?:{_TABLE}|{_CARD})[^.!?\n]{{0,20}}\b(?:into|to|as) (?:an? )?(?:\w+ )?(?:lists?|bullets?|text|prose|paragraphs?)\b"
+             r"|\b(?:as|in|into|only|just) (?:(?:plain|running|normal) )?prose\b|\b(?:as|into) (?:(?:plain|running|normal) )?text\b")
+_A_TABLE = (rf"\A\W*(?:an? )?(?:(?:comparison|summary) )?{_TABLE}|\b(?:make|put|turn|convert|show|present|format|add|use|include"
+            rf"|give|want|like|need|prefer|draw|create|should be|there(?: is|['’]s) no|is there no)\b[^.!?\n]{{0,50}}?\b{_TABLE}|\b(?:as|in(?:to)?) (?:an? |one )?(?:\w+ )?{_TABLE}"
+            r"|\bside[- ]by[- ]side\b|\badd (?:an? |another |one )?(?:\w+ )?(?:column|row)\b")
+_INTO_SIDES = rf"\b(?:into|as|to|use|make (?:it|this|that|them)) (?:an? |the )?(?:list of )?{_SIDES}"
+_PARTS = r"\b(?:columns?|rows?|cells?|criteri(?:on|a))\b|\bat a glance\b"
+
 # A normalised token that names a period or a number, never a thing (spec §3 WP-I).
 _PERIOD_TOKEN = re.compile(r"q[1-4]|h[12]|fy\d{2,4}|\d+(?:\.\d+)*|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?"
                            r"|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?"
@@ -196,6 +211,31 @@ def asked_format(request: str) -> str | None:
         first = re.split(r"(?<=[.!?])\s", request.strip(), maxsplit=1)[0]
         return "comparison" if dict(_ASKED)["comparison"].search(first) else "evaluation"
     return found[0] if found else None
+
+
+def asked_block(note: str, block: str | None) -> str | None:
+    """What a Revise request wants of the ``block`` under "At a glance" ("table", "scorecard", "sides" or None),
+    by its words: another format, "plain" (no block), "" (this one with other rows, columns or values) or None
+    (its words name no block: the writers' business, as ever)."""
+    unwanted = " ".join(m.group(0) for m in re.finditer(_NO_BLOCK, note, re.I | re.S))
+    wanted = re.sub(_NO_BLOCK, " ", note, flags=re.I | re.S)
+    own = _SIDES if block == "sides" else rf"\b{_TABLE}|\bcomparison\b" + (rf"|{_CARD}" if block == "scorecard" else "")
+
+    def says(pattern: str, text: str = wanted) -> bool:
+        return re.search(pattern, text, re.I | re.S) is not None
+
+    # a writer can add two lists, but no table: only for those does the block there is have to go by its words
+    if block != "sides" and says(_SIDES) and (not block or says(_INTO_SIDES) or says(r"\binstead\b|\brather than\b")):
+        return "tradeoffs"
+    if block != "scorecard" and says(_CARD):
+        return "evaluation"
+    if block in (None, "sides") and says(_A_TABLE):
+        return "comparison"
+    if block and says(rf"{own}|\b(?:prose|text)\b", unwanted):
+        return "plain"
+    if block and (says(own) or says(_PARTS) or asked_format(wanted) == "comparison"):
+        return ""
+    return None
 
 
 def short_names(raw, ok=lambda name: True) -> list[str]:

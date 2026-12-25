@@ -61,7 +61,7 @@ from ..config import get_settings
 from ..engines import fetchers, registry
 from ..engines.registry import EngineConfigError
 from ..engines.search import resolve_recency
-from ..graph.nodes import MAX_EXTEND_ROUNDS, MAX_REVISE_ROUNDS
+from ..graph.nodes import MAX_EXTEND_ROUNDS, MAX_REVISE_ROUNDS, REVISE_NOTE
 from ..graph.research import pass_mode
 from ..graph.run_config import PRESETS, RunConfig, ensure_in_checkpoint, require
 from ..graph.search_providers import exa_enabled
@@ -95,7 +95,8 @@ WEB_MODES = ("exa", "free")                             # the plan card's web kn
 _REPLY_PROMPTS = {
     "plan_edit": (PLAN, "_✏️ Reply with your changes and I'll redraft the plan "
                         "(or tap ✅ Approve to keep this one)._"),
-    "revise_feedback": (REPORT, "🔁 Reply with what to change and I'll revise the report."),
+    "revise_feedback": (REPORT, "🔁 Reply with what to change and I'll revise the report. The table on top follows too: "
+                                "“make it a table”, “add a column for the price”, “no table”."),
 }
 
 
@@ -1406,7 +1407,7 @@ async def report_action(run_id: str, action: str, *, feedback: str | None = None
                 if int(values.get("revise_rounds") or 0) >= MAX_REVISE_ROUNDS:
                     raise ValueError(f"it already used its {MAX_REVISE_ROUNDS} Revise rounds")
                 notice = await _appends_notice(h)
-                notes = [*(values.get("revision_notes") or []), f"USER REVISION REQUEST: {feedback.strip()}"]
+                notes = [*(values.get("revision_notes") or []), REVISE_NOTE + feedback.strip()]
                 update = {"revision_requested": True, "extend_requested": False,   # see _deliver
                           "revision_notes": notes}                                 # last-value channel: the full list
             await h.graph.aupdate_state(h.cfg, update)

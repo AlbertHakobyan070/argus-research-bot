@@ -417,6 +417,90 @@ def test_a_later_pass_without_new_notes_asks_nobody(monkeypatch):
     assert seen == {"plan": [], "fill": [], "judge": []} and again["content"] == out["content"]
 
 
+# ---------------------------------------------------------------------------
+# A Revise request about the block
+# ---------------------------------------------------------------------------
+
+def _revise(monkeypatch, asked, *, plan, first=None, config=None, evidence=EVIDENCE, **kw):
+    """A first pass, then the one after a Revise request → (what the first one left, the second's output, its prompts)."""
+    state = _state(evidence, **(first or {}))
+    done, _ = _run(monkeypatch, state)
+    state |= done | {"run_config": make_run_config("short", **(config or {})), "content": {**done["content"], "asked": asked}}
+    out, seen = _run(monkeypatch, state, plan=plan, **kw)
+    return done["content"], out, seen
+
+
+def test_a_revise_adds_what_it_asks_for_and_keeps_the_rest(monkeypatch):
+    before, out, seen = _revise(monkeypatch, "add a column for the license", first={"brief": {"criteria": [ORDER, SPEED]}},
+                                plan={"criteria": [ORDER, SPEED, LICENSE]})
+    assert before["criteria"] == [ORDER, SPEED] and out["content"]["criteria"] == [ORDER, SPEED, LICENSE]
+    assert out["content"]["entries"][:4] == before["entries"] and len(out["content"]["entries"]) == 6
+    assert 'The reader of the report now asks: "add a column for the license"' in seen["plan"][0]
+    assert all(f"Criteria:\n3. {LICENSE}\n" in h for h in seen["fill"]) and len(seen["fill"]) == 2, "only what is open"
+    assert "asked" not in out["content"] and out["content"]["next"] == "compose"
+    assert out["brief"]["criteria"] == [ORDER, SPEED, LICENSE]
+
+
+@pytest.mark.parametrize("asked,left", [
+    ("add the license to the table", [ORDER, SPEED, LICENSE]),          # a planner that forgets a row drops none
+    ("only the license in the table", [LICENSE]),
+])
+def test_a_revise_drops_only_what_its_words_let_go(monkeypatch, asked, left):
+    before, out, _ = _revise(monkeypatch, asked, plan={"criteria": [LICENSE]})
+    assert out["content"]["criteria"] == left
+    assert out["content"]["entries"] == [e for e in before["entries"] if e["criterion"] in left]
+
+
+def test_a_value_the_reader_questions_is_looked_up_again(monkeypatch):
+    asked = "the throughput of Kafka in the table is wrong"
+    before, out, seen = _revise(monkeypatch, asked, plan={}, fill=lambda human: json.dumps({"entries": [
+        {"criterion": 2, "value": "605 MB/s in the benchmark", "lines": [_line(human, "605 MB/s")]}]}))
+    assert len(seen["fill"]) == 1 and "Option: Kafka" in seen["fill"][0] and f'The reader asks: "{asked}"' in seen["fill"][0]
+    assert _values(out)["Kafka", SPEED] == "605 MB/s in the benchmark" and len(out["content"]["entries"]) == 6
+    assert [e for e in out["content"]["entries"] if (e["option"], e["criterion"]) != ("Kafka", SPEED)] == [
+        e for e in before["entries"] if (e["option"], e["criterion"]) != ("Kafka", SPEED)]
+
+
+def test_a_revise_to_another_format_starts_its_entries_afresh(monkeypatch):
+    _, out, seen = _revise(monkeypatch, "turn the table into pros and cons", config={"compose.format": "tradeoffs"}, plan={},
+                           fill=lambda human: json.dumps({"entries": [
+                               {"side": "for", "value": "Keeps the order", "lines": [_line(human, "keeps the order")]}]}))
+    assert (out["content"]["format"], out["content"]["block"]) == ("tradeoffs", "sides")
+    assert {(e["option"], e["side"], e["criterion"]) for e in out["content"]["entries"]} == {("Kafka", "for", ""), ("RabbitMQ", "for", "")}
+
+
+def test_a_revise_can_name_another_option(monkeypatch):
+    """Named by the reader it joins, also without evidence: the block then says that the sources read say nothing about it."""
+    evidence = [*EVIDENCE, _note(4, "Pulsar keeps the order of messages within a partition"), _note(5, "Pulsar reached 700 MB/s")]
+    offered = {"options": [{"name": "Kafka"}, {"name": "RabbitMQ"}, {"name": "NATS"}, {"name": "Pulsar"}]}
+    nothing = lambda human: json.dumps({"entries": []})  # noqa: E731
+    _, out, _ = _revise(monkeypatch, "compare them with NATS too", plan=offered, evidence=evidence, fill=nothing)
+    assert out["content"]["options"] == ["Kafka", "RabbitMQ", "NATS"], "not the one that only the evidence names"
+    _, out, _ = _revise(monkeypatch, "add the other broker to the table", plan=offered, evidence=evidence, fill=nothing)
+    assert out["content"]["options"] == ["Kafka", "RabbitMQ", "Pulsar"], "the reader names none: the evidence must"
+
+
+def test_a_table_asked_for_in_a_revise_of_a_report_without_one(monkeypatch):
+    plan = {"format": "none", "options": [{"name": "Kafka"}, {"name": "RabbitMQ"}], "criteria": [ORDER, SPEED]}
+    state = _state(brief={"archetype": "explainer", "fixed": False, "options": [], "criteria": []},
+                   config={"compose.format": "comparison"}, content={"asked": "make it a table"})
+    out, _ = _run(monkeypatch, state, plan=plan)
+    assert (out["content"]["format"], out["content"]["block"], out["content"]["next"]) == ("comparison", "table", "compose")
+    assert _values(out)["Kafka", SPEED] == "605 MB/s" and len(out["content"]["entries"]) == 4
+
+
+def test_a_pass_after_research_goes_on_to_the_outline(monkeypatch):
+    out, _ = _run(monkeypatch, _state())
+    assert out["content"]["next"] == "outline"
+
+
+def test_a_revise_the_planner_cannot_read_leaves_the_block(monkeypatch):
+    before, out, _ = _revise(monkeypatch, "add a column for the license", first={"brief": {"criteria": [ORDER, SPEED]}},
+                             plan="no JSON")
+    assert out["content"]["criteria"] == [ORDER, SPEED] and out["content"]["entries"] == before["entries"]
+    assert any("format: your request changed nothing in the table (Extend looks for more sources)" in e for e in out["errors"])
+
+
 def test_a_run_whose_engines_predate_the_step_goes_on_in_prose(monkeypatch):
     state = _state()
     for role in ("content.plan", "content.fill"):

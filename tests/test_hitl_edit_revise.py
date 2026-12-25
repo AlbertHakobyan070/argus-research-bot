@@ -141,6 +141,64 @@ def test_revise_loops_through_compose_with_notes(monkeypatch):
     assert int(snap.values.get("revise_rounds") or 0) == 1
 
 
+@pytest.mark.parametrize("asked,route", [("make it a table", ["content", "compose"]), ("add more detail", ["compose"])])
+def test_a_revise_about_the_block_passes_the_content_step(monkeypatch, asked, route):
+    """…and never the outline, which would take back that every section is rewritten."""
+    synth_calls: list = []
+    _stub_pipeline(monkeypatch, synth_calls)
+    passed: list[str] = []
+
+    def content(s):
+        passed.append("content")
+        words = (s.get("content") or {}).get("asked")
+        return {"content": {"block": None, "next": "compose" if words else "outline"}}
+
+    monkeypatch.setattr(graph_mod, "content_node", content)
+    monkeypatch.setattr(graph_mod, "outline_node", lambda s: passed.append("outline") or {"outline": {"sections": []}})
+    monkeypatch.setattr(graph_mod, "analyst_node", lambda s: passed.append("compose") or {"analysis": None})
+    g = graph_mod.build_graph(checkpointer=MemorySaver())
+    cfg = {"configurable": {"thread_id": "t:rev3"}}
+    g.invoke({**_state("t:rev3"), "run_config": make_run_config("short")}, config=cfg)
+    g.invoke(Command(resume=True), config=cfg)
+    assert passed == ["content", "outline", "compose"]
+    passed.clear()
+    g.update_state(cfg, {"revision_requested": True, "revision_notes": [f"USER REVISION REQUEST: {asked}"]})
+    g.invoke(Command(resume=True), config=cfg)
+    assert passed == route and g.get_state(cfg).next == ("deliver",)
+
+
+_TABLE = {"format": "comparison", "block": "table", "options": ["A", "B"], "criteria": ["Price"], "entries": []}
+
+
+def _prepared(asked, *, content=None, **config):
+    out = nodes_mod.revise_prep_node({"run_config": make_run_config("short", **config), "content": content,
+                                      "revision_notes": ["a gap the panel named", f"USER REVISION REQUEST: {asked}"]})
+    return out, (out.get("run_config") or {}).get("compose", {})
+
+
+def test_a_revise_sets_the_format_like_the_plan_card_does():
+    out, compose = _prepared("make it a table")
+    assert out["content"] == {"asked": "make it a table"} and compose["format"] == "comparison"
+    assert out["run_config"]["overrides_applied"]["compose.format"] == "comparison"
+    out, compose = _prepared("no table, please", content=_TABLE, **{"compose.format": "comparison", "compose.criteria": ["Price"]})
+    assert out["content"] is None and compose["format"] == "plain" and compose["criteria"] == []
+    assert out["run_config"]["overrides_applied"] == {"compose.format": "plain"}
+
+
+def test_a_revise_of_the_block_there_is_leaves_the_format():
+    out, _ = _prepared("add a column for the license", content=_TABLE)
+    assert out["content"] == {**_TABLE, "asked": "add a column for the license"} and "run_config" not in out
+    out, _ = _prepared("make it shorter", content=_TABLE)
+    assert "content" not in out and "run_config" not in out
+
+
+def test_a_run_from_before_the_formats_says_that_it_cannot_make_a_table():
+    state = {"run_config": make_run_config("short"), "revision_notes": ["USER REVISION REQUEST: make it a table"]}
+    state["run_config"]["engines"]["roles"].pop("content.plan")
+    out = nodes_mod.revise_prep_node(state)
+    assert "content" not in out and any("content.plan" in e for e in out["errors"])
+
+
 def test_revise_is_bounded(monkeypatch):
     synth_calls: list = []
     _stub_pipeline(monkeypatch, synth_calls)

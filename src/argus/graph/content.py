@@ -49,6 +49,7 @@ PLAN, FILL = "content.plan", "content.fill"
 _POOL = 3
 _ROUNDS = 2                         # a fill and one repair
 _PLAN_CHARS, _PLAN_LINE = 12_000, 160
+_ASKED_CHARS = 600                  # of a Revise request
 _FILL_CHARS, _FILL_LINE = 14_000, 320
 _VALUE_CHARS = {"table": 60, "scorecard": 90, "sides": 140}
 _SLACK = 1.5                        # small models miss the length they are told by a few characters: no reason to lose an entry
@@ -151,6 +152,7 @@ Return ONLY JSON:
 _CITATION = re.compile(r"\s*\[\d+(?:\s*,\s*\d+)*\]")
 _EMPHASIS = re.compile(r"(\*\*|`)(.+?)\1")
 _LINK = re.compile(r"https?://|\bwww\.|</?[a-z]", re.I)
+_LETS_GO = re.compile(r"\b(?:remove|drop|delete|without|only|just|instead|rather than|replace|rename|leave out|omit|exclude|no)\b", re.I)
 _NOTHING = re.compile(          # "not stated in the sources": no value, whatever line it cites
     r"(?:n/?a|unknown|unclear|unspecified|[-–—?]+|no (?:data|info(?:rmation)?|evidence|mention|details?)"
     r"|not (?:stated|specified|mentioned|given|reported|clear|found|known|disclosed|covered|discussed|applicable))"
@@ -231,15 +233,20 @@ def _distinct(criteria: list[str]) -> list[str]:
     return [name for name, _ in out]
 
 
-def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[dict]) -> tuple[list[str], dict]:
+def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[dict], asked: str) -> tuple[list[str], dict]:
     """What is compared or judged, and the other names of each. The request's options stand; where
     it names none (for a table: fewer than two) those of the planner that two evidence lines name,
-    by any of their names."""
+    by any of their names. A Revise request (``asked``) adds those it names, or lets some go."""
     said = [f"{ln['claim']} {ln['quote']}" for ln in lines]
     options = list(brief.options)
     groups = [names for o in offered
               if (names := short_names([o.get("name"), *(o["also"] if isinstance(o.get("also"), list) else [])]))]
-    if not options or (block == "table" and len(options) < 2):
+    if _LETS_GO.search(asked):
+        options = [o for o in options if any(_same(names[0], o) for names in groups)] or options
+    named = [names[0] for names in groups if namer(names)(asked) and not any(_same(names[0], o) for o in options)]
+    if named:
+        options = [*options, *named][:MAX_OPTIONS]
+    elif asked or not options or (block == "table" and len(options) < 2):
         heads = {normalise(n) for n in (*options, *(names[0] for names in groups))}
         for name, *more in groups:
             mentions = namer([name, *(n for n in more if normalise(n) not in heads)])
@@ -260,11 +267,23 @@ def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[
     return options, also
 
 
+def _criteria(offered: list[str], brief: ResearchBrief, rc: run_config.RunConfig, asked: str) -> list[str]:
+    """The user's own, else those of the plan and what the planner adds. After a Revise request the plan holds
+    what the report shows, and only a request that lets something go loses one the planner left out."""
+    if rc.compose.criteria and not asked:
+        return short_names(rc.compose.criteria)
+    there = brief.criteria
+    if offered and _LETS_GO.search(asked):
+        there = [c for c in there if any(len(_distinct([o, c])) == 1 for o in offered)]
+    return _distinct(short_names([*there, *offered]))[:MAX_CRITERIA]
+
+
 def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dict],
-          rnd: int) -> tuple[dict, list[dict], list[str]]:
-    """What the report shows: ``(content without entries, model calls, notes)``."""
+          rnd: int, asked: str = "") -> tuple[dict, list[dict], list[str]]:
+    """What the report shows: ``(content without entries, model calls, notes)``. ``asked``: a Revise
+    request about it; the brief then holds what it shows now."""
     chosen = rc.compose.format if rc.compose.format in TEMPLATES else ""
-    name, fixed = chosen or brief.archetype, bool(chosen or brief.fixed)
+    name, fixed = chosen or brief.archetype, bool(chosen or brief.fixed or asked)
     subs = "\n".join(f"{k}. {sq.q}" for k, sq in enumerate(brief.sub_questions)) or "(none)"
     evidence = "\n".join(f"[{ln['source_id']}] {clip(ln['claim'], _PLAN_LINE)}" for ln in _pick(lines, _PLAN_CHARS, _PLAN_LINE))
     human = (f"Question: {state.get('user_request') or ''}\n"
@@ -274,8 +293,11 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
              + f"Options of the plan: {'; '.join(brief.options) or '(none)'}"
              + (" (a table needs at least two: name what it is compared with)\n"
                 if _BLOCKS.get(name) == "table" and len(brief.options) == 1 else "\n") +
-             (f"Criteria the user set, keep exactly these: {'; '.join(rc.compose.criteria)}" if rc.compose.criteria
-              else f"Criteria of the plan: {'; '.join(brief.criteria) or '(none)'}") + f"\n\nSub-questions:\n{subs}\n\n"
+             (f"Criteria the user set, keep exactly these: {'; '.join(rc.compose.criteria)}" if rc.compose.criteria and not asked
+              else f"Criteria of the plan: {'; '.join(brief.criteria) or '(none)'}")
+             + (f'\nThe reader of the report now asks: "{asked}"\nReturn the options and the criteria it should show after '
+                "that: all of the plan but what the reader wants gone, and what the reader wants added.\n" if asked else "")
+             + f"\n\nSub-questions:\n{subs}\n\n"
              f"Evidence ([source] claim):\n{evidence}\n\nReturn the plan JSON.")
     raw, errors = {}, []
     try:
@@ -300,10 +322,9 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
         errors.append(f"[r{rnd}] format: {name} → {fmt}" + (f" ({why})" if why else ""))
     block = _BLOCKS.get(fmt)
     offered = raw.get("options") if isinstance(raw.get("options"), list) else []
-    options, also = _options([o if isinstance(o, dict) else {"name": o} for o in offered], brief, block, lines) if block else ([], {})
-    more = raw.get("criteria") if isinstance(raw.get("criteria"), list) else []
-    criteria = (short_names(rc.compose.criteria) or _distinct(short_names([*brief.criteria, *more]))[:MAX_CRITERIA]
-                if block in ("table", "scorecard") else [])
+    options, also = (_options([o if isinstance(o, dict) else {"name": o} for o in offered], brief, block, lines, asked)
+                     if block else ([], {}))
+    criteria = _criteria(short_names(raw.get("criteria")), brief, rc, asked) if block in ("table", "scorecard") else []
     if block == "table" and len(options) == 1:
         errors.append(f"[r{rnd}] format: {fmt} → evaluation: only {options[0]} is named in the evidence")
         fmt, block = "evaluation", "scorecard"
@@ -442,6 +463,8 @@ def _prompt(request: str, content: dict, option: str, slots: list[str], lines: l
 def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd: int) -> tuple[list[dict], list[str]]:
     """Fill the open places of ``content`` (changed in place) from ``lines`` → ``(model calls, notes)``."""
     block, request = content["block"], state.get("user_request") or ""
+    if content.get("asked"):
+        request += f'\nThe reader asks: "{content["asked"]}"'
     about = {o: _pick(mine, _FILL_CHARS, _FILL_LINE, set().union(*map(_words, content["criteria"])) if content["criteria"] else set())
              for o, mine in _about(lines, content).items()}
     calls: list[dict] = []
@@ -503,8 +526,17 @@ def _emit(runtime: Runtime | None, data: dict) -> None:
         runtime.stream_writer({"kind": "content", "node": "content", "data": data})
 
 
+def _still(entries: list[dict], content: dict, asked: str) -> list[dict]:
+    """The entries that stand after a Revise request: their place is still there, and the request
+    does not name it ("the throughput of Kafka is wrong": looked up again)."""
+    named = namer(content["options"])(asked) if len(content["options"]) > 1 else set(content["options"])
+    return [e for e in entries if e["option"] in content["options"] and (e["side"] or e["criterion"] in content["criteria"])
+            and not (e["option"] in named and _words(e["criterion"]) & _words(asked))]
+
+
 def content_node(state, runtime: Runtime | None = None) -> dict:
-    """Decide what the report shows beside its prose, and fill it from the evidence."""
+    """Decide what the report shows beside its prose, and fill it from the evidence. ``asked`` in the
+    content: ``revise_prep`` sent a request about it, which holds for this pass alone."""
     rc = run_config.require(state)
     brief = ResearchBrief.model_validate(state.get("brief") or {})
     shaped = rc.compose.format in TEMPLATES or brief.fixed
@@ -514,8 +546,14 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
     if PLAN not in rc.engines.roles:              # a run whose engines snapshot predates the step
         return {"content": None, "errors": [f"[r{rnd}] format: skipped — this run's engines snapshot has no {PLAN} binding"]}
     lines = _lines(state, rc)
-    content = state.get("content")
-    if content and (content["block"] or content["format"] not in _BLOCKS):
+    content = dict(state.get("content") or {})
+    before, asked = content, clip(content.pop("asked", ""), _ASKED_CHARS)
+    if asked and lines:
+        content, calls, errors = _plan(state, rc, brief, lines, rnd, asked)
+        if content["block"] == before.get("block"):
+            content["entries"] = _still(before["entries"], content, asked)
+        content["asked"] = asked
+    elif content and not asked and (content["block"] or content["format"] not in _BLOCKS):
         content = {**content, "entries": list(content["entries"]), "rejected": list(content["rejected"])}
         calls, errors = [], []
     elif lines:                                   # the first pass, or one whose evidence was too thin for its block
@@ -529,11 +567,15 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
     label = TEMPLATES[content["format"]]["label"]
     if content["block"]:
         _emit(runtime, {"format": label, "options": content["options"], "criteria": content["criteria"]})
-        fresh = [ln for ln in lines if ln["source_id"] > content["seen"]]
+        fresh = [ln for ln in lines if asked or ln["source_id"] > content["seen"]]
         if fresh:
             more, notes = _fill(state, rc, content, fresh, rnd)
             calls, errors = calls + more, errors + notes
         _emit(runtime, {"format": label, "entries": len(content["entries"]), "rejected": len(content["rejected"])})
+        if asked and all(content[k] == before.get(k) for k in ("block", "options", "criteria", "entries")):
+            errors.append(f"[r{rnd}] format: your request changed nothing in the {content['block']} (Extend looks for more sources)")
+    content.pop("asked", None)
+    content["next"] = "compose" if asked else "outline"      # a Revise keeps its outline, all of it to be rewritten
     content["seen"] = max((int(n["source_id"]) for n in state.get("evidence") or []), default=0)
     out = {"content": content, "model_calls": calls, "errors": errors, "messages": [{"role": "assistant", "content": (
         f"🧩 {label}: {len(content['entries'])} checked entries for {', '.join(content['options'])}." if content["block"]
@@ -545,4 +587,8 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
     return out
 
 
-__all__ = ["content_node", "PLAN", "FILL", "PLAN_SYSTEM", "FILL_SYSTEMS"]
+def route_after_content(state) -> str:
+    return (state.get("content") or {}).get("next") or "outline"
+
+
+__all__ = ["content_node", "route_after_content", "PLAN", "FILL", "PLAN_SYSTEM", "FILL_SYSTEMS"]

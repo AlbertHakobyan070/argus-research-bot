@@ -12,7 +12,7 @@ import json
 import pytest
 
 from argus.graph.archetypes import TEMPLATES
-from argus.graph.brief import BRIEF_SYSTEM, _parse_brief, asked_format, brief_node
+from argus.graph.brief import BRIEF_SYSTEM, _parse_brief, asked_block, asked_format, brief_node
 from argus.graph.run_config import RunConfig
 
 from helpers import fake_engines_snapshot, fake_llm, make_run_config
@@ -50,6 +50,73 @@ def test_four_formats_have_a_block_of_their_own():
 ])
 def test_plain_words_in_the_request_name_the_format(request_, expected):
     assert asked_format(request_) == expected
+
+
+@pytest.mark.parametrize("note,block,wanted", [
+    # no block yet: the words must ask for one
+    ("Make it a table", None, "comparison"),
+    ("put the numbers into a table, please", None, "comparison"),
+    ("Compare the prices in a table", None, "comparison"),
+    ("table please", None, "comparison"),
+    ("show them side by side", None, "comparison"),
+    ("add a column for the price", None, "comparison"),
+    ("add pros and cons", None, "tradeoffs"),
+    ("pros/cons please", None, "tradeoffs"),
+    ("rate them on a scorecard", None, "evaluation"),
+    ("compare it with Kafka", None, None),                              # in the text, as always
+    ("explain what a hash table does", None, None),
+    ("say how the tables are partitioned", None, None),
+    ("the number in table 3 is from 2023", None, None),
+    ("add a table of contents", None, None),
+    ("drop the table", None, None),
+    ("make it shorter", None, None),
+    # the block there is, changed
+    ("add a column for the license", "table", ""),
+    ("remove the price column from the table", "table", ""),
+    ("the table says 605 MB/s for Kafka, check it", "table", ""),
+    ("drop RabbitMQ from the comparison", "table", ""),
+    ("compare them with NATS too", "table", ""),
+    ("drop the criterion Price", "scorecard", ""),
+    ("the pros and cons of NATS are missing", "sides", ""),
+    ("show the pros and cons as a list", "sides", ""),
+    # another one in its place
+    ("turn the table into pros and cons", "table", "tradeoffs"),
+    ("pros and cons instead of a table", "table", "tradeoffs"),
+    ("make it a scorecard", "table", "evaluation"),
+    ("as a table, please", "sides", "comparison"),
+    ("add a comparison table", "sides", "comparison"),                  # no writer can add one, and one block is shown
+    # none
+    ("drop the table", "table", "plain"),
+    ("No table, please", "table", "plain"),
+    ("get rid of the whole table", "table", "plain"),
+    ("remove the pros and cons", "sides", "plain"),
+    ("write it as prose", "table", "plain"),
+    ("turn the table into bullet points", "table", "plain"),
+    ("I don't want the table", "table", "plain"),
+    ("delete that scorecard, it is nonsense", "scorecard", "plain"),
+    # what is not wanted is no wish for it
+    ("don't use a table", None, None),
+    ("delete that scorecard, it is nonsense", None, None),
+    ("keep the table, no scorecard", "table", ""),
+    ("no pros and cons, a table", "sides", "comparison"),
+    ("don't touch the table", "table", ""),
+    ("the numbers are not in the table", "table", ""),
+    ("why is there no table?", None, "comparison"),
+    ("why is there no table?", "sides", "comparison"),
+    ("I'd like a table of the options", None, "comparison"),
+    ("there should be a table", None, "comparison"),
+    # not about it: the writers' business
+    ("no fluff, just the facts", "table", None),
+    ("use bullet points instead of long paragraphs", "table", None),
+    ("remove the section about history", "table", None),
+    ("make it shorter", "table", None),
+    ("add the pros and cons of each as well", "table", None),
+    ("assess the risks more critically", "table", None),
+    ("explain the trade-offs between them in more depth", "table", None),
+    ("mention the license in the text", "table", None),
+])
+def test_a_revise_request_changes_the_block_only_when_its_words_name_it(note, block, wanted):
+    assert asked_block(note, block) == wanted
 
 
 # ---------------------------------------------------------------------------

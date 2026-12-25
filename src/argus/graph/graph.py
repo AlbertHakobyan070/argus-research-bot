@@ -48,6 +48,7 @@ deliver
   ├── end
   ├── extend ─► extend_prep ─► research (never re-hits the plan gate)
   └── revise ─► revise_prep ─► compose (same evidence + user notes)
+                       └─────► content ─► compose (notes about the table)
 
 
 Quick Path
@@ -64,11 +65,11 @@ from langgraph.checkpoint.memory import MemorySaver
 
 from .brief import brief_node
 from .compose import compose_node, outline_node
-from .content import content_node
+from .content import content_node, route_after_content
 from .insight import analyst_node
 from .nodes import (
     deliver_node, extend_prep_node, intake_node, quick_answer_node,
-    report_builder_node, revise_prep_node, route_after_deliver,
+    report_builder_node, revise_prep_node, route_after_deliver, route_after_revise_prep,
 )
 from .panel import panel_node, route_after_panel
 from .research import research_node
@@ -109,7 +110,7 @@ def build_graph(*, checkpointer=None) -> CompiledStateGraph:
     # resumes with Command(resume=True) after Approve.
     g.add_edge("scout", "research")
     g.add_edge("research", "content")
-    g.add_edge("content", "outline")
+    g.add_conditional_edges("content", route_after_content, {"outline": "outline", "compose": "compose"})
     g.add_edge("outline", "compose")
     g.add_edge("compose", "analyst")
     g.add_edge("analyst", "panel")
@@ -121,14 +122,15 @@ def build_graph(*, checkpointer=None) -> CompiledStateGraph:
     g.add_edge("report_builder", "deliver")
     # After the report-preview gate: finish, extend (more sources →
     # rejoin at research; never re-triggers the plan gate), or revise
-    # (same evidence + user notes → rejoin at compose).
+    # (same evidence + user notes → rejoin at compose, a request about
+    # the table by way of content).
     g.add_conditional_edges(
         "deliver",
         route_after_deliver,
         {"extend": "extend_prep", "revise": "revise_prep", "end": END},
     )
     g.add_edge("extend_prep", "research")
-    g.add_edge("revise_prep", "compose")
+    g.add_conditional_edges("revise_prep", route_after_revise_prep, {"content": "content", "compose": "compose"})
 
     if checkpointer is None:
         checkpointer = MemorySaver()

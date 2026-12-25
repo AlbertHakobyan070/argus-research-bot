@@ -417,7 +417,7 @@ function reportActions() {
       <button class="btn" type="button" data-report="extend"><i data-icon="scan-search"></i>Extend</button>
       <button class="btn" type="button" data-report="revise-open"><i data-icon="pencil"></i>Revise…</button>
       <button class="btn btn-danger" type="button" data-report="cancel">Cancel run…</button></div>
-    <p class="hint">Deliver finishes the run. Extend researches more (pending /append sources included). Revise rewrites from your notes.</p>
+    <p class="hint">Deliver finishes the run. Extend researches more (pending /append sources included). Revise rewrites from your notes; “make it a table”, “add a column for the price” or “no table” change the table on top.</p>
     <div class="field revise-box" hidden><label for="revise-feedback">What should change in the report?</label>
       <textarea class="input" id="revise-feedback"></textarea>
       <div class="btn-row"><button class="btn btn-a" type="button" data-report="revise">Revise the report</button></div></div></div>`;
