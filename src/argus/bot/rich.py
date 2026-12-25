@@ -214,14 +214,14 @@ def fits(doc: str) -> bool:
             and m.columns <= MAX_COLUMNS)
 
 
-_DRAWN = re.compile(r"^```mermaid\n(.+?)\n```$", re.M | re.S)
-_ELSEWHERE = "*The drawing of it is in report.pdf and in the console.*"        # no message can hold one
+_DRAWN = re.compile(r'<pre><code class="language-mermaid">(.+?)</code></pre>', re.S)
+_ELSEWHERE = "<p><em>The drawing of it is in report.pdf and in the console.</em></p>"        # no message can hold one
 
 
 def md_to_rich_html(md: str) -> str:
-    masked, found = mask(autoformat(_DRAWN.sub(lambda m: _ELSEWHERE if diagram.parse(m[1]) else m[0], md)))
+    masked, found = mask(autoformat(md))
     parser = _Rich(found)
-    parser.feed(_MD.reset().convert(masked))
+    parser.feed(_DRAWN.sub(lambda m: _ELSEWHERE if diagram.parse(html.unescape(m[1])) else m[0], _MD.reset().convert(masked)))
     return re.sub(r"<p>\s*</p>", "", parser.result()).strip()       # what a formula block left of its paragraph
 
 

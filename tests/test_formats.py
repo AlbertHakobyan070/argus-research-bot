@@ -211,6 +211,18 @@ def test_the_request_beats_the_model_and_the_users_choice_beats_the_request(monk
     assert brief["archetype"] == "decision" and "archetype" not in seen[0][1], "nothing asked for: the brief decides"
 
 
+def test_the_brief_keeps_the_format_the_words_ask_for(monkeypatch):
+    """A choice beats them. Let go on the plan card, it was still taken for theirs."""
+    asked = "Compare Kafka and RabbitMQ"
+    brief, _ = _brief(monkeypatch, asked, archetype="explainer")
+    assert (brief["archetype"], brief["worded"]) == ("comparison", "comparison")
+    chosen, _ = _brief(monkeypatch, asked, config={"compose.format": "tradeoffs"})
+    assert (chosen["archetype"], chosen["worded"]) == ("tradeoffs", "comparison")
+    edited, _ = _brief(monkeypatch, "Kafka", state={"plan_feedback": "shorter", "brief": chosen})
+    assert (edited["archetype"], edited["worded"]) == ("comparison", "comparison"), "on Auto they count again"
+    assert _brief(monkeypatch, "Kafka internals", archetype="decision")[0]["worded"] == ""
+
+
 def test_a_system_is_asked_for_its_parts_and_compares_nothing(monkeypatch):
     brief, seen = _brief(monkeypatch, "How does Kafka work?", config={"compose.format": "system"}, options=["Kafka"], criteria=["speed"])
     assert (brief["archetype"], brief["options"], brief["criteria"]) == ("system", [], [])

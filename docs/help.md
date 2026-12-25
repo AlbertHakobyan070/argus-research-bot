@@ -94,9 +94,10 @@ sections of their own; `/formats` lists them all.
   bullets, and whether you need code. The evidence may change the plan: a
   comparison that finds only one thing to compare becomes an evaluation.
 - **You decide**: `/research /format pros-and-cons <topic>`, **📐 Format** on
-  the plan card, or the console's New research form. A format you chose is
-  never swapped for another. Without enough evidence it steps down, from a
-  table to lists to prose, and the report says so.
+  the plan card, or the console's New research form. A format you chose stays,
+  but steps down where the evidence is too thin: from a table to lists to
+  prose, or from a comparison to an evaluation if only one option turns up.
+  The report says so.
 - **Keep your own**: `/formats save laptop evaluation by battery life, screen,
   weight sections What it costs; Who it is for` keeps a format with your
   criteria and section titles, and `/research /format laptop <topic>` uses it.
@@ -105,7 +106,8 @@ sections of their own; `/formats` lists them all.
   sections. Either part may be left out; `/formats delete laptop` forgets it.
 
 Code draws the block, never a model. Every entry rests on a quote found on its
-source's page, passes the same judge as the text, and carries its citation.
+source's page, goes to the same judge as the text, and carries its citation.
+Where the judge gave no answer, a line above the block says for how many.
 Where sources disagree, both stand there. There are no scores, no weights and
 no winner. A "–" means that the pages read say nothing about it, not that
 there is nothing to say: from **Standard** depth on, Argus searches once more

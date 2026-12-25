@@ -79,7 +79,7 @@ _AHEAD = (rf"\s{_VERB}\s(?:(?:not|also|often|still|be|been|\w+ly)\s)*(?:worth\sn
           r"|(?:(?:im)?possible|important|necessary|essential|crucial|common|recommended|best|better)\sto\s"
           r"(?!(?:the|an?|its?|their|both|all|any|every|each|this|that|these|those|many|most|some)\b)(?-i:[a-z]))")
 _LEANS = re.compile(rf"""[\"'“‘(\[*_`]*(?:(?P<thing>it(?!{_AHEAD})|its|they|their|he|his|she|her)"""
-                    rf"|th(?:is|at)\s(?:also\s|in\sturn\s|\w+ly\s)?(?:{_VERB}|\w+(?<![aisu])s)"
+                    rf"|th(?:is|at)\s(?:also\s|in\sturn\s|\w+ly\s)?(?:{_VERB}|(?-i:[a-z])\w+(?<![aisu])s)"
                     rf"|th(?:ese|ose)\s(?:also\s|\w+ly\s)?{_VERB})\b", re.I)
 _WINDOW = 3
 _MIN_RATIO = 0.85

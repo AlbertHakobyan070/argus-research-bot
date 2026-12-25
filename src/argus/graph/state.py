@@ -89,7 +89,7 @@ class ResearchBrief(BaseModel):
     # report formats (docs/superpowers/specs/2026-12-25-report-formats-design.md); empty without a block
     options: list[str] = Field(default_factory=list)     # what is compared, weighed or judged, spelled as in the request
     criteria: list[str] = Field(default_factory=list)    # what it is judged by
-    fixed: bool = False      # the user's words asked for this archetype: the content step keeps it
+    worded: str = ""         # the archetype the user's words ask for ("" for none): the content step keeps to it
 
 
 class EvidenceClaim(BaseModel):

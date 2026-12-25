@@ -50,6 +50,10 @@ _STRING = re.compile(r"""(\"\"\"|''').*?\1|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n()
 _REMARKS = (r"(?:#|//).*", r"#.*", r"(?!)")        # "//" divides in Python, "#" is no comment in CSS
 _GOES_ON = re.compile(r"\s*(?:[.)\]}]|(?:else|elif|elsif|except|catch|finally|end|fi|done|esac|and|or)\b)")
 _OPENS = re.compile(r".*(?:[:,\\=+(\[{]|&&|\|\|)\s*")
+# What can stand without what it is in: a method, an item, an element, else what opens a body or a key.
+# ponytail: not a method whose brace has a line of its own (C#); it is taken with its class
+_WHOLE = re.compile(r"\s*(?:[@<]\w|-\s|(?:async|def|class|func|fn|function|pub|public|private|protected|static|export)\b).*"
+                    r"|(?!\s*(?:return|yield|throw)\b).*[^\s=(\[,]\s*[:{]\s*")
 _CLOSES = {")": "(", "]": "[", "}": "{"}
 
 SYSTEM = f"""You choose the code samples of a research report. You get the user's
@@ -234,10 +238,13 @@ def _brackets(text: str) -> str:
     return "leaves a bracket open" if open_ else ""
 
 
-def _half(lines: list[str], after: str) -> str:
-    """Why ``lines`` are no whole statements ("" when they are); ``after``: the next line with something on it."""
+def _half(before: list[str], lines: list[str], after: str) -> str:
+    """Why ``lines`` are no whole statements ("" when they are); ``before``: those above them; ``after``: the next
+    line with something on it."""
     first = next((ln for ln in lines if ln.strip() and not _COMMENT.match(ln)), "")
-    if _GOES_ON.match(first) or any(ln.strip() and _indent(ln) < _indent(first) for ln in lines):
+    inside = any(ln.strip() and not _COMMENT.match(ln) and _indent(ln) < _indent(first) for ln in before)
+    if (_GOES_ON.match(first) or any(ln.strip() and _indent(ln) < _indent(first) for ln in lines)
+            or inside and not _WHOLE.fullmatch(re.sub(_REMARKS[0], "", _STRING.sub('""', first)))):
         return "starts in the middle of a statement"
     text = _STRING.sub('""', "\n".join(lines))
     wrong = [_brackets(re.sub(remark, "", text)) for remark in _REMARKS]
@@ -263,7 +270,7 @@ def take(raw: dict, blocks: list[dict]) -> tuple[dict | None, str]:
         return None, f"too long: {last - first + 1} lines, at most {MAX_LINES}"
     why = ""
     for end in range(last, min(len(lines), first - 1 + MAX_LINES) + 1):
-        half = _half(lines[first - 1:end], next((ln for ln in lines[end:] if ln.strip()), ""))
+        half = _half(lines[:first - 1], lines[first - 1:end], next((ln for ln in lines[end:] if ln.strip()), ""))
         if not half:
             said = str(raw.get("language") or "").strip().lower()
             return {"source_id": blocks[at - 1]["source_id"], "code": "\n".join(_tidy(lines[first - 1:end])),

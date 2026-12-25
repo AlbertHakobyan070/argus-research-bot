@@ -694,6 +694,17 @@ async def test_a_bad_knob_value_is_refused(env):
         assert (await runs.set_plan_choice(run_id, knob, value)).code == "refused"
 
 
+async def test_on_auto_the_card_shows_the_format_the_words_ask_for(env, monkeypatch):
+    monkeypatch.setitem(BRIEF, "archetype", "tradeoffs")
+    monkeypatch.setitem(BRIEF, "worded", "comparison")
+    run_id = (await runs.start_run(chat_id=CHAT, user_id=CHAT, topic="A vs B", length="short",
+                                   overrides={"compose.format": "tradeoffs"})).run_id
+    await common._inflight[run_id].task
+    assert (await runs.plan_payload(run_id))["format_planned"] == "Pros and cons"
+    await runs.set_plan_choice(run_id, "format", "auto")
+    assert (await runs.plan_payload(run_id))["format_planned"] == "Comparison (auto)"
+
+
 async def test_the_format_knob_goes_round_and_reaches_the_run(env):
     await formats.keep(env.lib, "db-check", formats.Choice("comparison", ("latency", "cost")))
     run_id = await _at_plan_gate(env)

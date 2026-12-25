@@ -227,6 +227,11 @@ def test_the_chat_says_where_the_drawing_is():
     assert "Producers send records to the leader" in html and "sequenceDiagram" in html
 
 
+def test_the_chat_leaves_a_drawing_inside_a_block_of_code_alone():
+    html = md_to_rich_html(f"Write it so:\n\n````markdown\n{diagram.markdown(*KAFKA)}\n````\n")
+    assert "flowchart TD" in html and "report.pdf" not in html
+
+
 def _pdf(md: str, tmp_path) -> str:
     out = tmp_path / "r.pdf"
     assert markdown_to_pdf(md, str(out)) == []

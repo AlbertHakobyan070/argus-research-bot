@@ -288,3 +288,12 @@ def test_no_more_arrows_than_a_diagram_can_hold():
     md, notes = draw(_system(*links, parts=parts))
     assert "|14|" in md and "|15|" not in md and "14. " in md and "15. " not in md
     assert notes == ["left out of the diagram for lack of room: 6 connections"]
+
+
+def test_lack_of_room_leaves_out_no_part():
+    """Its only arrow came last, and the report said that the sources say nothing about it."""
+    parts = [f"Part {c}" for c in "ABCDEF"]
+    links = [(a, b, "x") for a in parts[:5] for b in parts[:5] if a != b][:16] + [("Part A", "Part F", "x")]
+    md, notes = draw(_system(*links, parts=parts))
+    assert '"Part F"' in md and "say nothing" not in md and "|14|" in md and "|15|" not in md
+    assert notes == ["left out of the diagram for lack of room: 3 connections"]

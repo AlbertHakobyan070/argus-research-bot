@@ -255,6 +255,11 @@ def _first(content: dict, text: str) -> str | None:
                  if (name := "".join(words[i:j])) in at), None)
 
 
+def _sentences(line: dict) -> list[str]:
+    """What an evidence line says, sentence by sentence."""
+    return [s for text in (line["claim"], line["quote"]) for s in quarantine.sentences(text) or [text]]
+
+
 def _pages(state, ids: Iterable[int], what: str, rnd: int) -> tuple[dict[int, str], list[str]]:
     """The saved pages of the sources ``ids`` (id → text). One that cannot be read costs only what was wanted of it,
     with a note."""
@@ -290,10 +295,10 @@ def _said(state, content: dict, lines: list[dict], rnd: int) -> tuple[list[dict]
 def _about(lines: list[dict], content: dict) -> dict[str, list[dict]]:
     """The lines about each option: those that name it, else those on a page whose title names it
     and no other. With a single option the research was about nothing else. For a diagram, under "",
-    those that name two of its parts."""
+    those that name two of its parts in one sentence."""
     options, named = content["options"], _named(content)
     if content["block"] == "diagram":
-        return {"": [ln for ln in lines if len(named(f"{ln['claim']} {ln['quote']}")) > 1]}
+        return {"": [ln for ln in lines if any(len(named(s)) > 1 for s in _sentences(ln))]}
     if len(options) == 1:
         return {options[0]: lines}
     out: dict[str, list[dict]] = {o: [] for o in options}
@@ -418,7 +423,8 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
     """What the report shows: ``(content without entries, model calls, notes)``. ``asked``: a Revise
     request about it; the brief then holds what it shows now."""
     chosen = rc.compose.format if rc.compose.format in TEMPLATES else ""
-    name, fixed = chosen or brief.archetype, bool(chosen or brief.fixed or asked)
+    name = chosen or (not asked and brief.worded) or brief.archetype
+    fixed = bool(chosen or brief.worded or asked)
     planned = _planned(brief, _BLOCKS.get(name))
     subs = "\n".join(f"{k}. {sq.q}" for k, sq in enumerate(brief.sub_questions)) or "(none)"
     evidence = "\n".join(f"[{ln['source_id']}] {clip(ln['claim'], _PLAN_LINE)}" for ln in _pick(lines, _PLAN_CHARS, _PLAN_LINE))
@@ -567,7 +573,7 @@ def _entry(raw: dict, content: dict, option: str, slots: list[str], lines: list[
            else f"must begin with {option}, the part that acts, and then name {criterion}" if side == "to" and not (
                criterion in named(value) and _first(content, value) == option)
            else "none of the lines it names speaks of both parts" if side == "to" and not any(
-               {option, criterion} <= named(f"{ln['claim']} {ln['quote']}") for ln in rests)
+               {option, criterion} <= named(s) for ln in rests for s in _sentences(ln))
            # "AdamW generalizes better than Adam" speaks for AdamW
            else f"compares something else with {option}: no point for it" if side == "for" and re.search(
                rf"\b(?:than|beats?|outperform(?:s|ed|ing)?) (?:the |plain |standard )?(?:{names})(?!\w)", value, re.I) else "")
@@ -808,9 +814,9 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
     content = dict(state.get("content") or {})
     before, asked = content, clip(content.pop("asked", ""), _ASKED_CHARS)
     code = asked_code(asked)[0]
-    shaped = rc.compose.format in TEMPLATES or brief.fixed
-    prose = rc.compose.format == "plain" or (rc.length == "tldr" and not shaped)     # code only where a Revise asked for it
-    if prose and not code and not content.get("samples"):
+    wanted = rc.compose.format if rc.compose.format in TEMPLATES else brief.worded       # the choice, else the words
+    prose = rc.compose.format == "plain" or (rc.length == "tldr" and not wanted)     # code only where a Revise asked for it
+    if prose and code is None and not content.get("samples"):
         return {"content": None}
     rnd = _round(state)
     if PLAN not in rc.engines.roles:              # a run whose engines snapshot predates the step
@@ -830,7 +836,7 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
     elif lines and not prose and code is None:    # the first pass, or one whose evidence was too thin for its block
         content, calls, errors = _plan(state, rc, brief, lines, rnd)
     else:
-        fmt = rc.compose.format if rc.compose.format in TEMPLATES else brief.archetype
+        fmt = wanted or brief.archetype
         content = {"format": fmt, "from": brief.archetype, "why": "", "block": None, "options": [], "also": {}, "criteria": [],
                    "forms": {}, "entries": [], "rejected": [], "seen": 0, "code": False, "samples": []}
         calls, errors = [], ([f"[r{rnd}] format: {_BLOCKS[fmt]} → prose: no claim with a quote found in its source"]

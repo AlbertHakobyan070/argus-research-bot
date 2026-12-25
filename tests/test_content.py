@@ -31,14 +31,15 @@ EVIDENCE = [
     _note(2, "RabbitMQ keeps the order of messages within a queue", "RabbitMQ reached 38 MB/s in the benchmark"),
     _note(3, "Kafka is released under the Apache License 2.0", "RabbitMQ is released under the MPL 2.0"),
 ]
-BRIEF = {"summary": "s", "archetype": "comparison", "fixed": True, "options": ["Kafka", "RabbitMQ"],
+BRIEF = {"summary": "s", "archetype": "comparison", "options": ["Kafka", "RabbitMQ"],
          "criteria": [ORDER, SPEED, LICENSE],
          "sub_questions": [{"q": "How do they order messages?"}, {"q": "How fast are they?"}]}
 
 
 def _state(evidence=EVIDENCE, *, length="short", config=None, brief=None, **extra):
+    brief = {**BRIEF, **(brief or {})}                              # its format is the one the words ask for, unless it says so
     return {"user_request": "Kafka vs RabbitMQ", "run_config": make_run_config(length, **(config or {})),
-            "brief": {**BRIEF, **(brief or {})}, "evidence": evidence, "fetched": [], **extra}
+            "brief": {"worded": brief["archetype"], **brief}, "evidence": evidence, "fetched": [], **extra}
 
 
 def _line(human: str, words: str) -> int:
@@ -245,17 +246,28 @@ def test_a_cell_has_a_second_value_only_where_sources_disagree(monkeypatch, diff
 def test_a_format_the_user_asked_for_stands_and_auto_may_change(monkeypatch):
     out, _ = _run(monkeypatch, _state(), plan={"format": "none"})
     assert out["content"]["format"] == "comparison" and "brief" not in out
-    out, _ = _run(monkeypatch, _state(brief={"fixed": False}, config={"compose.format": "comparison"}), plan={"format": "none"})
+    out, _ = _run(monkeypatch, _state(brief={"worded": ""}, config={"compose.format": "comparison"}), plan={"format": "none"})
     assert out["content"]["format"] == "comparison"
 
-    out, seen = _run(monkeypatch, _state(brief={"fixed": False}), plan={"format": "none", "why": "It is\none story."})
+    out, seen = _run(monkeypatch, _state(brief={"worded": ""}), plan={"format": "none", "why": "It is\none story."})
     assert out["content"]["block"] is None and out["content"]["entries"] == [] and seen["fill"] == []
     assert out["brief"]["archetype"] == "explainer"
     assert out["errors"] == ["[r1] format: comparison → explainer (It is one story.)"]
 
 
+def test_a_choice_let_go_leaves_the_words_of_the_request(monkeypatch):
+    """Pros and cons in the command, Auto on the plan card: the brief holds them still, its words want a comparison."""
+    let_go = {"archetype": "tradeoffs", "worded": "comparison"}
+    for length in ("short", "tldr"):
+        out, _ = _run(monkeypatch, _state(length=length, brief=let_go), plan={"format": "none"})
+        assert (out["content"]["format"], len(out["content"]["entries"])) == ("comparison", 6)
+        assert out["brief"]["archetype"] == "comparison"
+    out, _ = _run(monkeypatch, _state([_note(1, "Kafka is fast", verified=None)], brief=let_go))
+    assert out["errors"] == ["[r1] format: table → prose: no claim with a quote found in its source"]
+
+
 def test_the_planner_can_give_an_explainer_a_table(monkeypatch):
-    out, _ = _run(monkeypatch, _state(brief={"fixed": False, "archetype": "explainer", "options": [], "criteria": []}),
+    out, _ = _run(monkeypatch, _state(brief={"worded": "", "archetype": "explainer", "options": [], "criteria": []}),
                   plan={"options": [{"name": "Kafka", "also": []}, "RabbitMQ", {"name": "Pulsar"}, {"name": "Kafka"}],
                         "criteria": [ORDER, SPEED, LICENSE]})
     assert out["content"]["options"] == ["Kafka", "RabbitMQ"], "Pulsar is in no line of the evidence"
@@ -265,7 +277,7 @@ def test_the_planner_can_give_an_explainer_a_table(monkeypatch):
 
 
 def test_the_users_choice_of_a_format_the_brief_did_not_plan(monkeypatch):
-    out, _ = _run(monkeypatch, _state(brief={"fixed": False, "archetype": "explainer", "options": [], "criteria": []},
+    out, _ = _run(monkeypatch, _state(brief={"worded": "", "archetype": "explainer", "options": [], "criteria": []},
                                       config={"compose.format": "comparison"}),
                   plan={"format": "none", "options": ["Kafka", "RabbitMQ"], "criteria": [ORDER, SPEED, LICENSE]})
     assert out["brief"]["archetype"] == "comparison" and len(out["content"]["entries"]) == 6
@@ -347,7 +359,7 @@ def test_a_planner_that_fails_leaves_the_plan_made_before_the_research(monkeypat
 
 
 def test_no_step_for_prose_only_and_for_a_tldr_nobody_shaped(monkeypatch):
-    for state in (_state(config={"compose.format": "plain"}), _state(length="tldr", brief={"fixed": False})):
+    for state in (_state(config={"compose.format": "plain"}), _state(length="tldr", brief={"worded": ""})):
         out, seen = _run(monkeypatch, state)
         assert out["content"] is None and seen == {"plan": [], "fill": [], "judge": []}
     out, _ = _run(monkeypatch, _state(length="tldr"))
@@ -361,7 +373,7 @@ def test_no_verified_evidence_means_prose(monkeypatch):
 
 
 def test_the_form_of_each_answer(monkeypatch):
-    out, _ = _run(monkeypatch, _state(brief={"archetype": "howto", "fixed": True}), plan={
+    out, _ = _run(monkeypatch, _state(brief={"archetype": "howto"}), plan={
         "format": "none", "steps": [0, "x", 9], "bullets": "1"})
     assert out["content"]["forms"] == {"0": "steps"}, "prose is the default, and there are two sub-questions"
     assert out["content"]["block"] is None and out["content"]["format"] == "howto"
@@ -576,6 +588,17 @@ def test_a_revise_to_another_format_starts_its_entries_afresh(monkeypatch):
     assert {(e["option"], e["side"], e["criterion"]) for e in out["content"]["entries"]} == {("Kafka", "for", ""), ("RabbitMQ", "for", "")}
 
 
+def test_a_revise_starts_from_the_format_shown_not_from_the_one_the_words_asked_for(monkeypatch):
+    """A comparison that found one option is a scorecard now, and another row does not make it a table again."""
+    plan = {"options": [{"name": "Kafka"}], "criteria": [ORDER, SPEED]}
+    first, _ = _run(monkeypatch, _state(brief={"options": ["Kafka"], "criteria": [ORDER, SPEED]}), plan=plan)
+    assert (first["brief"]["archetype"], first["brief"]["worded"]) == ("evaluation", "comparison")
+    out, seen = _run(monkeypatch, _state(brief=first["brief"], content={**first["content"], "asked": "add a row for the license"}),
+                     plan={**plan, "criteria": [ORDER, SPEED, LICENSE]})
+    assert "keep it: evaluation" in seen["plan"][0] and "at least two" not in seen["plan"][0]
+    assert (out["content"]["block"], out["content"]["criteria"], out["errors"]) == ("scorecard", [ORDER, SPEED, LICENSE], [])
+
+
 def test_a_revise_can_name_another_option(monkeypatch):
     """Named by the reader it joins, also without evidence: the block then says that the sources read say nothing about it."""
     evidence = [*EVIDENCE, _note(4, "Pulsar keeps the order of messages within a partition"), _note(5, "Pulsar reached 700 MB/s")]
@@ -589,7 +612,7 @@ def test_a_revise_can_name_another_option(monkeypatch):
 
 def test_a_table_asked_for_in_a_revise_of_a_report_without_one(monkeypatch):
     plan = {"format": "none", "options": [{"name": "Kafka"}, {"name": "RabbitMQ"}], "criteria": [ORDER, SPEED]}
-    state = _state(brief={"archetype": "explainer", "fixed": False, "options": [], "criteria": []},
+    state = _state(brief={"archetype": "explainer", "worded": "", "options": [], "criteria": []},
                    config={"compose.format": "comparison"}, content={"asked": "make it a table"})
     out, _ = _run(monkeypatch, state, plan=plan)
     assert (out["content"]["format"], out["content"]["block"], out["content"]["next"]) == ("comparison", "table", "compose")
@@ -800,6 +823,16 @@ def test_a_link_rests_on_a_line_that_names_both_of_its_parts(monkeypatch):
     assert [(r["option"], r["criterion"]) for r in out["content"]["rejected"]] == [("Producer", "Controller")]
 
 
+def test_two_sentences_that_name_one_part_each_say_nothing_of_a_link(monkeypatch):
+    evidence = [*SYSTEM, _note(4, "The producer keeps a buffer. The controller elects a leader"),
+                _note(5, "The consumer polls the broker again. The controller keeps the metadata")]
+    out, seen = _system(monkeypatch, evidence, links=[
+        *LINKS, ("Producer", "Controller", "The producer asks the controller", "keeps a buffer"),
+        ("Consumer", "Controller", "The consumer asks the controller", "polls the broker again")])
+    assert "keeps a buffer" not in seen["fill"][0] and "polls the broker again" in seen["fill"][0]
+    assert len(_arrows(out)) == 3 and "speaks of both parts" in seen["fill"][1]
+
+
 @pytest.mark.parametrize("a,b,value", [
     ("Producer", "Broker", "sends records in batches"),                                 # to whom?
     ("Producer", "Broker", "The producer sends records in batches"),
@@ -934,6 +967,6 @@ def test_an_arrow_the_reader_wants_gone_stays_away(monkeypatch):
 
 
 def test_the_planner_can_draw_an_explainer(monkeypatch):
-    out, _ = _system(monkeypatch, config={"compose.format": "auto"}, brief={"archetype": "explainer", "fixed": False})
+    out, _ = _system(monkeypatch, config={"compose.format": "auto"}, brief={"archetype": "explainer", "worded": ""})
     assert out["content"]["block"] == "diagram"
     assert out["errors"] == ["[r1] format: explainer → system (w)"]

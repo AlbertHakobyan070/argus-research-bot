@@ -1119,7 +1119,7 @@ async def _payload(h: RunHandle, values: dict, *, service: bool = False) -> dict
     payload = {
         "run_id": h.run_id, "topic": h.topic, "plan": values.get("plan") or {},
         "sources": list(values.get("sources") or []),
-        "archetype": brief.archetype if values.get("brief") else None,
+        "archetype": (brief.worded or brief.archetype) if values.get("brief") else None,        # the format on Auto
         "length": c.length, "depth": c.depth or RunConfig.default_depth(c.length), "depth_auto": c.depth is None,
         "profile": profile, "profile_problem": problem, "profiles": list(cfg.profiles),
         "recency": c.recency,

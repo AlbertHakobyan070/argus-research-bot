@@ -196,6 +196,7 @@ async def test_a_start_may_name_a_format_or_spell_one_out(client, fake):
     await formats.keep(client.app[api.DEPS].library, "db-check", formats.Choice("comparison", ("latency", "cost")))
     for sent, overrides in (
             ({"format": "pros-and-cons"}, {"compose.format": "tradeoffs"}), ({"format": "auto"}, {}),
+            ({"format": "auto", "overrides": {"compose.format": "evaluation", "research.waves": 2}}, {"research.waves": 2}),
             ({"format": "db-check"}, {"compose.format": "comparison", "compose.criteria": ["latency", "cost"]}),
             ({"format": {"format": "evaluation", "criteria": ["price"], "sections": ["Risks"]}},
              {"compose.format": "evaluation", "compose.criteria": ["price"], "compose.sections": ["Risks"]})):

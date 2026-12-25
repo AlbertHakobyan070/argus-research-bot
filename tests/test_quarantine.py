@@ -155,6 +155,8 @@ def test_a_sentence_that_leans_on_a_cut_one_goes_with_it():
     ("These are early dates [3].", False),
     ("This design is still in use [3].", True),        # says what it means
     ("This process is slow [3].", True),
+    ("This Kubernetes cluster is old [3].", True), ("This HTTPS request needs a key [3].", True),      # a name, no verb
+    ("This speeds up reads [3].", False),
     ("These results are old [3].", True),
     ("That said, RabbitMQ is older [3].", True),
     ("RabbitMQ is older [3]. It is written in Erlang [3].", True),

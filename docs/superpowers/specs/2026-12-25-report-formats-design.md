@@ -95,6 +95,7 @@ a near-duplicate of one, says the same as its evidence. What is left decides.
 | no point on one side of an option | a line that says so, not silence |
 | fewer than `MIN_LINKS` arrows | the list of connections, without a drawing |
 | a part without an arrow | it is left out of the drawing and named below it |
+| more than `MAX_LINKS` arrows | those that bring in a part stay, and a note says how many are left out |
 | the plan call fails | the format from the brief |
 | a fill call fails | that option's places stay empty |
 | the judge fails | the block stays, and says how many of its entries were not checked |
@@ -105,8 +106,8 @@ Each of these is a `format:` note in the report and in `evidence.json`.
 
 ## The diagram
 It shows the parts of one system and what passes between them. An entry is an arrow from the part that acts to the one it
-acts on, with a sentence that names both in this order. Code checks the order, and that one of the lines it rests on
-names both parts; the other checks and the judge are those of every entry.
+acts on, with a sentence that names both in this order. Code checks the order, and that one sentence of the lines it
+rests on names both parts; the other checks and the judge are those of every entry.
 
 - **Evidence.** The notes keep a few claims of a page, and few of these speak of two parts at once. So code reads the
   saved pages behind the notes once more, and offers every sentence that names two or three of the parts word for word,
@@ -125,9 +126,14 @@ names both parts; the other checks and the judge are those of every entry.
 Only where the plan finds that the reader will write, call or install something, or a Revise asks. `graph/samples.py`
 finds the blocks of code on the pages read, fenced or by the form of their lines; of an interactive session it takes what
 was typed. One call names at most `MAX_SAMPLES` of them and their lines by number; code copies these lines when they are
-whole statements (brackets closed, bodies complete), goes on to the end of a statement that was cut short, and refuses
-the rest. So no model writes code. What a sample shows is a model's phrase, kept only where the judge finds it in the
-lines. The code stands under "Code samples" with its page cited and the words "Argus has not run it".
+whole statements (brackets closed, bodies complete, not begun inside one), goes on to the end of a statement that was
+cut short, and refuses the rest. So no model writes code. What a sample shows is a model's phrase, kept only where the
+judge finds it in the lines. The code stands under "Code samples" with its page cited and the words "Argus has not run
+it".
+
+The sentences offered for a diagram and the blocks offered here come from the saved text of the sources, files the user
+added among them, and go to the engine of `content.fill`. With the profile `hybrid-local` that is FreeLLMAPI, though the
+digests are made by Ollama. With `local-ollama` and `local-lmstudio` every model call stays on the machine.
 
 This needed a repair of the page reader: the text extraction ran a block of code in a list together with the words around
 it (all examples of a Sphinx reference are in one) and lost some blocks altogether, commands of an installation guide among

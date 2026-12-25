@@ -188,6 +188,27 @@ def test_half_a_statement_is_no_sample(raw, why):
     assert sample is None and why in reason
 
 
+INSIDE = _blocks(
+    ("python", ["import g", "def f(x):", "    y = g(x)", "    return y", "class A:", "    def f(self):", "        return 1", "", "print(f(1))"]),
+    ("python", ["def f(x):", "    y = {", "        'a': x,", "    }", "    return {", "        'b': y,", "    }", "print(f(1))"]),
+    ("python", ["class A:", "    def f(", "        self, x", "    ):", "        return x", "", "a = A()"]),
+    ("js", ["class A {", "  f() {", "    return 1;", "  }", "  g() {}", "}"]),
+    ("yaml", ["steps:", "  - name: Set up", "    uses: actions/setup-python@v5", "  - run: pytest"]),
+    ("xml", ["<all>", "  <one>", "    <id>x</id>", "  </one>", "</all>"]))
+
+
+@pytest.mark.parametrize("block,first,last,whole", [
+    (1, 1, 9, True), (1, 2, 4, True), (1, 3, 4, False), (1, 4, 4, False),       # "return y" of what?
+    (1, 5, 7, True), (1, 6, 7, True), (1, 7, 7, False), (1, 9, 9, True),        # a method is whole without its class
+    (2, 1, 7, True), (2, 2, 4, False), (2, 5, 7, False),                        # a value in braces is no body
+    (3, 2, 5, True), (4, 2, 4, True), (4, 3, 3, False),
+    (5, 2, 3, True), (5, 3, 3, False), (6, 2, 4, True),                         # an item, an element
+])
+def test_a_sample_does_not_begin_inside_a_body(block, first, last, whole):
+    sample, why = samples.take({"block": block, "first": first, "last": last}, INSIDE)
+    assert (sample is not None) is whole and ("middle" in why) is not whole
+
+
 def test_a_block_that_never_closes_and_one_that_is_too_long():
     blocks = _blocks(("", ["f(", "    1,"]), ("", [f"x{k} = {k}" for k in range(60)]),
                      ("python", ["def f(x):", "", "    return x", "y = 1"]), ("python", ["x = 1", "def f(x):"]))
@@ -386,6 +407,14 @@ def test_a_report_of_prose_gets_code_only_when_it_is_asked_for(monkeypatch, tmp_
     assert len(out["content"]["samples"]) == 1 and out["content"]["block"] is None and out["content"]["next"] == "report_builder"
     later, _ = _run(monkeypatch, {**state, "extend_rounds": 1, "content": out["content"]})
     assert later["content"]["samples"] == out["content"]["samples"] and later["content"]["block"] is None
+
+
+@pytest.mark.parametrize("length,config", [("short", {"compose.format": "plain"}), ("tldr", {})])
+def test_code_that_is_not_there_is_no_reason_for_a_new_text(monkeypatch, tmp_path, length, config):
+    state = {**_state(tmp_path, ("Lazy API", BARE)), "run_config": make_run_config(length, **config), "revise_rounds": 1, "compose_runs": 1}
+    out, _ = _run(monkeypatch, {**state, "content": {"asked": "remove the code"}})
+    assert out["content"]["next"] == "report_builder" and out["model_calls"] == []
+    assert out["errors"] == ["[r2] format: there was no code sample to remove"]
 
 
 def test_code_asked_for_and_not_found_is_said(monkeypatch, tmp_path):

@@ -482,6 +482,7 @@ async def start_run(request: web.Request) -> web.Response:
     if recency is not None:
         overrides["recency"] = recency                   # an overridable root of RunConfig
     if body.get("format") is not None:
+        overrides.pop("compose.format", None)            # "auto" asks for none
         overrides.update((await _asked_format(request, body["format"])).overrides())
     options = {k: _opt(body, k, kind) for k, kind in _START_OPTIONS.items()}
     if options["external_ref"] is not None and not _EXTERNAL_REF.fullmatch(options["external_ref"]):
