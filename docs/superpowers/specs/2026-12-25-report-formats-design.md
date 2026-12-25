@@ -72,7 +72,7 @@ A copy of the whole block is left out of the text. A part of it stays: the write
 A drawing it makes on its own, of characters or in a diagram language, is left out and noted: nothing stands behind its
 arrows.
 
-With the free proxy both calls, and the writers', ask for little hidden thinking (`reasoning_effort` in
+With the free proxy both calls, the writers' and the judge's ask for little hidden thinking (`reasoning_effort` in
 `argus_engines.json`): a model that thinks as long as it likes uses the reply's token limit up, and its text is cut off.
 
 ### Revise
