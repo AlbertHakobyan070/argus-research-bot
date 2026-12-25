@@ -165,8 +165,7 @@ _TRUNCATION_CAP = 4096
 _NUDGE = "Reply with only the JSON object."
 # A markdown role's validate retry. "/no_think" turns the thinking of NVIDIA's Nemotron models off (Qwen's know it, too):
 # without it a free one spent all its tokens on notes to itself, eight times out of eight. To the others it is a stray word.
-# Not for a JSON role: without its thinking the same model, as the judge, let every second false claim pass, and it put
-# true sentences into the wrong cells of a table.
+# Not for a JSON role: as the judge the same model let every second false claim pass without its thinking.
 _MD_NUDGE = "Reply with only the complete markdown text. /no_think"
 _driver = OpenAICompatDriver()
 _sleep = time.sleep

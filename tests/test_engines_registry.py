@@ -398,10 +398,8 @@ async def test_shipped_engines_file_validates_without_io(no_network):
                                  "local-lmstudio", "hybrid-local"}
     # Gemini's hidden thinking left 80 visible tokens of 2048 and 160 of 4096: JSON and report texts were cut off
     assert {(name, role): b.primary.extra_body for name, prof in cfg.profiles.items() for role, b in prof.roles.items()
-            if b.primary.extra_body} == {key: {"reasoning_effort": "low"} for key in (
-                *((name, role) for role in ("content.plan", "content.fill", "compose.section", "compose.flat", "compose.analyst")
-                  for name in ("free-proxy", "proxy+direct-judge", "hybrid-local")),
-                ("free-proxy", "panel.grounding"), ("hybrid-local", "panel.grounding"))}      # the third has a judge of its own
+            if b.primary.extra_body} == {(name, role): {"reasoning_effort": "low"} for role in ("content.plan", "content.fill", "compose.section", "compose.flat", "compose.analyst")
+                                         for name in ("free-proxy", "proxy+direct-judge", "hybrid-local")}
 
 
 async def test_shipped_profiles_declare_the_v3_failure_policy(no_network):

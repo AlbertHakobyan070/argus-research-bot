@@ -213,10 +213,7 @@
         "panel.grounding": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "judge",
-            "extra_body": {
-              "reasoning_effort": "low"
-            }
+            "model_from_preferences": "judge"
           },
           "on_exhausted": "skip_item"
         },
@@ -897,10 +894,7 @@
         "panel.grounding": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "judge",
-            "extra_body": {
-              "reasoning_effort": "low"
-            }
+            "model_from_preferences": "judge"
           },
           "on_exhausted": "skip_item"
         },
