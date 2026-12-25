@@ -142,7 +142,10 @@
         "compose.analyst": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "degrade"
         },
@@ -187,10 +190,23 @@
           },
           "on_exhausted": "skip_item"
         },
+        "compose.flat": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "raise"
+        },
         "compose.section": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "skip_item"
         },
@@ -273,7 +289,10 @@
         "compose.analyst": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "degrade"
         },
@@ -318,10 +337,23 @@
           },
           "on_exhausted": "skip_item"
         },
+        "compose.flat": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "raise"
+        },
         "compose.section": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "skip_item"
         },
@@ -791,7 +823,10 @@
         "compose.analyst": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "degrade"
         },
@@ -836,10 +871,23 @@
           },
           "on_exhausted": "skip_item"
         },
+        "compose.flat": {
+          "primary": {
+            "provider": "freellmapi",
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
+          },
+          "on_exhausted": "raise"
+        },
         "compose.section": {
           "primary": {
             "provider": "freellmapi",
-            "model_from_preferences": "strong"
+            "model_from_preferences": "strong",
+            "extra_body": {
+              "reasoning_effort": "low"
+            }
           },
           "on_exhausted": "skip_item"
         },
