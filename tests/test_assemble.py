@@ -7,7 +7,7 @@ real sectioned path with the writer/TL;DR/extraction LLM calls stubbed.
 import pytest
 
 from argus.graph.assemble import (
-    assemble_draft, normalize_cite_markers, strip_fences, strip_footnote_definitions, tables_as_lists)
+    assemble_draft, normalize_cite_markers, strip_drawings, strip_fences, strip_footnote_definitions, tables_as_lists)
 from argus.graph.compose import _body
 
 SECTIONS = [
@@ -212,3 +212,46 @@ def test_a_table_ends_where_a_block_of_code_begins():
     "| a | b |\n\n| c | d |", "Heading\n---\n\ntext", ""])
 def test_what_is_no_table_is_left_alone(md):
     assert tables_as_lists(md) == md
+
+
+# ---------------------------------------------------------------------------
+# A writer's own drawing
+# ---------------------------------------------------------------------------
+
+DRAWN = '''+----------+        1. Write Message        +-------------------------+
+   | Producer | -----------------------------> | Partition Leader Broker |
+   +----------+                                +-------------------------+
+                                                            |
+                                               2. Pull Fetch Request
+                                                            v
+   +------------------+     3. Find Coordinator    +-------------------------+
+   | Consumer Group   | -------------------------> | Any Kafka Broker        |
+   +------------------+                            +-------------------------+'''   # as a free model put it into a report
+
+
+@pytest.mark.parametrize("drawing", [
+    DRAWN, f"```\n{DRAWN}\n```",
+    "┌──────────┐     ┌────────┐\n│ Producer │────▶│ Broker │\n└──────────┘     └────────┘",
+    "[Producer] --> [Broker] --> [Consumer]\n                   |\n                   v\n               [Replica]\n",
+    "+--------+\n| Broker |\n+--------+\n\n    |\n    v\n\n+----------+\n| Consumer |\n+----------+",
+    "```mermaid\nflowchart TD\n    A[Producer] --> B[Broker]\n\n    B --> C[Consumer]\n```",
+    "~~~ dot\ndigraph { a -> b }\n~~~",
+    "    Producer ---> Leader broker (partition P) ---> Consumer (reads from leader) [6]\n"                # a real one, too
+    "                          |\n                          | followers fetch from leader like consumers [6]\n"
+    "                          v\n                  Follower brokers (identical logs) [6]"])
+def test_a_writers_own_drawing_is_left_out(drawing):
+    assert strip_drawings(f"Text before [1].\n\n{drawing}\n\nAfter [2].") == "Text before [1].\n\nAfter [2]."
+
+
+def test_the_prose_around_a_drawing_stays():
+    assert strip_drawings(f"One [1].\n{DRAWN}\nTwo [2].\n\n- Three [3].") == "One [1].\nTwo [2].\n\n- Three [3]."
+    assert strip_drawings("One [1].\n   |\n   v\n[Broker]\n   |\n   v\nTwo [2].") == "One [1].\nTwo [2]."
+    assert _body(f"## Flow\n\n{DRAWN}\n\nA producer writes to the leader [1, 2].", "Flow")[0] == "A producer writes to the leader [1][2]."
+
+
+@pytest.mark.parametrize("md", [
+    "| A | B |\n|---|---|\n| 1 | 2 |\n| | |", "| Part |\n|---|\n| Broker |", "Kafka ── a log ── keeps order [1].",
+    "Heading\n---\n\n- C++ [1]\n- a | b, `a --> b`, x^2\n\n---\n\nSee [1] -> [2].", "$$\n\\|x\\|_2\n+ \\lambda |w|\n= v\n$$",
+    "```python\nprint('+-----+')\nx = a | b\n```", "```\na | b\n\nc --> d\n```", "A → B → C [1].", ""])
+def test_what_is_no_drawing_is_left_alone(md):
+    assert strip_drawings(md) == md

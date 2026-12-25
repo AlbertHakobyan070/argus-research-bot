@@ -274,6 +274,51 @@ def tables_as_lists(md: str) -> str:
     return "\n".join(out)
 
 
+# What only a drawing made of characters has: a box's edge or corner, an arrow from box to box …
+_EDGE = re.compile(r"\+[-=]{3,}|[-=]{3,}\+|[┌┐└┘├┤┬┴┼╭╮╰╯╔╗╚╝╠╣╦╩╬]|[\])]\s*[-=]{2,}>\s*[\[(]")
+# … and a line of nothing but the strokes and arrowheads between the boxes.
+_STROKES = re.compile(r"(?=.*[|v^│↑↓▲▼])[\s|/\\v^<>+=.\-─│←-↓▲▼◀▶]+", re.I)
+_SENTENCE = re.compile(r"[.!?:](?:\s*\[\d{1,3}\])*\s*$")                                   # how a line of prose ends
+_DRAWS = re.compile(r"\s*(?:mermaid|dot|graphviz|plantuml|puml|ascii)", re.I)        # a fence that says so itself
+
+
+def strip_drawings(md: str) -> str:
+    """``md`` without the drawings a writer made in it, of characters or in a diagram language: no claim
+    stands behind their arrows, the judge reads sentences only, and outside a fence they are a heap of signs
+    on the page. The report's own diagram is drawn from checked entries (``glance.py``)."""
+    lines, out, k = md.split("\n"), [], 0
+    while k < len(lines):
+        if not lines[k].strip():
+            out.append(lines[k])
+            k += 1
+            continue
+        fence = _FENCE.fullmatch(lines[k])
+        if fence:
+            end = next((j + 1 for j in range(k + 1, len(lines)) if (m := _FENCE.fullmatch(lines[j]))
+                        and m[1].startswith(fence[1]) and not m[2].strip()), len(lines))
+        else:
+            end = next((j for j in range(k + 1, len(lines)) if not lines[j].strip() or _FENCE.fullmatch(lines[j])), len(lines))
+        block = lines[k:end]
+        k = end
+        marks = [i for i, line in enumerate(block) if _EDGE.search(line) or _STROKES.fullmatch(line)]
+        table = sum(bool(_DELIMITER_ROW.fullmatch(line)) for line in block) == 1
+        if fence:
+            left = [] if _DRAWS.match(fence[2]) or len(marks) > 1 else block
+        elif not marks or table or len(marks) == 1 < len(block):
+            left = block
+        else:
+            top, end = marks[0], marks[-1] + 1
+            if top and _STROKES.fullmatch(block[top]) and not _SENTENCE.search(block[top - 1]):        # strokes lead to
+                top -= 1                                                                               # a box without an edge
+            if end < len(block) and _STROKES.fullmatch(block[end - 1]) and not _SENTENCE.search(block[end]):
+                end += 1
+            left = block[:top] + block[end:]
+        out += left
+        while not left and k < len(lines) and not lines[k].strip():        # one gap less than there were blocks
+            k += 1
+    return "\n".join(out)
+
+
 def assemble_draft(*, tldr: str | None, sections: list[dict], analysis_md: str | None,
                    appendices: list[str] | None = None, fetched: list[dict], flat: bool,
                    tldr_heading: str = "TL;DR", glance: str = "", code: str = "") -> str:

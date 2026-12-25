@@ -709,6 +709,21 @@ def test_footnote_definitions_in_the_flat_reply_are_removed_and_recorded(monkeyp
     assert '[r1] cite: removed footnote definition [^1] in section "Report"' in out["errors"]
 
 
+def test_a_writers_own_drawing_is_left_out_and_recorded(monkeypatch):
+    drawing = "+--------+     +--------+\n| Client | --> | Broker |\n+--------+     +--------+"
+    text = "Graphs pause at interrupts [1]. Checkpoints persist the state [2]."
+    note = '[r1] compose: section "{}" — a drawing by the writer left out: nothing stands behind its arrows'
+    _llm(monkeypatch, write={"A": f"{drawing}\n\n{text}"})
+    out = compose_node(_state())
+    assert next(s for s in out["sections"] if s["title"] == "A")["md"] == text
+    assert [e for e in out["errors"] if "drawing" in e] == [note.format("A")]
+    fake_llm(monkeypatch, lambda system, human: f"{drawing}\n\n{text}" if system.startswith(FLAT_SYSTEM) else json.dumps(
+        {"findings": [{"claim": "Graphs pause", "sentence": "Graphs pause at interrupts [1].", "source_ids": [1]}]}))
+    out = compose_node(_state(length="short", run_config=make_run_config("short"), outline={"sections": [], "changed_sections": []}))
+    assert out["sections"][0]["md"] == text
+    assert [e for e in out["errors"] if "drawing" in e] == [note.format("Report")]
+
+
 def test_a_too_short_flat_reply_is_retried_for_markdown_never_json(monkeypatch):     # re-review probe (item 20)
     body = "X is true, as the source states it plainly [1]. More text here."
 

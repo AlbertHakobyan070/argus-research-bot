@@ -58,7 +58,7 @@ from ..formulas import autoformat, clip
 from . import run_config
 from .archetypes import TEMPLATES
 from .assemble import (ANALYSIS_SECTION, CITE_RE, assemble_draft, normalize_cite_markers, strip_duplicate_heading,
-                       strip_fences, strip_footnote_definitions, tables_as_lists)
+                       strip_drawings, strip_fences, strip_footnote_definitions, tables_as_lists)
 from .glance import HEADING, shown
 from .grounding import check_grounding, grounding_warning_prompt, namer
 from .jsonx import parse_json_obj
@@ -95,7 +95,8 @@ Rules:
    evidence.
 4. Where sources conflict, present both sides with their citations.
 5. Write tight, information-dense prose. ### sub-headings and lists are
-   allowed, tables are not.
+   allowed, tables and drawings are not, even if the topic asks for one:
+   the program draws what the evidence holds.
 6. Show a formula the section rests on (a definition, an objective, an
    estimator, a bound) instead of describing it: from the notes, in LaTeX,
    $…$ inside a sentence or $$…$$ on a line of its own for a main one,
@@ -120,7 +121,9 @@ Rules:
    evidence note. Every number/date/name must come from the evidence.
 3. Write the findings as short paragraphs or a numbered list, each point
    1-2 sentences with its citations. No headings (added automatically), no
-   tables, no summary paragraph, no Sources section (added automatically).
+   tables and no drawings, even if the question asks for one (the program
+   draws what the evidence holds), no summary paragraph, no Sources
+   section (added automatically).
 4. Show a formula the answer rests on instead of describing it or saying
    that there is one: from the notes, in LaTeX, $…$ inside a sentence or
    $$…$$ on a line of its own, cited like any claim, its symbols explained,
@@ -216,7 +219,10 @@ def _budget_lines(rnd: int, title: str, left_out: str) -> list[str]:
 
 def _cut_lines(rnd: int, title: str, res: llm.LLMResult) -> list[str]:
     cut = res.record.finish_reason == "length"                 # still, after the second call llm.complete makes for it
-    return [f'[r{rnd}] compose: section "{title}" — written from a reply cut off at the token limit'] if cut else []
+    lines = [f'[r{rnd}] compose: section "{title}" — written from a reply cut off at the token limit'] if cut else []
+    if strip_drawings(text := strip_fences(res.text)) != text:
+        lines.append(f'[r{rnd}] compose: section "{title}" — a drawing by the writer left out: nothing stands behind its arrows')
+    return lines
 
 
 def _footnote_lines(rnd: int, title: str, ids: list[int]) -> list[str]:
@@ -394,9 +400,9 @@ class _Ctx:
 
 def _body(reply: str, title: str = "") -> tuple[str, list[int]]:
     """A writer's reply after its clean-up — without a fence around it, a repeated ``title`` and footnote definitions,
-    a table as a list — and the definitions' ids. A cut-off reply and the second one are weighed after it, too."""
+    a table as a list, no drawing — and the definitions' ids. A cut-off reply and the second one are weighed after it, too."""
     md, defs = strip_footnote_definitions(tables_as_lists(normalize_cite_markers(autoformat(
-        strip_duplicate_heading(strip_fences(reply), title)))))
+        strip_duplicate_heading(strip_drawings(strip_fences(reply)), title)))))
     return md.strip(), defs
 
 
