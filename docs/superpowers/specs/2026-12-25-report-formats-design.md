@@ -130,13 +130,13 @@ rests on names both parts; the other checks and the judge are those of every ent
 - **Chat.** No Telegram message can hold a drawing: it has the list, and a line that says where the drawing is.
 
 ## Code samples
-Only where the plan finds that the reader will write, call or install something, or a Revise asks. `graph/samples.py`
-finds the blocks of code on the pages read, fenced or by the form of their lines; of an interactive session it takes what
-was typed. One call names at most `MAX_SAMPLES` of them and their lines by number; code copies these lines when they are
-whole statements (brackets closed, bodies complete, not begun inside one), goes on to the end of a statement that was
-cut short, and refuses the rest. So no model writes code. What a sample shows is a model's phrase, kept only where the
-judge finds it in the lines. The code stands under "Code samples" with its page cited and the words "Argus has not run
-it".
+For a how-to, where the question's words ask for code ("with code examples"; "without code" means none), where the plan
+finds that the reader will write, call or install something, or where a Revise asks. `graph/samples.py` finds the blocks
+of code on the pages read, fenced or by the form of their lines; of an interactive session it takes what was typed. One
+call names at most `MAX_SAMPLES` of them and their lines by number; code copies these lines when they are whole
+statements (brackets closed, bodies complete, not begun inside one), goes on to the end of a statement that was cut
+short, and refuses the rest. So no model writes code. What a sample shows is a model's phrase, kept only where the judge
+finds it in the lines. The code stands under "Code samples" with its page cited and the words "Argus has not run it".
 
 The sentences offered for a diagram and the blocks offered here come from the saved text of the sources, files the user
 added among them, and go to the engine of `content.fill`. With the profile `hybrid-local` that is FreeLLMAPI, though the

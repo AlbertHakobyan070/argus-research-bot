@@ -394,7 +394,7 @@ def _options(offered: list[dict], brief: ResearchBrief, block: str, lines: list[
     options = list(_planned(brief, block))
     groups = [names for o in offered
               if (names := short_names([*_heads(o.get("name"), diagram), *(o["also"] if isinstance(o.get("also"), list) else [])]))]
-    if diagram:
+    if diagram and not _LETS_GO.search(asked):                  # "remove the broker" is no wish for that word
         groups = _plain(groups, said)
     if _LETS_GO.search(asked):
         options = [o for o in options if any(same(names[0], o) for names in groups)] or options
@@ -503,9 +503,12 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
     steps, bullets = (_ints(x if isinstance(x := raw.get(form), list) else [], lambda k: 0 <= k < len(brief.sub_questions))
                       for form in ("steps", "bullets"))
     forms = {**{str(k): "bullets" for k in [k for k in bullets if k not in steps][:_MAX_BULLETS]}, **{str(k): "steps" for k in steps}}
+    code = asked_code(state.get("user_request") or "")[0]       # the question's own words, then a how-to, then the model;
+    if code is None:                                            # the samples are chosen by what the pages hold, or not at all
+        code = "howto" in (name, brief.archetype) or raw.get("code") is True
     return {"format": fmt, "from": brief.archetype, "why": why, "block": block, "options": options, "also": also,
             "criteria": criteria, "forms": forms, "entries": [], "rejected": [], "seen": 0,
-            "code": raw.get("code") is True, "samples": []}, calls, errors
+            "code": code, "samples": []}, calls, errors
 
 
 # ---------------------------------------------------------------------------

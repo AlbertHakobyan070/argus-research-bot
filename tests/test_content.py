@@ -898,6 +898,14 @@ def test_a_part_the_sources_call_by_a_plain_word_is_one(monkeypatch, offered, ke
     assert out["content"]["options"] == kept
 
 
+def test_the_plain_word_a_reader_wants_gone_does_not_come_back():
+    parts = ["Producer", "Leader broker", "Follower broker"]
+    lines = [{"claim": f"The producer writes batch {k} to the broker.", "quote": ""} for k in range(3)]
+    brief = content_mod.ResearchBrief(sub_questions=[], archetype="system", options=["Broker", *parts])
+    offered = [{"name": n, "also": []} for n in parts]
+    assert content_mod._options(offered, brief, "diagram", lines, "Remove the broker, the leader and the follower are enough")[0] == parts
+
+
 def test_an_arrow_can_rest_on_a_sentence_of_the_page(monkeypatch, tmp_path):
     """The notes keep a few claims of a page. What it says of two parts in one sentence is offered word for word."""
     page = tmp_path / "3.md"

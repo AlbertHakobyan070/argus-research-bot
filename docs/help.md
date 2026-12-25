@@ -119,8 +119,9 @@ connections alone. It shows what the pages read say, each arrow with its source,
 and not every connection there is; a part they say nothing checkable about is
 named below it.
 
-**Code samples.** When the answer is something to write, call or install, the
-report also shows a sample or two under **Code samples**. No model writes them:
+**Code samples.** When the answer is something to write, call or install, or
+your question says "with code examples", the report also shows a sample or two
+under **Code samples** ("without code" leaves them out). No model writes them:
 the lines are copied from the pages read, with the page cited. Argus has not
 run them.
 

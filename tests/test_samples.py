@@ -294,8 +294,24 @@ def test_at_most_two_samples_and_none_twice(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("code,pages", [(False, [("Lazy API", BARE)]), (True, [("About Polars", "Polars is fast.")])])
 def test_no_call_when_no_code_is_wanted_or_there_is_none(monkeypatch, tmp_path, code, pages):
-    out, seen = _run(monkeypatch, _state(tmp_path, *pages), code=code, chosen=[])
+    state = _state(tmp_path, *pages, user_request="What is Polars?")
+    state["brief"]["archetype"] = "explainer"
+    out, seen = _run(monkeypatch, state, code=code, chosen=[])
     assert out["content"]["samples"] == [] and seen["choose"] == []
+
+
+@pytest.mark.parametrize("request_,archetype,chosen,there", [
+    ("How do I group a CSV with Polars?", "howto", "", True),
+    ("Grouping a CSV with Polars", "explainer", "howto", True),
+    ("Compare Polars and DuckDB, with code examples", "comparison", "", True),
+    ("How do I group a CSV without code?", "howto", "", False)])
+def test_the_words_of_the_question_and_a_how_to_come_before_the_planner(monkeypatch, tmp_path, request_, archetype, chosen, there):
+    """Two of the free models said "no code" to each of these, however they were asked."""
+    state = _state(tmp_path, ("Lazy API", BARE), user_request=request_)
+    state["brief"]["archetype"] = archetype
+    state["run_config"] = make_run_config("short", **({"compose.format": chosen} if chosen else {}))
+    out, _ = _run(monkeypatch, state, code=not there, chosen=[{"block": 1, "shows": "Groups lazily"}])
+    assert bool(out["content"]["samples"]) is there
 
 
 def test_a_page_that_is_gone_has_no_code(monkeypatch, tmp_path):
