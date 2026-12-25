@@ -2029,7 +2029,7 @@ class PinnedPick:
     def __call__(self, state, runtime: Runtime) -> dict:
         if not state.get("append_only"):
             return {"fetched": [{"url": "https://w.example/x", "title": "W", "excerpt": "x"}], "evidence": []}
-        p = research_mod._Pass(state, require(state), ResearchBrief.model_validate(state.get("brief") or {}), None)
+        p = research_mod._Pass(state, require(state), ResearchBrief.model_validate(state.get("brief") or {}), None, [])
         picked: list[str] = []
         p.wave = lambda sources, **kw: picked.extend(s["url"] for s in sources)
         p.append_pass()
