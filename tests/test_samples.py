@@ -303,6 +303,7 @@ def test_no_call_when_no_code_is_wanted_or_there_is_none(monkeypatch, tmp_path, 
 @pytest.mark.parametrize("request_,archetype,chosen,there", [
     ("How do I group a CSV with Polars?", "howto", "", True),
     ("Grouping a CSV with Polars", "explainer", "howto", True),
+    ("How to remove dead code from a Polars script", "howto", "", True),
     ("Compare Polars and DuckDB, with code examples", "comparison", "", True),
     ("How do I group a CSV without code?", "howto", "", False)])
 def test_the_words_of_the_question_and_a_how_to_come_before_the_planner(monkeypatch, tmp_path, request_, archetype, chosen, there):

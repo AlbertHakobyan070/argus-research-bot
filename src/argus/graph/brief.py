@@ -274,6 +274,18 @@ def asked_code(note: str) -> tuple[bool | None, bool]:
     return wanted, wanted is not None and re.fullmatch(_ORDER, note, re.I) is not None
 
 
+# In a question "remove dead code" and "without code changes" are what it is about: only these words at its end, or
+# before a comma, are a wish.
+_CODELESS = (r"\b(?:no|without|skip|omit|leave out|do(?:n['’]?t| not) (?:want|need|show|include|add))(?: (?:any|the|some))?"
+             r" (?:code|snippets?|commands?)(?: (?:samples?|examples?|snippets?|blocks?))?(?= please\b|\s*(?:[.,;:!?)]|$))")
+
+
+def question_code(question: str) -> bool | None:
+    """Whether the question itself asks for code samples; None where its words do not say."""
+    question = " ".join(question.split())
+    return False if re.search(_CODELESS, question, re.I) else True if re.search(_CODE, question, re.I) else None
+
+
 def short_names(raw, ok=lambda name: True) -> list[str]:
     """The strings of ``raw`` as short distinct names (compared the way the grounding check normalises them), those
     that are too long, empty or not ``ok`` left out. No "|": they become the heads of a table."""

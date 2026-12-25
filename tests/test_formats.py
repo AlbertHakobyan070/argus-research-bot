@@ -12,7 +12,7 @@ import json
 import pytest
 
 from argus.graph.archetypes import TEMPLATES
-from argus.graph.brief import BRIEF_SYSTEM, _parse_brief, asked_block, asked_code, asked_format, brief_node
+from argus.graph.brief import BRIEF_SYSTEM, _parse_brief, asked_block, asked_code, asked_format, brief_node, question_code
 from argus.graph.run_config import RunConfig
 
 from helpers import fake_engines_snapshot, fake_llm, make_run_config
@@ -191,6 +191,22 @@ def test_a_revise_request_changes_the_block_only_when_its_words_name_it(note, bl
 ])
 def test_what_a_revise_request_wants_of_the_code_samples(note, wanted, alone):
     assert asked_code(note) == (wanted, alone)
+
+
+@pytest.mark.parametrize("question,wanted", [
+    ("Explain Python decorators, with code examples", True), ("What is the time complexity of quicksort? Include code", True),
+    ("Show me the commands to install Docker on Ubuntu", True),
+    ("How do I group a CSV without code?", False), ("Compare FastAPI and Flask, no code please", False),
+    ("Without code, how does a neural network learn?", False), ("How does OAuth work? Don't include any code samples.", False),
+    # there is no report yet that code could be taken out of: these are what the question is about
+    ("How to get rid of legacy code", None), ("How do I deploy without code changes?", None),
+    ("Which no code platform is best for a small shop?", None), ("Compare VS Code and Zed", None), ("How does Morse code work?", None)])
+def test_what_a_question_says_about_code(question, wanted):
+    assert question_code(question) is wanted
+
+
+def test_a_question_about_removing_code_wants_no_less_of_it():
+    assert question_code("How to remove dead code from a Python project") is not False
 
 
 # ---------------------------------------------------------------------------

@@ -46,7 +46,7 @@ from ..engines.roles import DEGRADABLE_ROLES
 from ..formulas import clip, mask
 from . import run_config, samples
 from .archetypes import DEFAULT_ARCHETYPE, TEMPLATES
-from .brief import MAX_CRITERIA, MAX_OPTIONS, asked_block, asked_code, short_names
+from .brief import MAX_CRITERIA, MAX_OPTIONS, asked_block, asked_code, question_code, short_names
 from .calc import _matches, number_readings, stated_numbers
 from .glance import HEADING
 from .grounding import namer, normalise
@@ -503,7 +503,7 @@ def _plan(state, rc: run_config.RunConfig, brief: ResearchBrief, lines: list[dic
     steps, bullets = (_ints(x if isinstance(x := raw.get(form), list) else [], lambda k: 0 <= k < len(brief.sub_questions))
                       for form in ("steps", "bullets"))
     forms = {**{str(k): "bullets" for k in [k for k in bullets if k not in steps][:_MAX_BULLETS]}, **{str(k): "steps" for k in steps}}
-    code = asked_code(state.get("user_request") or "")[0]       # the question's own words, then a how-to, then the model;
+    code = question_code(state.get("user_request") or "")       # the question's own words, then a how-to, then the model;
     if code is None:                                            # the samples are chosen by what the pages hold, or not at all
         code = "howto" in (name, brief.archetype) or raw.get("code") is True
     return {"format": fmt, "from": brief.archetype, "why": why, "block": block, "options": options, "also": also,
