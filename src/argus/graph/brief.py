@@ -274,16 +274,19 @@ def asked_code(note: str) -> tuple[bool | None, bool]:
     return wanted, wanted is not None and re.fullmatch(_ORDER, note, re.I) is not None
 
 
-# In a question "remove dead code" and "without code changes" are what it is about: only these words at its end, or
-# before a comma, are a wish.
+# In a question "remove dead code" and "without code changes" are what it is about: only these words at its end, before
+# a comma, or before "in the report", "and" or "for" are a wish.
 _CODELESS = (r"\b(?:no|without|skip|omit|leave out|do(?:n['’]?t| not) (?:want|need|show|include|add))(?: (?:any|the|some))?"
-             r" (?:code|snippets?|commands?)(?: (?:samples?|examples?|snippets?|blocks?))?(?= please\b|\s*(?:[.,;:!?)]|$))")
+             r" (?:code|snippets?|commands?)(?: (?:samples?|examples?|snippets?|blocks?))?"
+             r"(?= (?:please|and|or|but|for|in (?:the|your|this|my) (?:report|answer|text|pdf))\b|\s*(?:[.,;:!?)]|$))")
 
 
 def question_code(question: str) -> bool | None:
     """Whether the question itself asks for code samples; None where its words do not say."""
     question = " ".join(question.split())
-    return False if re.search(_CODELESS, question, re.I) else True if re.search(_CODE, question, re.I) else None
+    if re.search(_CODELESS, question, re.I):
+        return False
+    return True if re.search(_CODE, re.sub(_NO_CODE, " ", question, flags=re.I), re.I) else None
 
 
 def short_names(raw, ok=lambda name: True) -> list[str]:

@@ -198,9 +198,12 @@ def test_what_a_revise_request_wants_of_the_code_samples(note, wanted, alone):
     ("Show me the commands to install Docker on Ubuntu", True),
     ("How do I group a CSV without code?", False), ("Compare FastAPI and Flask, no code please", False),
     ("Without code, how does a neural network learn?", False), ("How does OAuth work? Don't include any code samples.", False),
+    ("Explain Python decorators without code examples in the report.", False), ("Explain OAuth without code in the answer", False),
+    ("Explain decorators, no code snippets and no tables", False), ("How do I build a website without code for free?", False),
     # there is no report yet that code could be taken out of: these are what the question is about
     ("How to get rid of legacy code", None), ("How do I deploy without code changes?", None),
-    ("Which no code platform is best for a small shop?", None), ("Compare VS Code and Zed", None), ("How does Morse code work?", None)])
+    ("Which no code platform is best for a small shop?", None), ("Compare VS Code and Zed", None), ("How does Morse code work?", None),
+    ("How do I leave out code in R Markdown output?", None), ("Why do READMEs without code blocks rank lower?", None)])
 def test_what_a_question_says_about_code(question, wanted):
     assert question_code(question) is wanted
 
