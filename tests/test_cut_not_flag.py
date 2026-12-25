@@ -200,6 +200,16 @@ def test_a_section_emptied_by_the_cuts_is_dropped(monkeypatch, tmp_path):
     assert "## Lonely" not in md and "## Mechanism" in md
 
 
+def test_the_report_names_the_users_sections_it_has_not(monkeypatch, tmp_path):
+    """Said of the report as it is: a section that found its evidence in a later pass is no longer missing."""
+    own = {"compose.analyst": False, "compose.format": "howto", "compose.sections": ["Mechanism", "Usage", "Price"]}
+    out, md, *_ = _report(monkeypatch, tmp_path, _state(run_config=make_run_config("medium", **own)))
+    note = "[r1] format: no section of its own, for lack of evidence or text: Price"
+    assert note in out["errors"] and f"- {note}" in md.split("## Degradation notes")[1]
+    whole, *_ = _report(monkeypatch, tmp_path / "whole", _state(run_config=make_run_config("medium", **{**own, "compose.sections": ["Usage"]})))
+    assert not [e for e in whole.get("errors", []) if "no section of its own" in e]
+
+
 def test_the_tldr_is_built_after_the_cuts_from_the_first_kept_finding_of_each_section(monkeypatch, tmp_path):
     out, md, _, evidence, _ = _report(monkeypatch, tmp_path, _state())
     tldr = ("## TL;DR\n\n_TL;DR — compiled from the report's own cited, judged findings_\n\n"

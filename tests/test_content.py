@@ -11,6 +11,7 @@ import json
 import pytest
 
 from argus import llm
+from argus.graph import content as content_mod
 from argus.graph.content import FILL_SYSTEMS, PLAN_SYSTEM, content_node
 from argus.graph.panel import GROUNDING_SYSTEM
 
@@ -533,6 +534,37 @@ def test_a_revise_can_name_a_point_by_its_words(monkeypatch, asked, now, left):
     state |= done | {"content": {**done["content"], "asked": asked}}
     out, _ = _run(monkeypatch, state, plan={"format": "tradeoffs", "options": [{"name": "Kafka"}]}, fill=points(now))
     assert [(e["side"], e["value"]) for e in out["content"]["entries"]] == left
+
+
+def test_a_point_the_reader_removed_stays_away_until_asked_for_again(monkeypatch):
+    points = {"keeps the order": "Keeps the order of messages", "605": "Reached 605 MB/s in a benchmark",
+              "700": "Reached 700 MB/s in a second benchmark", "Apache": "Is under the Apache License"}
+    state = _state([_note(1, "Kafka keeps the order of messages"), _note(2, "Kafka reached 605 MB/s in a benchmark")],
+                   brief={"archetype": "tradeoffs", "options": ["Kafka"], "criteria": []})
+
+    def after(state, asked="", *more):
+        """One more pass: a Revise with ``asked``, or an Extend that brought the notes ``more``."""
+        state = {**state, "evidence": [*state["evidence"], *more], "content": {**(state.get("content") or {}), **({"asked": asked} if asked else {})}}
+        return state | _run(monkeypatch, state, plan={"format": "tradeoffs"}, fill=lambda human: json.dumps({"entries": [
+            {"side": "for", "value": value, "lines": [_line(human, words)]} for words, value in points.items() if words in human]}))[0]
+
+    def said(state) -> set[str]:
+        return {words for words, value in points.items() if value in [e["value"] for e in state["content"]["entries"]]}
+    removed = after(after(state), "remove the benchmark claim from the pros and cons")
+    assert said(removed) == {"keeps the order"}
+    later = after(removed, "", _note(3, "Kafka reached 700 MB/s in a second benchmark", "Kafka is under the Apache License 2.0"))
+    assert said(later) == {"keeps the order", "Apache"}, "an Extend finds others, not that one"
+    assert said(after(later, "add the license to the pros and cons")) == {"keeps the order", "Apache"}, "a request about another point"
+    assert "605" in said(after(later, "bring the benchmark back into the pros and cons"))
+
+
+def test_a_removal_names_the_options_of_its_time(monkeypatch):
+    """"The benchmark of RabbitMQ" is none of Kafka's, also when only Kafka is left."""
+    content = {"block": "sides", "options": ["Kafka"], "also": {}, "criteria": [], "entries": [],
+               "requests": [{"asked": "remove the benchmark of RabbitMQ from the pros and cons", "options": ["Kafka", "RabbitMQ"]}]}
+    point = {"option": "Kafka", "side": "for", "criterion": "", "value": "Reached 605 MB/s in a benchmark"}
+    assert not content_mod._gone(point, content)
+    assert content_mod._gone({**point, "option": "RabbitMQ"}, {**content, "options": ["Kafka", "RabbitMQ"]})
 
 
 def test_a_revise_to_another_format_starts_its_entries_afresh(monkeypatch):

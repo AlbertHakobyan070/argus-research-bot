@@ -314,6 +314,14 @@ def test_a_starved_new_section_merges_into_the_last_existing_one(monkeypatch):
     assert out["outline"]["changed_sections"] == ["Basics", "Uses"]
 
 
+def test_a_new_section_whose_notes_stand_in_two_others_merges_away(monkeypatch):
+    reply = {"assign": [{"note_id": 9, "section": "Basics"}, {"note_id": 9, "section": "Uses"}],
+             "new_section": {"title": "Deployment", "focus": "who", "sub_qs": [4], "note_ids": [9]}}
+    fake_llm(monkeypatch, lambda system, human: json.dumps(reply))
+    out = outline_node(_extend_state([_note(9, [4])]))
+    assert _layout(out) == [("Basics", [0, 1], [1, 2, 3, 4, 9]), ("Uses", [2, 3, 4], [5, 6, 7, 8, 9])]
+
+
 def test_extend_degrade_allocates_the_new_notes_by_overlap(monkeypatch):
     fake_llm(monkeypatch, lambda system, human: "Put 9 under Basics.")
     out = outline_node(_extend_state([_note(9, [1]), _note(10, [3])]))

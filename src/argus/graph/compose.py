@@ -395,7 +395,7 @@ class _Ctx:
 def _body(reply: str, title: str = "") -> tuple[str, list[int]]:
     """A writer's reply after its clean-up — without a fence around it, a repeated ``title`` and footnote definitions,
     a table as a list — and the definitions' ids. A cut-off reply and the second one are weighed after it, too."""
-    md, defs = strip_footnote_definitions(normalize_cite_markers(tables_as_lists(autoformat(
+    md, defs = strip_footnote_definitions(tables_as_lists(normalize_cite_markers(autoformat(
         strip_duplicate_heading(strip_fences(reply), title)))))
     return md.strip(), defs
 

@@ -200,6 +200,9 @@ def report_builder_node(state: ArgusState) -> dict:
         def body(s: dict) -> str:       # a section titled "Analysis" composed before compose renamed it keeps its body
             return s["md"] if analysis and s["title"] == ANALYSIS_SECTION else cut_mds[s["title"]]
         kept_sections = [{**s, "md": body(s)} for s in sections if body(s).strip()]
+        absent = [t for t in rc.compose.sections if t not in {s["title"] for s in kept_sections}]
+        if absent and rc.length != "tldr":
+            new_errors.append(f"[r{rnd}] format: no section of its own, for lack of evidence or text: {', '.join(absent)}")
         analysis_md = cut_mds[ANALYSIS_SECTION] if analysis else ""
         if analysis and analysis_md.strip() == ANALYSIS_LABEL:
             analysis_md = ""

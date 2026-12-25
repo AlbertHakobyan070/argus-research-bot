@@ -8,6 +8,7 @@ import pytest
 
 from argus.graph.assemble import (
     assemble_draft, normalize_cite_markers, strip_fences, strip_footnote_definitions, tables_as_lists)
+from argus.graph.compose import _body
 
 SECTIONS = [
     {"title": "Background",
@@ -194,6 +195,11 @@ def test_a_footnote_definitions_indented_continuation_lines_go_with_it():       
 ])
 def test_a_writers_own_table_becomes_a_list(table, items):
     assert tables_as_lists(f"Text before [1].\n{table}\n\nAfter.") == f"Text before [1].\n\n{items}\n\nAfter."
+
+
+def test_the_sources_of_a_tables_head_are_read_in_any_form_a_writer_gives_them():
+    table = "| Part [1, 2] | Role |\n|---|---|\n| Worker | Takes tasks. |\n| Queue 【3†L5】 | Keeps them. |"
+    assert _body(table)[0] == "- **Worker**: Role: Takes tasks. [1][2]\n- **Queue [3]**: Role: Keeps them. [1][2]"
 
 
 def test_a_table_ends_where_a_block_of_code_begins():

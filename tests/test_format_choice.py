@@ -300,11 +300,10 @@ def test_a_section_the_model_forgot_or_added_changes_nothing(monkeypatch):
     assert "Something else" not in titles and {i for s in out["outline"]["sections"] for i in s["note_ids"]} == {1, 2, 3, 4, 5, 6}
 
 
-def test_one_note_is_enough_for_a_section_the_user_wants_and_none_is_said(monkeypatch):
+def test_one_note_is_enough_for_a_section_the_user_wants_and_none_leaves_it_out(monkeypatch):
     fake_llm(monkeypatch, lambda system, human: _planned(What_it_is=[1, 2], Risks=[3], Price=[]))
     out = _outline(notes=_notes(3, lambda k: []), sections=("What it is", "Risks", "Price"))
     assert [s["title"] for s in out["outline"]["sections"]] == ["What it is", "Risks"]
-    assert out["errors"] == ["[r1] format: no evidence for a section of its own: Price"]
 
 
 def test_without_a_plan_the_questions_are_dealt_out_to_the_users_sections(monkeypatch):
@@ -328,6 +327,21 @@ def test_an_extension_opens_no_section_beside_the_users(monkeypatch):
         "title": "Support", "focus": "f", "sub_qs": [2], "note_ids": [4, 5, 6]}}))
     out = _outline(notes=_notes(6, lambda k: [0] if k < 4 else [2]), outline=before)
     assert [s["title"] for s in out["outline"]["sections"]] == ["What it is", "Risks"]
+
+
+@pytest.mark.parametrize("section, titles, changed", [
+    ("Price", {"What it is": [1, 2], "Price": [4], "Risks": [3, 5]}, ["Price", "Risks"]),
+    ("Risks", {"What it is": [1, 2], "Risks": [3, 4, 5]}, ["Risks"]),
+])
+def test_a_section_of_the_users_that_had_no_evidence_opens_when_some_comes(monkeypatch, section, titles, changed):
+    before = {"sections": [{"title": "What it is", "focus": "", "sub_qs": [0], "note_ids": [1, 2]},
+                           {"title": "Risks", "focus": "", "sub_qs": [1, 2], "note_ids": [3]}], "changed_sections": []}
+    seen = fake_llm(monkeypatch, lambda system, human: json.dumps(
+        {"assign": [{"note_id": 4, "section": section}, {"note_id": 5, "section": "Risks"}], "new_section": None}))
+    out = _outline(notes=_notes(5, lambda k: [0] if k < 3 else [7]), sections=("What it is", "Price", "Risks"), outline=before)
+    assert '- "What it is"' in seen[0][1] and '- "Price"' in seen[0][1]
+    assert {s["title"]: s["note_ids"] for s in out["outline"]["sections"]} == titles, "only what the plan gave it opens it"
+    assert [s["title"] for s in out["outline"]["sections"]] == list(titles) and out["outline"]["changed_sections"] == changed
 
 
 def test_a_tldr_has_no_sections_and_says_so():

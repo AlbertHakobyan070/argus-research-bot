@@ -500,18 +500,27 @@ def _prompt(request: str, content: dict, option: str, slots: list[str], lines: l
         "Return the entries JSON."] if x)
 
 
-def _meant(e: dict, content: dict, asked: str, *gone: str) -> bool:
-    """A Revise request is about this entry ("the throughput of Kafka is wrong"). A point for or against has no name:
-    one that shares a word with the request is meant, the names of the options (and of those ``gone``) aside, unless
-    the request adds points or keeps some."""
-    options = content["options"]
+def _names(e: dict, content: dict, asked: str, former: list[str]) -> bool:
+    """A Revise request names this entry ("the throughput of Kafka is wrong"). A point for or against has no name:
+    it shares a word with the request, the names of the options (and of the ``former`` ones, those before it) aside."""
+    options = list(dict.fromkeys([*content["options"], *former]))
     named = namer(options)(asked) if len(options) > 1 else set(options)
     if not e["side"]:
         return e["option"] in named and bool(_words(e["criterion"]) & _words(asked))
-    if _SPARES.search(asked) or (_ADDS.search(asked) and not _REMOVES.search(asked)):
-        return False
-    names = _words(" ".join([*options, *gone, *(n for also in content["also"].values() for n in also)]))
+    names = _words(" ".join([*options, *(n for also in content["also"].values() for n in also)]))
     return (e["option"] in named or not named) and bool((_words(e["value"]) & _words(asked)) - names)
+
+
+def _meant(e: dict, content: dict, asked: str, former: list[str]) -> bool:
+    """The request takes this entry away or has it looked up again; one that adds points or keeps some touches no point."""
+    spares = e["side"] and (_SPARES.search(asked) or (_ADDS.search(asked) and not _REMOVES.search(asked)))
+    return not spares and _names(e, content, asked, former)
+
+
+def _gone(e: dict, content: dict) -> bool:
+    """A point the reader had removed: the last request that names it did so, now or in an earlier Revise."""
+    last = next((r for r in reversed(content.get("requests") or []) if _names(e, content, r["asked"], r["options"])), None)
+    return bool(e["side"] and last and _REMOVES.search(last["asked"]) and _meant(e, content, last["asked"], last["options"]))
 
 
 def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd: int) -> tuple[list[dict], list[str]]:
@@ -554,8 +563,8 @@ def _fill(state, rc: run_config.RunConfig, content: dict, lines: list[dict], rnd
                 if entry is None:
                     continue
                 there = [e for e in (*content["entries"], *proposed) if e["option"] == option and _slot(e) == _slot(entry)]
-                if entry["side"] and _REMOVES.search(asked) and _meant(entry, content, asked):
-                    continue                        # the point the reader wants gone
+                if _gone(entry, content):
+                    continue
                 if why:
                     rejected[option].append({**entry, "reason": why})
                 elif not _repeats(entry, there, block, str(raw.get("differs")).lower() == "true", _room(content)):
@@ -638,7 +647,7 @@ def _still(before: dict, content: dict, asked: str) -> list[dict]:
     """The entries of ``before`` that stand after a Revise request: their place is still there, and it is not
     about them (those are looked up again)."""
     return [e for e in before["entries"] if e["option"] in content["options"] and (e["side"] or e["criterion"] in content["criteria"])
-            and not _meant(e, content, asked, *before["options"])]
+            and not _meant(e, content, asked, before["options"])]
 
 
 def content_node(state, runtime: Runtime | None = None) -> dict:
@@ -660,8 +669,10 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
     about = bool(asked) and not prose and (code is None or asked_block(asked, before.get("block")) is not None)
     if about and lines:
         content, calls, errors = _plan(state, rc, brief, lines, rnd, asked)
+        content["requests"] = [{"asked": asked, "options": before.get("options") or []}]
         if content["block"] and content["block"] == before.get("block"):
             content["entries"] = _still(before, content, asked)
+            content["requests"] = [*(before.get("requests") or []), *content["requests"]]
         content.update({k: before[k] for k in ("code", "samples") if k in before}, asked=asked)
     elif content and not about and (prose or code is not None or content["block"] or content["format"] not in _BLOCKS):
         content = {**content, "entries": list(content["entries"]), "rejected": list(content["rejected"])}

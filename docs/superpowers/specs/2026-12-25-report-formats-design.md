@@ -43,6 +43,7 @@ the one exception is a comparison left with a single option, which becomes an ev
 section titles, or both, kept under a name in the library (`report_formats.py`, `MAX_KEPT`). A run is given what the
 name stands for, never the name, so changing or deleting a format touches no run. Titles the report uses itself
 (`archetypes.OWN_HEADINGS`) are refused with a reason. Own sections apply to every length but the TL;DR.
+One without evidence is left out, and the report names it; an Extend offers it to the notes it brought.
 
 ## The content step
 `research → content → outline`. It is the agent that decides, and it has the evidence before it does.
@@ -69,8 +70,8 @@ repeat or contradict it; a table a writer makes on its own becomes list lines, w
 Words decide, in code (`brief.asked_block`, `brief.asked_code`; English only). A request about the block sends the plan
 through the step again with the user's words, keeps every entry it does not name, and looks up the rest anew; one that
 names a format sets it as the plan card does. A point for or against has no name of its own: a request means those that
-share a word with it, unless it adds points or keeps some, and one it removes does not come back. A request about the
-code alone writes no text anew and keeps the verdict on it.
+share a word with it, unless it adds points or keeps some. One it removes stays away in every later pass, until another
+request names it. A request about the code alone writes no text anew and keeps the verdict on it.
 
 ## The layout, decided last
 `graph/glance.py` draws the block in the report builder, after the panel's cuts: an entry goes when a rejected claim, or

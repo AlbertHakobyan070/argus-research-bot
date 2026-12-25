@@ -373,7 +373,8 @@ async def get_run(request: web.Request) -> web.Response:
                                                         exa_usd=row.get("exa_usd")),
             "panel_verdict": v.get("panel_verdict"),
             "report_paths": v.get("report_paths") or {},
-            "plan": await d.runs.plan_payload(run_id),    # the plan card's data: same knobs, same Exa estimate
+            # the plan card's data: same knobs, same Exa estimate
+            "plan": await d.runs.plan_payload(run_id, service=request[USER].service),
             "compose_runs": v.get("compose_runs") or 0,
             "gap_waves": v.get("gap_waves") or 0,
         },

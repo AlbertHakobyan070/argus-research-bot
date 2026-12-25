@@ -1092,7 +1092,7 @@ async def _chosen_engines(h: RunHandle, c: Choices):
     return await _resolve_profile(h, c.profile)
 
 
-async def _payload(h: RunHandle, values: dict) -> dict:
+async def _payload(h: RunHandle, values: dict, *, service: bool = False) -> dict:
     """The plan card's data (also the console's): plan, sources, knobs, Exa
     estimate. A render never validates live: the active profile's state is
     the cached snapshot, another profile's the result cached on the handle
@@ -1114,7 +1114,7 @@ async def _payload(h: RunHandle, values: dict) -> dict:
         preview, error = rc, str(e)
     # pointer 9: the estimate prices searches even with Exa off — show it only for an enabled Exa
     exa_on = exa_enabled() and "exa" in preview.search.providers_enabled
-    own = await formats.kept(_library())
+    own = {} if service else await formats.kept(_library())         # the names of those kept are the owner's
     estimate = preview.exa_cost_estimate_usd(cfg.pricing.exa) if exa_on and error is None else None
     payload = {
         "run_id": h.run_id, "topic": h.topic, "plan": values.get("plan") or {},
@@ -1136,8 +1136,9 @@ async def _payload(h: RunHandle, values: dict) -> dict:
     return payload
 
 
-async def plan_payload(run_id: str) -> dict | None:
-    """The plan card's data for a run resting at its plan gate, else None. An
+async def plan_payload(run_id: str, *, service: bool = False) -> dict | None:
+    """The plan card's data for a run resting at its plan gate, else None
+    (``service``: as the service token may read it). An
     untracked run (after a restart) is read only: its library row and its
     checkpoint, with the choices an attach would give it (``_attached_choices``);
     nothing is written or registered. A legacy checkpoint (no ``run_config``)
@@ -1146,7 +1147,7 @@ async def plan_payload(run_id: str) -> dict | None:
     if h is not None:
         if h.live or h.gate_kind != PLAN:
             return None
-        return await _payload(h, (await h.graph.aget_state(h.cfg)).values or {})
+        return await _payload(h, (await h.graph.aget_state(h.cfg)).values or {}, service=service)
     lib = _library()
     row = await lib.get_run(run_id) if lib is not None else None
     if row is None or row.get("mode") == "quick":
@@ -1158,7 +1159,7 @@ async def plan_payload(run_id: str) -> dict | None:
     if nxt != ("research",) or _gate(nxt, values) != PLAN or not values.get("run_config"):
         return None
     _attached_choices(h, require(values), registry.current_config().active_profile)
-    return await _payload(h, values)
+    return await _payload(h, values, service=service)
 
 
 async def _present_plan(h: RunHandle, values: dict, *, shown: bool = False) -> None:

@@ -756,6 +756,18 @@ async def test_the_service_learns_nothing_of_the_owners_formats(svc, fake):
         fake.calls.clear()
 
 
+async def test_the_plan_is_asked_for_as_the_one_who_reads_it(client, svc, fake, monkeypatch):
+    seen = []
+
+    async def plan_payload(run_id, *, service=False):
+        seen.append(service)
+    monkeypatch.setattr(fake, "plan_payload", plan_payload)
+    seed_run(fake, svc.app_, "svc00001", status="awaiting_plan", next_=("research",), origin="api")
+    await _json(await svc.get("/api/runs/svc00001", headers=bearer()))
+    await _json(await client.get("/api/runs/svc00001", headers=auth()))
+    assert seen == [True, False]
+
+
 async def test_start_options_reach_the_driver(client, svc, fake):
     opts = {"notify_chat": False, "external_ref": "job-42:A.b_c", "auto_approve_plan": True,
             "auto_send_report": True}

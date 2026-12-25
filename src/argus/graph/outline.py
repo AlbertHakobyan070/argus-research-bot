@@ -407,8 +407,6 @@ def outline_node(state, runtime: Runtime | None = None) -> dict:
         sections, calls, errors = _fresh(state, rc, brief, notes, budget, runtime)
         _repair(sections, brief, notes, min_notes)
         changed = [s.title for s in sections]
-        if gone := [t for t in own if _title_key(t) not in set(map(_title_key, changed))]:
-            errors.append(f"[r{_round(state)}] format: no evidence for a section of its own: {', '.join(gone)}")
         message = f"🧭 Outline: {len(sections)} sections."
     else:
         sections = [OutlineSection.model_validate(s) for s in existing]
@@ -421,10 +419,13 @@ def outline_node(state, runtime: Runtime | None = None) -> dict:
         for s in sections:                      # each title's notes as written (a repeat: its first one's)
             before.setdefault(s.title, set(s.note_ids))
         sections = _merge_repeated(sections)    # an outline written before titles were deduplicated
+        there = {_title_key(s.title): s for s in sections}      # one of the user's that had no evidence is offered again
+        sections = _merge_repeated([*(there.get(_title_key(t)) or OutlineSection(title=t) for t in own), *sections])
         added, calls, errors = _extend(state, rc, brief, sections, new, runtime)
         if added is not None:
             sections.append(added)
         _keep_known(sections, {int(n["source_id"]) for n in notes})
+        sections = [s for s in sections if s.note_ids or s.title in before or s is added]
         _allocate(sections, notes)
         if added is not None and len(added.note_ids) < min_notes:
             sections.remove(added)
