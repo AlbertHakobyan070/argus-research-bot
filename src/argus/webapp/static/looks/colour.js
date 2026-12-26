@@ -127,12 +127,15 @@ export function dress(look, theme) {
   t["on-trap"] = text(t.trap);
   const dark = isLight(t["on-fill"]) === false;        // dark text: a white shine only helps it
   const shine = ["shimmer", "glass"].includes(look.buttons) ? (dark ? 0.5 : 0.2) : 0;
-  const reads = (fill) => contrast(t["on-fill"], mix(fill, white, dark ? 0 : shine)) >= 4.5;
+  // a little to spare: colours are rounded to whole steps here, and the screen blends finer than that
+  const reads = (fill) => contrast(t["on-fill"], mix(fill, white, dark ? 0 : shine)) >= 4.54;
   const held = (fill) => { let f = fill; for (let i = 0; i < 40 && !reads(f); i++) f = mix(f, dark ? white : black, 0.05); return f; };
   t.shine = String(shine);
   t.fill = held(base);
   t["fill-2"] = held(t["accent-2"]);
-  while (![1, 2, 3, 4, 5, 6, 7, 8].every((i) => reads(mix(t.fill, t["fill-2"], i / 8)))) t["fill-2"] = mix(t["fill-2"], t.fill, 0.2);
+  const along = () => [1, 2, 3, 4, 5, 6, 7, 8].every((i) => reads(mix(t.fill, t["fill-2"], i / 8)));
+  for (let i = 0; i < 12 && !along(); i++) t["fill-2"] = mix(t["fill-2"], t.fill, 0.2);
+  if (!along()) t["fill-2"] = t.fill;                  // whole steps can keep the two a hair apart for ever
 
   const chosen = look.backdrop.colors;
   const colours = (chosen.length ? chosen

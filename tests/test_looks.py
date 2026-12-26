@@ -474,7 +474,7 @@ def _node(probe: str, module: str, data) -> object:
     head = ("const m = await import(process.argv[1]); const data = JSON.parse((await import('node:fs')).readFileSync(0, 'utf8'));"
             "const out = (v) => process.stdout.write(JSON.stringify(v));")
     got = subprocess.run([node, "--input-type=module", "-e", head + probe, (STATIC / "looks" / module).as_uri()],
-                         input=json.dumps(data), capture_output=True, encoding="utf-8")
+                         input=json.dumps(data), capture_output=True, encoding="utf-8", timeout=60)
     assert got.returncode == 0, got.stderr
     return json.loads(got.stdout)
 
@@ -542,7 +542,12 @@ def test_any_theme_reads_in_a_look_with_any_button_and_backdrop():
     assert {f"{g['theme']} {g['buttons']}": bad for g, t in zip(given, _dressed(given)) if (bad := _failures(g, t))} == {}
 
 
-HUES = [(h, c, l) for h in range(0, 360, 24) for c, l in ((0, .5), (.06, .8), (.12, .35), (.2, .6))]
+def test_no_two_button_colours_hold_the_page_up():
+    """These lie so close to the limit that whole colour steps never bring them together: the page must not wait for
+    that. A look is worked out at every start, so one like this would lock the console."""
+    pairs = [("#7844E6", "#9566AF"), ("#417E08", "#4D8A14"), ("#BC3144", "#C44099"), ("#256552", "#54C7CF"), ("#3453C3", "#689DD7"), ("#19786B", "#28AACA")]
+    given = [looks.check({"theme": "paper", "buttons": "shimmer", "colors": {"accent": a, "accent2": b}}) for a, b in pairs]
+    assert {json.dumps(g["colors"]): bad for g, t in zip(given, _dressed(given)) if (bad := _failures(g, t))} == {}
 
 
 async def test_the_page_knows_at_once_what_the_bot_will_answer(lib):
@@ -557,6 +562,9 @@ async def test_the_page_knows_at_once_what_the_bot_will_answer(lib):
         now = await looks.change(lib, body)
         answers.append(now)
     assert _node("out(data.steps.map(([now, body]) => m.change(now, body, data.ready)));", "change.js", {"steps": steps, "ready": looks.READY}) == answers
+
+
+HUES = [(h, c, l) for h in range(0, 360, 24) for c, l in ((0, .5), (.06, .8), (.12, .35), (.2, .6))]
 
 
 def test_a_palette_from_any_one_colour_reads():
