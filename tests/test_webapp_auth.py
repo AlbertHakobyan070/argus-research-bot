@@ -208,7 +208,10 @@ def test_dev_url_exits_non_zero_when_the_server_is_down(monkeypatch, capsys):
 ALLOWED = [("POST", "/api/runs", {"topic": "x"}), ("GET", "/api/runs/svc00001", None),
            ("GET", "/api/runs/svc00001/events", None), ("GET", "/api/runs/svc00001/evidence", None),
            ("GET", "/api/runs/svc00001/report", None), ("POST", "/api/runs/svc00001/plan", {"action": "approve"}),
-           ("POST", "/api/runs/svc00001/cancel", None)]
+           ("POST", "/api/runs/svc00001/cancel", None), ("GET", "/api/runs/svc00001/sources", None),
+           ("PUT", "/api/runs/svc00001/sources", {"left_out": []}),
+           ("POST", "/api/runs/svc00001/sources", {"items": [{"url": "https://a.example/x"}]}),
+           ("POST", "/api/runs/svc00001/sources/0a0a0a0a", {"action": "remove"})]
 
 
 def _service_app(tmp_path, **kw):
@@ -238,12 +241,13 @@ async def test_a_bearer_passes_on_every_allowlisted_route(service):
     for method, path, body in ALLOWED:
         r = await service.client.request(method, path, headers=bearer(), json=body)
         assert r.status == 200, (method, path, await r.text())
-    assert [name for name, _ in service.fake.calls] == ["start_run", "approve_plan", "cancel_run"]
+    assert [name for name, _ in service.fake.calls] == ["start_run", "approve_plan", "cancel_run", "choose_sources", "add_sources",
+                                                        "source_action"]
     assert service.fake.calls[0][1]["user_id"] == 0                    # the service principal
 
 
 async def test_a_bearer_is_refused_on_every_other_route(service):
-    allowed = {(m, p.replace("svc00001", "{id}")) for m, p, _ in ALLOWED}
+    allowed = {(m, p.replace("svc00001", "{id}").replace("0a0a0a0a", "{source}")) for m, p, _ in ALLOWED}
     refused = set()
     for route in service.app.router.routes():
         path = route.resource.canonical
