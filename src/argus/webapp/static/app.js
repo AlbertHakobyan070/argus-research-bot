@@ -20,7 +20,7 @@ const ROUTES = [
   [/^\/runs$/, runs, "runs"],
   [/^\/run\/([A-Za-z0-9_-]+)$/, run, "runs"],
   [/^\/new$/, newRun, "new"],
-  [/^\/recipes(?:\/depth\/([a-z]+)|\/([a-z0-9-]+))?$/, recipes, "recipes"],
+  [/^\/recipes(?:\/depth\/([a-z]+)|\/([a-z0-9_-]+))?$/, recipes, "recipes"],
   [/^\/engines$/, engines, "engines"],
   [/^\/media(?:\/(library|get|review|repos|jobs|settings))?$/, media, "media"],
   [/^\/media\/item\/(\d+)$/, mediaItem, "media"],

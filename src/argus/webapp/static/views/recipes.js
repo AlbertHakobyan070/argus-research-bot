@@ -85,6 +85,7 @@ export function listHtml(hits, show, query) {
 async function listPage(el, ctx) {
   ctx.crumbs([["", "Recipes"]]);
   const all = entries(await get.recipes());
+  if (!el.isConnected) return;                                 // left meanwhile: the address is the newer page's
   let show = Object.hasOwn(GROUPS, ctx.query.get("show") ?? "") ? ctx.query.get("show") : "";
   el.innerHTML = `<div class="page-head"><div><span class="kicker">Recipes</span><h1>What a report can look like</h1>
       <p>Templates, lengths and depths, each with what comes out and the settings behind it. Your finished reports are here too, with the settings they were made with.</p></div></div>
@@ -158,15 +159,16 @@ async function recipePage(el, name, ctx) {
   let asks = 0;
   const load = async () => {
     const ask = ++asks;
-    let r;
+    $("#rc-use", form).href = newRunLink({ format: name, ...state });
+    let r, problem;
     try {
       r = await get.recipe({ format: name, ...state });
-    } catch (e) { showProblem(notice, e); return; }
+    } catch (e) { problem = e; }
     if (ask !== asks) return;                                  // a newer choice was made meanwhile
+    if (problem) { showProblem(notice, problem); return; }
     notice.hidden = true;
     const open = Boolean($(".cfg-all", out)?.open);
     $("#rc-facts", form).textContent = factsText(r);
-    $("#rc-use", form).href = newRunLink(r.use);
     out.innerHTML = `<section class="sec">${head("What comes out", "The report, part by part")}${partsHtml(r)}</section>
       <section class="sec">${head("Configuration", "The settings behind it")}${settingsHtml(r.settings)}</section>
       <section class="sec rc-copy">${head("Elsewhere", "The same run from the chat or a program")}

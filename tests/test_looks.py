@@ -506,8 +506,9 @@ def _failures(look: dict, t: dict) -> list[str]:
     for where, on in (("page", page), ("panel", panels), ("inset", [t["panel-2"]])):
         least(where, "ink", on, 7)
         least(where, "ink-dim accent trap", on, 4.5)
-        least(where, "ink-faint edge", on if where != "page" else [ground], 3)
+        least(where, "edge", on if where != "page" else [ground], 3)
         least(where, "ink-faint", on, 3)
+    least("small text without a backdrop", "ink-faint", [ground, t["panel"], t["panel-2"]], 4.5)
     least("callouts and code", " ".join(KINDS), [t["ground"], t["code-bg"], *panels], 4.5)
     least("tinted", "accent", [_over(g, t["accent"], .12) for g in (t["ground"], t["panel"])], 4.5)
     if look["title"] == "gradient":

@@ -104,7 +104,7 @@ export function dress(look, theme) {
   const on = [t.ground, t.panel, t["panel-2"]];
   if (!own.ink) t.ink = settle(t.ink, on, 7);
   t["ink-dim"] = settle(t["ink-dim"], on, 4.5);
-  t["ink-faint"] = settle(t["ink-faint"], on, 3);
+  t["ink-faint"] = firm(t["ink-faint"], on, 4.5);        // hints are small; a backdrop may take it down to 3 (TEXTS)
   for (const kind of ["why", "trap", "mech", "cost"]) t[kind] = settle(t[kind], [...on, t["code-bg"]], 4.5);
   t.edge = firm(t.line, on, 3.1);                      // the outline of a field, a switch, an outlined button
 

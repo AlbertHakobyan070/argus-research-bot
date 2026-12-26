@@ -108,6 +108,11 @@ def use(kept: dict) -> dict:
     """What ``POST /api/runs`` takes beside the topic to start a run like this stored one; what is usual is left out."""
     overrides = dict(kept.get("overrides_applied") or {})
     own = {name: v for name in ("format", "criteria", "sections") if (v := overrides.pop(f"compose.{name}", None))}
+    try:
+        formats.spelled_out({"format": "auto", **own})
+    except ValueError:                      # set one by one, they need not go together; as a format they must
+        overrides |= {f"compose.{name}": v for name, v in own.items()}
+        own = {}
     overrides.pop("recency", None)
     said = {"length": kept["length"], "depth": kept["depth"] if kept["depth"] != RunConfig.default_depth(kept["length"]) else None,
             "web": "free" if kept.get("web") == "free" else None, "recency": kept.get("recency"),

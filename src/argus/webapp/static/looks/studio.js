@@ -62,6 +62,7 @@ export async function render(root) {
   let answered = a;                                    // what the bot keeps, by its last answer
   let turns = 0;
   let told = null;
+  let dropped = null;                                  // a look still being made that gave way to one the bot then refused
   let gone = false;                                    // the page was left; an answer may still be on its way
   const tell = (title, text, undo) => {
     if (gone) return;
@@ -80,13 +81,17 @@ export async function render(root) {
   const put = (body, title, text) => {
     const before = a;
     const draft = title ? edit.drop() : null;
-    const back = () => { if (draft && !gone && !edit.changed()) edit.start(draft, true); };
+    const back = () => {
+      const again = draft ?? dropped;
+      dropped = null;
+      if (again && !gone && !edit.changed()) edit.start(again, true);
+    };
     const turn = ++turns;
     show(change(a, body, ready));
     const send = async () => {
       const r = await act(null, notice, () => saveAppearance(body));
       if (r) answered = r.appearance;
-      if (turn !== turns) return;
+      if (turn !== turns) { if (!r) dropped ??= draft; return; }        // the newer tap decides whether it comes back
       if (!same(a, answered)) show(answered);
       if (!r) back();
       else if (title) tell(title, text, () => put(before).then(back));

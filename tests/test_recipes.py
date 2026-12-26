@@ -269,7 +269,8 @@ def _started_with(call: dict) -> dict:
 
 @pytest.mark.parametrize("rc", [
     _config("tldr"), _config("medium", depth="quick"), _config("long", web="free", overrides=OWN["vendor"].overrides()),
-    _config(overrides={"compose.sections": ["Only this"], "recency": "any", "panel.enabled": False, "search.exa.num_results": 3})])
+    _config(overrides={"compose.sections": ["Only this"], "recency": "any", "panel.enabled": False, "search.exa.num_results": 3}),
+    _config(overrides={"compose.criteria": ["price"]}), _config(overrides={"compose.format": "tradeoffs", "compose.criteria": ["price"]})])
 async def test_a_program_gets_the_configuration_of_a_run_again(console, rc):
     console.seed("r1", status="done", config_json=rc.model_dump_json())
     said = await console.ask("/api/runs/r1/config")
@@ -308,3 +309,9 @@ async def test_the_depth_the_chat_cannot_say_is_named(console, lib):
     await run_defaults.save(lib, {"depth": "deep"})
     assert (await console.ask("/api/recipes/config?depth=deep"))["command_lacks"] == ""
     assert "set it to Quick" in (await console.ask("/api/recipes/config"))["command_lacks"]
+
+
+async def test_a_time_window_of_the_defaults_goes_with_the_command_and_is_named(console, lib):
+    await run_defaults.save(lib, {"recency": "m"})
+    said = await console.ask("/api/recipes/config")
+    assert "🕒" in said["command_lacks"] and "depth" not in said["command_lacks"]

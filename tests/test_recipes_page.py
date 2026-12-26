@@ -229,3 +229,70 @@ def test_every_tab_of_the_rail_has_a_route():
     assert [name for name, _ in tabs] == ["runs", "new", "recipes", "media", "engines", "settings"]
     for name, route in tabs:
         assert name == route and re.search(rf"^  \[/\^\\/{name}.*, \"{name}\"\],$", router, re.M), name
+
+
+def test_the_page_of_every_template_has_a_route(listed):
+    router = (server.STATIC_DIR / "app.js").read_text(encoding="utf-8")
+    route = re.compile(re.search(r"^  \[/(.+)/, recipes,", router, re.M)[1].replace(r"\/", "/"))
+    assert [f["name"] for f in listed["formats"] if not route.fullmatch(f"/recipes/{f['name']}")] == []
+
+
+# ---------------------------------------------------------------------------
+# A slow answer
+# ---------------------------------------------------------------------------
+
+_SLOW = """
+    const waiting = [], shown = [];
+    globalThis.fetch = (path) => new Promise((r) => { waiting.push(async (data, status = 200) => {
+      r(new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } }));
+      await new Promise((go) => { setTimeout(go, 5); }); }); });
+    globalThis.window = { UI: { init() {} } }; globalThis.location = { hash: "" };
+    globalThis.history = { replaceState: (_s, _t, to) => { shown.push(to); } };
+    const part = () => ({ parts: {}, on: {}, hidden: true, querySelector(q) { return (this.parts[q] ??= part()); }, querySelectorAll: () => [],
+                          addEventListener(type, fn) { this.on[type] = fn; }, setAttribute() {}, scrollIntoView() {}, value: "" });
+    const m = await import(process.argv[1]), listed = JSON.parse(process.argv[2]);
+    (await import(new URL("../auth.js", process.argv[1]))).takeLaunchParams();
+    const el = Object.assign(part(), { isConnected: true }), ctx = { crumbs() {}, query: new URLSearchParams() };
+"""
+
+
+def test_the_list_that_answers_after_the_page_was_left_changes_nothing(listed):
+    got = _node(_SLOW + """
+        const done = m.render(el, [], ctx);
+        el.isConnected = false;
+        await waiting[0](listed); await done;
+        process.stdout.write(JSON.stringify([shown, el.innerHTML ?? ""]));
+    """, (VIEWS / "recipes.js").as_uri(), json.dumps(listed))
+    assert got == [[], ""], "the address is the newer page's"
+
+
+def test_the_page_for_looks_waits_for_its_styles_however_often_it_is_opened():
+    got = _node(_SLOW + """
+        const links = [];
+        document.createElement = () => ({ remove() {} }); document.head = { append: (link) => { links.push(link); } };
+        document.querySelector = () => links[0];
+        const asked = async () => { await new Promise((go) => { setTimeout(go, 150); }); return waiting.length; };   // then it asks the bot two things
+        m.render(el, [], ctx); m.render(el, [], ctx);
+        const before = await asked();
+        links[0].onload();
+        process.stdout.write(JSON.stringify([links.length, before, await asked()]));
+        process.exit(0);
+    """, (VIEWS / "look.js").as_uri(), "null")
+    assert got == [1, 0, 4]
+
+
+def test_a_choice_counts_at_once_and_the_refusal_of_an_older_one_is_not_shown(listed):
+    got = _node(_SLOW + """
+        const done = m.render(el, [undefined, "comparison"], ctx);
+        await waiting[0](listed);
+        const form = el.parts["#rc-form"], links = [form.parts["#rc-use"]?.href];
+        form.elements = { namedItem: (name) => ({ value: { length: "long", web: "free" }[name] }) }; form.depth = { value: "" };
+        form.on.change?.();
+        links.push(form.parts["#rc-use"]?.href);
+        await waiting[1]({ error: { code: "x", message: "no" } }, 500);
+        const older = el.parts["#notice"].hidden;
+        await waiting[2]?.({ error: { code: "x", message: "no" } }, 500);
+        process.stdout.write(JSON.stringify([links.map((l) => l && Object.fromEntries(new URLSearchParams(l.split("?")[1]))), older, el.parts["#notice"].hidden]));
+    """, (VIEWS / "recipes.js").as_uri(), json.dumps(listed))
+    as_said = [{"length": n, "depth": "auto", "web": w, "recency": "auto", "format": "comparison"} for n, w in (("short", "exa"), ("long", "free"))]
+    assert got == [as_said, True, False]

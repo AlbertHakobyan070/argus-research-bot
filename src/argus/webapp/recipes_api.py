@@ -55,15 +55,16 @@ async def get_recipe(request: web.Request) -> web.Response:
     rc = recipes.configuration(length, depth, way, choice)
     told = {"length": length, "depth": depth if depth != normal else None, "web": way if way != "exa" else None,
             "format": name if name != "auto" else None}
-    in_chat = (await run_defaults.load(lib))[0].depth or normal
+    in_chat, _ = await run_defaults.load(lib)
+    lacks = [f"The chat has no word for the depth: set it to {depth.capitalize()} on the plan card."] if depth != (in_chat.depth or normal) else []
+    if in_chat.recency:
+        lacks.append("The time window of your defaults goes with it: 🕒 on the plan card changes that.")
     return _ok({
         "length": length, "depth": depth, "web": way, "parts": recipes.parts(choice, length),
         "sample": recipes.sample(TEMPLATES.get(choice.format, {}).get("block")),
         "settings": recipes.rows(recipes.values(rc), recipes.usual(length)), "exa_usd": _exa_usd(rc),
         "use": {key: value for key, value in told.items() if value},
-        "command": f"/research /{way} /length {length} /format {name}",
-        "command_lacks": "" if depth == in_chat else
-        f"The chat has no word for the depth: set it to {depth.capitalize()} on the plan card."})
+        "command": f"/research /{way} /length {length} /format {name}", "command_lacks": " ".join(lacks)})
 
 
 async def get_run_config(request: web.Request) -> web.Response:
