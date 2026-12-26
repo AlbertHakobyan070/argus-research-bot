@@ -366,6 +366,15 @@ async def test_apply_rewrites_the_report_without_a_source_it_cites(gate):
     assert v["sections"][0]["md"] == "Claim [1]. Claim [2]." and len(gate.reads.passes) == 1
 
 
+async def test_apply_says_how_much_is_written_again(gate):
+    """A report without sections (tldr, short) is one text, and a change rewrites all of it."""
+    run_id = await _reported(gate)
+    await runs.choose_sources(run_id, [IDS[1]])
+    assert (await _view(run_id))["apply"]["text"] == "Leaves out [2]. The whole text is written again."
+    await gate.graph.aupdate_state(common._inflight[run_id].cfg, {"outline": {"sections": [{"title": "S"}], "changed_sections": []}})
+    assert (await _view(run_id))["apply"]["text"] == "Leaves out [2]. The parts this changes are written again."
+
+
 async def test_apply_spends_no_round_when_the_report_does_not_rest_on_it(gate):
     run_id = await _reported(gate)
     out = await runs.report_action(run_id, "apply")
