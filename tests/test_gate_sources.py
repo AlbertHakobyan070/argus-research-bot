@@ -180,6 +180,14 @@ async def test_added_links_are_looked_at_and_taken_in_with_the_plan(gate):
     assert (await _view(run_id))["added"] == [], "they are among the sources now"
 
 
+async def test_a_look_nobody_waited_for_is_counted_with_a_run_that_is_sent(gate):
+    run_id = await _at_report_gate(gate)
+    await _add(run_id, {"url": MINE})
+    before = len((await _values(gate, run_id))["model_calls"])
+    await runs.report_action(run_id, "send")
+    assert [c["item"] for c in (await _values(gate, run_id))["model_calls"]][before:] == [MINE]
+
+
 async def test_one_bad_source_never_stops_the_others(gate):
     run_id = await _at_plan_gate(gate)
     out = await _add(run_id, {"url": "ftp://a.example/x"}, {"url": MINE}, {"name": "paper.pdf", "text": NOTE},

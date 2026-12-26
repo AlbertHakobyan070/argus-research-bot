@@ -219,8 +219,8 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE, action
     if (chat_id, mid) in _watched:
         _watched[chat_id, mid] = (tab, page, head)
     mid = await _draw(app, chat_id, mid, run_id, tab, page, head)
-    if verb in ("retry", "read") and not head:
-        _watch(app, chat_id, mid, run_id, tab, page)
+    if verb in ("retry", "read") or view is not None and any(s["state"] == "checking" for s in view["added"]):
+        _watch(app, chat_id, mid, run_id, tab, page, head)
 
 
 async def _add(app, chat_id: int, run_id: str, items: list[dict], *, mid: int | None = None, head: str = "") -> tuple[int, str]:
@@ -246,11 +246,11 @@ async def handle_file(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> bool:
     doc = getattr(msg, "document", None)
     if doc is None:
         return False
-    if pending is not None and pending[0] == REPLY:
+    if album is not None and msg.media_group_id == album[0]:
+        _, run_id, mid, head = album
+    elif pending is not None and pending[0] == REPLY:
         del common._pending_reply[chat_id]
         run_id, mid, head = pending[1], None, ""
-    elif album is not None and msg.media_group_id == album[0]:
-        _, run_id, mid, head = album
     else:
         return False
     app, name, caption = ctx.application, doc.file_name or "file", (msg.caption or "").strip()
@@ -261,6 +261,7 @@ async def handle_file(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> bool:
     except Exception as e:
         logger.warning("run %s: the file %s could not be fetched: %s", run_id, name, e)
         head = "\n".join(filter(None, (head, f"⚠️ {name} could not be fetched from Telegram ({_short(str(e), 160)}). Send it again.")))
+        common._pending_reply[chat_id] = (REPLY, run_id)
         mid = await _draw(app, chat_id, mid, run_id, "y", 0, head)
     else:
         if caption and not links:

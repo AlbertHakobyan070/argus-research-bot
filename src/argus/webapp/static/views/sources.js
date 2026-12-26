@@ -99,15 +99,20 @@ export async function notesOf(files) {
 
 // ---- saving the ticks ----------------------------------------------------------------------------
 /** Saves with `send` (it gives false when it failed and said why): a moment after the last `tap`, or at once with `flush`.
- *  One request at a time; a tap during one is saved by the next. `flush` gives true when nothing is left to save. */
+ *  One request at a time; a tap during one is saved by the next. `flush` gives true when nothing is left to save. `turn`
+ *  goes on when a save begins and when it ends: a list asked for at another turn may hold the ticks from before it. */
 export function saver(send, pause = PAUSE_MS) {
   let timer = null;
   let waiting = false;
   let going = null;
+  let turn = 0;
   const run = async () => {
     while (waiting) {
       waiting = false;
-      if (!(await send())) { waiting = true; return false; }
+      turn += 1;
+      const saved = await send();
+      turn += 1;
+      if (!saved) { waiting = true; return false; }
     }
     return true;
   };
@@ -116,7 +121,7 @@ export function saver(send, pause = PAUSE_MS) {
     going ??= run().finally(() => { going = null; });
     return going;
   };
-  return { flush, get waiting() { return waiting; },
+  return { flush, get waiting() { return waiting; }, get turn() { return turn; },
            tap() { waiting = true; clearTimeout(timer); timer = setTimeout(flush, pause); } };
 }
 
@@ -187,13 +192,20 @@ function take(s, src, view) {
   src.view = view;
   paint(src);
   clearTimeout(src.poll);
-  if (view.added.some((x) => x.state === "checking")) src.poll = setTimeout(() => load(s, src), POLL_MS);
+  if (view.added.some((x) => x.state === "checking")) poll(s, src);
+}
+
+function poll(s, src) {
+  clearTimeout(src.poll);
+  src.poll = setTimeout(() => load(s, src), POLL_MS);
 }
 
 async function load(s, src) {
   if (!here(s, src)) return;
+  const { turn } = src.ticks;
   try {
-    take(s, src, await api.list(s.id));
+    const view = await api.list(s.id);
+    if (turn === src.ticks.turn) take(s, src, view); else poll(s, src);
   } catch (e) {
     if (!here(s, src)) return;
     if (e.code !== "refused") { showProblem(at(src, "notice"), e); return; }

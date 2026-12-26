@@ -38,6 +38,9 @@ PAGE = "Kafka reached 605 MB/s in the vendor's benchmark on three brokers. " * 2
     ("https://a.example/x https://a.example/x", ["https://a.example/x"]),
     ("www.a.example/x", ["www.a.example/x"]),
     ("a.example/x\ndocs.b.example", ["a.example/x", "docs.b.example"]),
+    ("a.example/x https://b.example/y", ["a.example/x", "https://b.example/y"]),
+    ("- a.example/x,\n- https://b.example/y,\n- docs.c.example", ["a.example/x", "https://b.example/y", "docs.c.example"]),
+    ("Kafka 4.1 is on https://a.example/x", ["https://a.example/x"]),
     ("https://wiki.example/Moore's_law", ["https://wiki.example/Moore's_law"]),
 ])
 def test_a_list_of_links_is_added_one_by_one(text, links):
@@ -226,6 +229,14 @@ def test_a_note_too_long_to_be_read_in_full_says_so(monkeypatch, web, tmp_path, 
     src = {"kind": "note", "title": "N", "url": "file:///n.md", "local_path": str(tmp_path / "n.md"), "ref": "asset:7"}
     found, _, _ = _look(monkeypatch, FITS, src)
     assert found.state == "ok" and ("parts of it are skipped" in found.why) is skips
+
+
+def test_beside_a_long_question_less_of_a_note_is_read_and_that_is_said(monkeypatch, web, tmp_path):
+    (tmp_path / "n.md").write_text("word " * 18_000, encoding="utf-8")
+    src = {"kind": "note", "title": "N", "url": "file:///n.md", "local_path": str(tmp_path / "n.md"), "ref": "asset:7"}
+    fake_llm(monkeypatch, lambda system, human: json.dumps(FITS))
+    said = [look(src, question=q, brief=BRIEF, rc=RC, paid=False)[0].why for q in ("Kafka?", "Kafka or RabbitMQ, and why? " * 200)]
+    assert ["parts of it are skipped" in why for why in said] == [False, True]
 
 
 def test_a_note_whose_file_is_gone_is_refused(monkeypatch, web, tmp_path):

@@ -139,6 +139,47 @@ def test_another_kind_of_file_is_not_opened_the_server_says_what_to_do():
 
 # --- saving the ticks --------------------------------------------------------
 
+@pytest.mark.parametrize("asked", ["before the save", "during the save"])
+def test_a_list_from_before_a_saved_tick_does_not_undo_it(asked):
+    """While something is being checked, the page asks for the list again and again, and answers can overtake each other."""
+    view = _view(sources=[_entry(1), _entry(2)], added=[_entry(3, state="checking", why="", moves=[])])
+    got = _node("""
+        const [view, asked] = JSON.parse(process.argv[2]);
+        const wait = new Map(); let timers = 0;
+        globalThis.setTimeout = (fn, ms) => { wait.set(++timers, [ms, fn]); return timers; };
+        globalThis.clearTimeout = (id) => { wait.delete(id); };
+        const fire = (ms) => { const [id, [, fn]] = [...wait].find(([, [m]]) => m === ms); wait.delete(id); fn(); };
+        const settle = () => new Promise((r) => { setImmediate(r); });
+        const calls = [];
+        globalThis.fetch = (path, { method, body }) => new Promise((r) => {
+          calls.push({ method, left: body && JSON.parse(body).left_out, answer: async (data) => {
+            r(new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json" } })); await settle(); } });
+        });
+        globalThis.window = { UI: { init() {} } }; globalThis.location = { hash: "" };
+        const part = () => ({ setAttribute() {}, addEventListener() {}, querySelector: part });
+        const parts = {}, on = {};
+        const slot = { isConnected: true, querySelector: (q) => (parts[q] ??= part()), addEventListener: (type, fn) => { on[type] = fn; } };
+        const m = await import(process.argv[1]);
+        (await import(new URL("../auth.js", process.argv[1]))).takeLaunchParams();
+
+        const as = (...off) => ({ ...view, sources: view.sources.map((x) => ({ ...x, on: !off.includes(x.id) })) });
+        const [one, two] = view.sources.map((x) => x.id);
+        const untick = (id) => on.change({ target: { matches: () => true, checked: false, value: id } });
+        const s = { id: "r0000001", data: { run: { awaiting: "plan" } } };
+        const shown = m.showSources(s, slot, () => {});
+        await calls[0].answer(as()); await shown;
+        if (asked === "before the save") fire(2500);
+        untick(one); fire(800); await settle();
+        if (asked === "during the save") fire(2500);
+        const save = calls.find((c) => c.method === "PUT"), old = calls.slice(1).find((c) => c.method === "GET");
+        await save.answer({ sources: as(one) }); await old.answer(as());
+        const polls = [...wait.values()].filter(([ms]) => ms === 2500).length;
+        untick(two); fire(800); await settle();
+        process.stdout.write(JSON.stringify({ saved: calls.filter((c) => c.method === "PUT").map((c) => c.left), polls }));
+    """, SOURCES_JS, json.dumps([view, asked]))
+    assert got == {"saved": [["00000001"], ["00000001", "00000002"]], "polls": 1}, "and the page goes on asking"
+
+
 def test_ticks_are_saved_one_request_at_a_time_and_none_is_lost():
     got = _node("""
         const m = await import(process.argv[1]);
