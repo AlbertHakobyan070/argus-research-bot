@@ -635,6 +635,14 @@ async def test_probe_url_estimates_audio_bytes_from_the_bitrate(tmp_path, monkey
     assert p["thumbnail"] is None
 
 
+async def test_probe_url_says_why_a_site_refused(tmp_path, monkeypatch):
+    """yt-dlp -J writes ``null`` when the site gives nothing, and the reason beside it."""
+    _install_stub(tmp_path, monkeypatch, "import sys\nprint('null')\n"
+                  "sys.stderr.buffer.write('ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot.'.encode())\nsys.exit(1)\n")
+    with pytest.raises(RuntimeError, match="Sign in to confirm you\u2019re not a bot"):
+        await probe_url("https://youtu.be/abc123DEF45")
+
+
 # ---------------------------------------------------------------------------
 # error hints
 # ---------------------------------------------------------------------------
@@ -645,6 +653,7 @@ async def test_probe_url_estimates_audio_bytes_from_the_bitrate(tmp_path, monkey
     ("ERROR: Sign in to confirm your age", "cookies"),
     ("ERROR: Requested format is not available", "/quality auto"),
     ("download stalled — no progress for 300s", "resume"),
+    ("ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot. Use --cookies", "this IP"),
 ])
 def test_explain_error_adds_an_actionable_hint(raw, needle):
     out = explain_error(raw)
