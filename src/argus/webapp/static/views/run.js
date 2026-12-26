@@ -89,6 +89,7 @@ export async function refresh(s) {
     const data = await get.run(s.id);
     if (s.stopped) return;
     s.data = data;
+    s.reportKey = null;                    // the pass may be over already, and nothing in the answer tells it ran
     s.grace = GRACE_TICKS;
     paint(s);
     schedule(s);

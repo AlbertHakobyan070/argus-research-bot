@@ -273,6 +273,27 @@ def test_a_refresh_after_an_action_shows_a_network_failure_instead_of_rejecting(
     assert got["outcome"] == "resolved" and got["hidden"] is False and "the tunnel dropped" in got["html"], got
 
 
+def test_a_refresh_paints_the_report_anew_when_a_short_pass_is_over_before_it():
+    got = _node("""
+        const api = await import(process.argv[1]);
+        const m = await import(process.argv[2]);
+        const made = {};
+        const el = (q) => made[q] ??= { painted: 0, set innerHTML(v) { this.painted += 1; }, dataset: {}, addEventListener() {},
+                                        querySelector: el, querySelectorAll: () => [] };
+        globalThis.window = { UI: { init() {} } };
+        // the same file at the same step both times: nothing in the answer tells that a pass ran in between
+        api.get.run = async () => ({ run: { run_id: "r1", awaiting: null, in_flight: false },
+                                     snapshot: { report_paths: { md: "report.md" }, compose_runs: 1 } });
+        api.get.report = () => new Promise(() => {});
+        const s = { id: "r1", el: el("page"), notice: el("#notice"), events: [] };
+        await m.refresh(s);
+        await m.refresh(s);
+        clearTimeout(s.timer);
+        process.stdout.write(JSON.stringify(made["#report"].painted));""",
+                (server.STATIC_DIR / "api.js").as_uri(), RUN_JS.as_uri())
+    assert got == 2
+
+
 def test_a_swipe_commits_only_when_long_and_flat_enough_and_never_past_the_ends():
     # (tabs, current, dx, dy) -> the tab it lands on; a finger moving left (dx < 0) goes to the next tab
     cases = [[5, 0, -80, 10], [5, 2, 80, -10], [5, 0, 80, 0], [5, 4, -80, 0], [5, 2, -40, 0],

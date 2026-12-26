@@ -59,7 +59,7 @@ export function applyHtml(does) {
   if (does.problem) {
     return `<aside class="callout" data-kind="trap"><h4>trap<i>This choice cannot be applied</i></h4><p>${esc(does.problem)}</p></aside>`;
   }
-  return `<p class="meta">${esc(does.text)}</p>${does.action ? `<div class="btn-row"><button class="btn btn-a" type="button" data-apply>
+  return `<p class="hint">${esc(does.text)}</p>${does.action ? `<div class="btn-row"><button class="btn btn-a" type="button" data-apply>
       <i data-icon="refresh-cw"></i>Apply to the report</button></div>` : ""}`;
 }
 
@@ -261,7 +261,7 @@ function wire(s, src) {
     if (!items.length && !why.length) { text.focus(); return; }
     said.textContent = "Adding…";
     const r = items.length ? await step($('button[type="submit"]', form), () => api.add(s.id, items)) : null;
-    said.textContent = [...(r ? [r.message] : []), ...why.map((w) => `• ${w}`)].join("\n");
+    said.textContent = [...(r ? [r.message] : []), ...(why.length ? ["Not sent:"] : []), ...why.map((w) => `• ${w}`)].join("\n");
     if (r) { form.reset(); take(s, src, r.sources); }
   });
 }

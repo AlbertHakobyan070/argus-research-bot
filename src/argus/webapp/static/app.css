@@ -38,6 +38,7 @@
 /* the sources at both approval steps (views/sources.js) */
 .sources{margin:0 0 var(--s5)}
 .sources h3,.src-h{font-size:15px;margin:0 0 var(--s2)}
+.src-h{margin-top:var(--s4)}
 .sources .hint{margin:0 0 var(--s3);font-size:12.4px;color:var(--ink-faint)}
 .sources .problem p,.src-said{white-space:pre-line}
 .src-list{list-style:none;margin:var(--s2) 0 var(--s3);padding:0;border-top:1px solid var(--line-soft)}
