@@ -78,8 +78,9 @@ console's API with a service token instead of Telegram's `initData`:
 | `ARGUS_SERVICE_ORIGIN` | `api` | The `origin` label of the runs the token starts (`[a-z0-9_-]{1,32}`, not one of Argus's own origins). |
 
 The token may call only `POST /api/runs`, `GET /api/runs/{id}` (and its
-`/events`, `/evidence`, `/report`), `POST /api/runs/{id}/plan` and
-`POST /api/runs/{id}/cancel`, and only on the runs it started: any other run
+`/events`, `/evidence`, `/report`), `POST /api/runs/{id}/plan`,
+`/api/runs/{id}/sources` (below) and `POST /api/runs/{id}/cancel`, and only on
+the runs it started: any other run
 answers 404, any other route 401 (a `Bearer` on a Host outside
 `ARGUS_SERVICE_HOSTS` is answered as if the token were off). It cannot Send a
 report to the chat. At start it may set `length`, `depth` and `recency` (a
@@ -104,6 +105,27 @@ too):
   files to your chat only when `notify_chat` is on; the files are under the
   run's report folder either way). A run resting at such a gate after a
   restart gets that step again at startup.
+
+While its run waits at the plan step, a program can go through the sources in
+your place:
+
+- `GET /api/runs/{id}/sources` lists them. `sources` is what the search found,
+  each with its `id`, `title`, `url`, `about` and `on` (it has a tick); `added`
+  is what was added, each with its `state`, the reason in `why` and the `moves`
+  it allows.
+- `PUT /api/runs/{id}/sources` with `{"left_out": ["<id>", …]}`: every source
+  that is not to be read. The list is the whole choice, not a change to it.
+- `POST /api/runs/{id}/sources` with
+  `{"items": [{"url": "https://…"}, {"text": "…", "name": "notes.md"}]}` adds
+  links and notes. Each gets its own answer in `items`, and a refused one never
+  stops the others. Argus then looks at each in the background: `checking`, then
+  `ok`, `warned`, `unchecked` (all three are used) or `refused`.
+- `POST /api/runs/{id}/sources/{source}` with `{"action": "remove"}`, `"retry"`
+  or `"use"` (a refused one all the same), as its `moves` allow.
+
+`POST /api/runs/{id}/plan` with `{"action": "approve"}` then starts the research
+on that choice; it does not wait for a look that is still under way. At the
+report step the token may read the list, but change nothing.
 
 `/runs` and the console's run list hide the token's runs; `/runs all` and
 `GET /api/runs?origin=all` show them.

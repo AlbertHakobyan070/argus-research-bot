@@ -26,7 +26,8 @@ from . import calc, precision, run_config, samples
 from .archetypes import TEMPLATES
 from .assemble import ANALYSIS_SECTION, assemble_draft
 from .brief import asked_block, asked_code
-from .content import PLAN
+from .choice import left_ids, set_aside
+from .content import PLAN, RECHOSEN
 from .evidence_export import DEGRADATION_LINE, run_config_dump, write_evidence
 from .glance import draw, stands
 from .grounding import check_grounding, grounding_banner, namer
@@ -121,7 +122,8 @@ def report_builder_node(state: ArgusState) -> dict:
        body and is listed as such. Findings come back with their status. An
        unknown id cited beside known ones is stripped (a ``cite:`` line).
        An entry of the "At a glance" block goes with the flagged finding it
-       says the same as; then the block is drawn (``glance.draw``).
+       says the same as; then the block is drawn (``glance.draw``). The id of
+       a source the reader left out is an unknown one, here and below.
     2. The deterministic TL;DR over what was kept (``tldr_md``), then
        ``assemble_draft``: TL;DR → At a glance → sections → Code samples
        (``samples.draw``) → Analysis (dropped when the cuts left only its
@@ -155,7 +157,9 @@ def report_builder_node(state: ArgusState) -> dict:
     folder = get_settings().reports_root / f"{stamp}_{topic}_{rc.length}"
     folder.mkdir(parents=True, exist_ok=True)
     md_path, pdf_path, evidence_path = folder / "report.md", folder / "report.pdf", folder / "evidence.json"
-    fetched = state.get("fetched") or []
+    left = left_ids(state)
+    fetched = [{} if i in left else f for i, f in enumerate(state.get("fetched") or [], start=1)]     # [n] is a place in it
+    known = {i for i, f in enumerate(fetched, start=1) if f}
     pv = state.get("panel_verdict") or {}
     model_calls = state.get("model_calls") or []
     new_errors: list[str] = []
@@ -171,10 +175,11 @@ def report_builder_node(state: ArgusState) -> dict:
     brief = state.get("brief") or {}
     named = namer([*(brief.get("entities") or []), *(brief.get("options") or [])])
     findings, cut_mds, cut_rows, unlocated = quarantine.apply_cuts(state.get("findings") or [], mds, flagged,
-                                                                   len(fetched), named)
+                                                                   known, named)
     for title in cut_mds:
-        cut_mds[title], dropped = quarantine.strip_unknown_ids(cut_mds[title], len(fetched))
-        new_errors += [f'[r{rnd}] cite: dropped unknown source id [{i}] in section "{title}"' for i in dropped]
+        cut_mds[title], dropped = quarantine.strip_unknown_ids(cut_mds[title], known)
+        new_errors += [f'[r{rnd}] cite: dropped {"left-out" if i in left else "unknown"} source id [{i}] in section "{title}"'
+                       for i in dropped]
     appendices = [quarantine.render_cut_appendix(cut_rows), quarantine.render_unlocated_appendix(unlocated)]
     content = state.get("content")
     if content:
@@ -209,7 +214,7 @@ def report_builder_node(state: ArgusState) -> dict:
             new_errors.append("analysis: every takeaway cut — section dropped")
         items, source = build_tldr(analysis=analysis, analysis_md=analysis_md, sections=kept_sections,
                                    findings=findings, named=named)
-        items = [quarantine.strip_unknown_ids(i, len(fetched))[0] for i in items]
+        items = [quarantine.strip_unknown_ids(i, known)[0] for i in items]
         tldr = {"source": source, "items": items}
         if rc.panel.enabled and rc.panel.grounding:     # with the judge off, nothing is due for judging
             parts = [(s["title"], s["md"]) for s in kept_sections]
@@ -242,7 +247,7 @@ def report_builder_node(state: ArgusState) -> dict:
     validated = merge_reviewer_into_assessment(state.get("validated_assessment") or {}, state.get("review_verdict"))
     title_block = render_title_block(
         topic=state["user_request"], length=rc.length, length_label=mode.label, stamp=now_iso(),
-        n_findings=len(kept), n_sources=len(fetched), revision_rounds=int(state.get("revision_rounds") or 0),
+        n_findings=len(kept), n_sources=len(known), revision_rounds=int(state.get("revision_rounds") or 0),
         validated_assessment=validated,
         info_lines=info_lines(state=state, rc=rc, panel=pv,
                               reroute_rate=summarize_calls(model_calls)["reroute_rate"]))
@@ -291,7 +296,7 @@ def report_builder_node(state: ArgusState) -> dict:
                    engines=engines, generated_at=now_iso(), content=content)
     meta = build_sidecar_metadata(
         topic=state["user_request"], thread_id=state.get("thread_id"), user_id=state.get("user_id"),
-        length=rc.length, length_label=mode.label, stamp=stamp, n_findings=len(kept), n_sources=len(fetched),
+        length=rc.length, length_label=mode.label, stamp=stamp, n_findings=len(kept), n_sources=len(known),
         revision_rounds=int(state.get("revision_rounds") or 0), validated_assessment=validated,
         lecture_appendix=state.get("lecture_appendix"), model_calls=model_calls, engines=engines,
         run_config=run_config_dump(rc), evidence_path=str(evidence_path),
@@ -325,6 +330,8 @@ MAX_EXTEND_ROUNDS = 2
 
 MAX_REVISE_ROUNDS = 2
 REVISE_NOTE = "USER REVISION REQUEST: "         # opens the revision note of a user's request
+# ... and what it says when they only changed which sources count
+SOURCES_NOTE = "the choice of sources changed. Write from the evidence notes shown here, and say nothing about the change."
 
 
 def _will_extend(state: ArgusState) -> bool:
@@ -389,9 +396,16 @@ def revise_prep_node(state: ArgusState) -> dict:
     through the content step first: ``asked`` in ``content`` holds it, and
     another format becomes the run's, as if chosen on the plan card. One about
     the code alone resets nothing: the text stands, and with it its verdict.
+
+    A changed choice of sources (``choice.set_aside``) goes through the content
+    and the outline step, too, which find what rests on it. Alone
+    (``SOURCES_NOTE``) it rewrites only that; with words, every section.
     """
     rnd = int(state.get("revise_rounds") or 0) + 1
+    chosen = set_aside(state)
+    state = {**state, **chosen}
     asked = {
+        **chosen,
         "revision_requested": False,
         "revise_rounds": rnd,
         "messages": [{"role": "assistant",
@@ -403,21 +417,23 @@ def revise_prep_node(state: ArgusState) -> dict:
         "compose_runs": 0,      # per-round counter (spec §2.4)
         "panel_verdict": None,  # no stale targeted rewrite
     }
+    note = (state.get("revision_notes") or [""])[-1].removeprefix(REVISE_NOTE)
+    words = note != SOURCES_NOTE
     outline = state.get("outline") or {}
     if outline.get("sections"):
-        out["outline"] = {**outline, "changed_sections": [s["title"] for s in outline["sections"]]}
-    note = (state.get("revision_notes") or [""])[-1].removeprefix(REVISE_NOTE)
+        out["outline"] = {**outline, "changed_sections": [s["title"] for s in outline["sections"]],
+                          **({"rewrite": True} if chosen and words else {})}
     content = state.get("content")
-    want, (code, alone) = asked_block(note, (content or {}).get("block")), asked_code(note)
+    want, (code, alone) = (asked_block(note, (content or {}).get("block")), asked_code(note)) if words else (None, (None, False))
     if want is None and code is None:
         return out
     rc = run_config.require(state)
     if want == "plain":
         rest = {**content, "block": None, "entries": [], "rejected": [], "gaps": []}
-        out["content"] = {**rest, "asked": note} if code is not None else rest if content.get("samples") else None
+        out["content"] = {**rest, "asked": note} if code is not None else rest if content.get("samples") or chosen else None
     elif PLAN in rc.engines.roles:
         out["content"] = {**(content or {}), "asked": note}
-        if want is None and alone:
+        if want is None and alone and not chosen:
             return {**asked, "content": out["content"]}
     else:                                           # a run whose engines snapshot predates the step
         out["errors"] = [f"[r{_round(state)}] format: skipped — this run's engines snapshot has no {PLAN} binding"]
@@ -432,7 +448,8 @@ def revise_prep_node(state: ArgusState) -> dict:
 
 
 def route_after_revise_prep(state: ArgusState) -> str:
-    return "content" if (state.get("content") or {}).get("asked") else "compose"
+    content = state.get("content") or {}
+    return "content" if content.get("asked") or content.get(RECHOSEN) else "compose"
 
 
 def extend_prep_node(state: ArgusState) -> dict:
@@ -443,7 +460,7 @@ def extend_prep_node(state: ArgusState) -> dict:
     ``research_node`` runs the Extend pass itself (a fresh allowance,
     ``research.extend_querygen``, the widened search wave), so no search
     happens here; the run rejoins at ``research`` without re-triggering the
-    plan gate.
+    plan gate. A changed choice of sources is applied, as in ``revise_prep``.
 
     ``append_only``: /continue after /append ingests EXACTLY the user's
     appended sources (already merged into ``state["sources"]`` by the
@@ -451,6 +468,7 @@ def extend_prep_node(state: ArgusState) -> dict:
     """
     rnd = int(state.get("extend_rounds") or 0) + 1
     base = {
+        **set_aside(state),
         "extend_requested": False,
         "extend_rounds": rnd,
         "revision_rounds": 0,

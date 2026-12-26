@@ -28,7 +28,7 @@ from ..graph import async_sqlite_saver_cm, build_graph, quick_answer_graph
 from ..library import Library
 from ..media import resolve_ffmpeg
 from ..webapp import server as webapp_server
-from . import delete, engines_cmd, history, media, read, repos, research, runs
+from . import delete, engines_cmd, history, media, read, repos, research, runs, sources_card
 from .common import (
     _TG_CONNECT_TIMEOUT_S, _TG_MEDIA_WRITE_TIMEOUT_S, _TG_POOL_TIMEOUT_S,
     _TG_READ_TIMEOUT_S, _TG_WRITE_TIMEOUT_S, _allowed, _safe_send, _set_run_status,
@@ -141,6 +141,11 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     # Read buttons (rd:read/brw/res:<key>) act on a pooled link request, not on a run.
     if ns == read.NS:
         await read.handle_callback(update, ctx, action, run_id)
+        return
+
+    # The Sources card of a run at an approval step (src:open/f0/y0/add/go/close…).
+    if ns == sources_card.NS:
+        await sources_card.handle_callback(update, ctx, action, run_id)
         return
 
     # Everything else is run-scoped (len / dep / prof / rec / plan / report):

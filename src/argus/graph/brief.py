@@ -410,7 +410,7 @@ def brief_node(state) -> dict:
     ledger = SpendLedger.for_run(rc, state.get("search_spend"))
     anchors, anchor_sources, errors = read_anchors(f"{raw}\n{user_request}\n{feedback}", rc=rc, ledger=ledger,
                                                    known=state.get("anchors"))
-    context = brief_context(anchors)
+    context = brief_context(anchors, state.get("left_out") or [])
     context = f"\n{context}\n" if context else ""
     # the user's choice, else the words they used: in a plan edit, in the request as sent or as intake refined it
     worded = asked_format(feedback) or (prev or {}).get("worded") or asked_format(raw) or asked_format(user_request)

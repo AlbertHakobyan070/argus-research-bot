@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..engines.urls import domain, registrable_domain
 from . import run_config
+from .choice import left_ids
 from .research import _round
 from .state import PanelVerdict, ResearchBrief
 
@@ -173,8 +174,10 @@ def write_evidence(path: Path, state, *, findings: list[dict], errors: list[str]
     spend = state.get("search_spend") or {}
     notes = state.get("evidence") or []
     by_id = {int(n["source_id"]): n for n in notes}
-    sources = []
+    sources, left = [], left_ids(state)
     for i, item in enumerate(state.get("fetched") or [], start=1):
+        if i in left:
+            continue
         url, note = item.get("url") or "", by_id.get(i) or {}
         sources.append({
             "id": i, "url": url, "canonical_url": item.get("canonical_url") or "",

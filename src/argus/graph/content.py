@@ -63,6 +63,7 @@ _POOL = 3
 _ROUNDS = 2                         # a fill and one repair
 _PLAN_CHARS, _PLAN_LINE = 12_000, 160
 _ASKED_CHARS = 600                  # of a Revise request
+RECHOSEN = "rechosen"               # in the content: the reader changed which sources count
 _FILL_CHARS, _FILL_LINE = 14_000, 320
 _VALUE_CHARS = {"table": 60, "scorecard": 90, "sides": 140, "diagram": 110}
 _SLACK = 1.5                        # small models miss the length they are told by a few characters: no reason to lose an entry
@@ -833,10 +834,12 @@ def _still(before: dict, content: dict, asked: str) -> list[dict]:
 
 def content_node(state, runtime: Runtime | None = None) -> dict:
     """Decide what the report shows beside its prose, and fill it from the evidence. ``asked`` in the
-    content: ``revise_prep`` sent a request about it, which holds for this pass alone."""
+    content: ``revise_prep`` sent a request about it, which holds for this pass alone; ``RECHOSEN``: the reader
+    changed which sources count (``choice.set_aside``), so the outline is next."""
     rc = run_config.require(state)
     brief = ResearchBrief.model_validate(state.get("brief") or {})
     content = dict(state.get("content") or {})
+    rechosen = content.pop(RECHOSEN, False)
     before, asked = content, clip(content.pop("asked", ""), _ASKED_CHARS)
     code = asked_code(asked)[0]
     wanted = rc.compose.format if rc.compose.format in TEMPLATES else brief.worded       # the choice, else the words
@@ -895,7 +898,7 @@ def content_node(state, runtime: Runtime | None = None) -> dict:
              and int(state.get("gap_waves") or 0) < rc.research.gap_waves_max)
     if again:
         content["searched"] = content["gaps"]
-    content["next"] = ("research" if again else "outline" if not asked      # a Revise keeps its outline, and its text too
+    content["next"] = ("research" if again else "outline" if rechosen or not asked    # a Revise keeps its outline, and its text too
                        else "report_builder" if state.get("compose_runs") else "compose")   # where revise_prep reset nothing
     content["seen"] = max((int(n["source_id"]) for n in state.get("evidence") or []), default=0)
     checked = sum(e["judged"] is not None for e in content["entries"])

@@ -61,14 +61,14 @@ from ..config import get_settings
 from ..engines import fetchers, registry
 from ..engines.registry import EngineConfigError
 from ..engines.search import resolve_recency
-from ..graph.nodes import MAX_EXTEND_ROUNDS, MAX_REVISE_ROUNDS, REVISE_NOTE
+from ..graph.nodes import MAX_EXTEND_ROUNDS, MAX_REVISE_ROUNDS, REVISE_NOTE, SOURCES_NOTE
 from ..graph.research import pass_mode
 from ..graph.run_config import PRESETS, RunConfig, ensure_in_checkpoint, require
 from ..graph.search_providers import exa_enabled
 from ..graph.state import DEFAULT_LENGTH, VALID_LENGTHS, ResearchBrief
 from ..library import mirror_run_md, new_run_id
 from ..tools import refresh_report
-from . import common, rich, tgx
+from . import additions, common, gate_sources, rich, tgx
 from .common import _safe_send, _send_md_doc, _set_run_status
 from .progress import RunEventBus, TelegramCard, edit_text
 
@@ -92,6 +92,7 @@ _ROUTES = {("brief",): "intake", ("extend_prep",): "deliver", ("revise_prep",): 
 DEPTHS = tuple(PRESETS)
 RECENCY_CYCLE = (None, "d", "w", "m", "y", "any")      # None: the brief's time-sensitivity hint decides
 WEB_MODES = ("exa", "free")                             # the plan card's web knob cycles them
+MAX_ADDED = 20                                          # of the reader's own sources, waiting to be read, in one run
 _REPLY_PROMPTS = {
     "plan_edit": (PLAN, "_✏️ Reply with your changes and I'll redraft the plan "
                         "(or tap ✅ Approve to keep this one)._"),
@@ -105,10 +106,12 @@ class Outcome:
     """``code``: started · existing (a known ``external_ref``) · attached ·
     updated · draining · cancelled · delivered · busy · already_running ·
     refused · not_found. ``text`` is
-    the chat line ("" when the driver's own messages already say it)."""
+    the chat line ("" when the driver's own messages already say it);
+    ``items`` what became of each source of an ``add_sources``."""
     code: str
     text: str
     run_id: str | None = None
+    items: tuple[dict, ...] = ()
 
 
 @dataclass
@@ -152,6 +155,9 @@ class RunHandle:
     notify: bool = True              # notify_chat: False posts nothing to the chat for this run
     auto: frozenset[str] = frozenset()   # the gates passed unattended (auto_approve_plan, auto_send_report)
     ref: tuple[str, str] | None = None   # (origin, external_ref) its start claimed
+    looks: dict[str, asyncio.Task] = field(default_factory=dict)   # the added sources being looked at, by ref
+    look_slots: asyncio.Semaphore = field(default_factory=lambda: asyncio.Semaphore(gate_sources.LOOKS_AT_ONCE))
+    look_calls: list[dict] = field(default_factory=list)           # their model calls, for the next state write
 
     @classmethod
     def of(cls, row: dict, chat_id: int) -> RunHandle:
@@ -318,8 +324,8 @@ async def _hold(run_id: str, what: str, *, message_id: int | None = None, card: 
     """The run's handle with its lock held. An untracked run resting at a
     gate is attached first (§2.5: buttons minted before a restart keep
     working); the tapped message (``message_id``) becomes its gate message
-    when it is that gate's card (``card``: the gate the tapped button
-    belongs to). With ``row`` (``continue_run``) an untracked run is
+    when none is known and it is that gate's card (``card``: the gate the
+    tapped button belongs to). With ``row`` (``continue_run``) an untracked run is
     registered from it as it is: the caller re-attaches or resumes it. An
     actor that waited for the lock of a handle another actor then forgot (a
     failed attach, say) looks the run up again, once. Yields an ``Outcome``
@@ -359,7 +365,7 @@ async def _hold(run_id: str, what: str, *, message_id: int | None = None, card: 
                 h.attaching = False
                 if row is None:
                     try:
-                        kind = await _attach(h, message_id, card)
+                        kind = await _attach(h)
                     except Exception as e:
                         _forget(h)
                         yield _refused(run_id, what, e)
@@ -368,16 +374,18 @@ async def _hold(run_id: str, what: str, *, message_id: int | None = None, card: 
                         _forget(h)
                         yield _not_found(run_id, quick=h.quick)
                         return
+            if h.gate_msg is None and message_id is not None and card is not None and card == h.gate_kind:
+                # its text is rendered from the payload at the first edit
+                h.gate_msg = (message_id, None, ParseMode.MARKDOWN if card == PLAN else ParseMode.HTML)
             yield h
             return
 
 
-async def _attach(h: RunHandle, message_id: int | None, card: str | None) -> str | None:
+async def _attach(h: RunHandle) -> str | None:
     """An untracked run resting at its gate: the checkpoint's gate, its
     RunConfig (``ensure_in_checkpoint``) and the default plan choices (the
     run's own engines profile among them); None when the run does not rest
-    at a gate (nothing is written then). The tapped message becomes the gate
-    message only when its button belongs to this gate (``card``)."""
+    at a gate (nothing is written then)."""
     snap = await h.graph.aget_state(h.cfg)
     kind = _gate(tuple(snap.next or ()), snap.values) if snap.values else None
     if kind is None:
@@ -387,13 +395,12 @@ async def _attach(h: RunHandle, message_id: int | None, card: str | None) -> str
     if kind == PLAN:
         _attached_choices(h, rc, active.profile)
     h.gate_kind = kind
-    if message_id is not None and card == kind:     # its text is rendered from the payload at the first edit
-        h.gate_msg = (message_id, None, ParseMode.MARKDOWN if kind == PLAN else ParseMode.HTML)
     logger.info("run %s: attached at its %s gate", h.run_id, kind)
     return kind
 
 
 def _forget(h: RunHandle) -> None:
+    _end_looks(h)
     if common._inflight.get(h.run_id) is h:
         del common._inflight[h.run_id]
     pending = common._pending_reply.get(h.chat_id)
@@ -478,12 +485,6 @@ def _appends_marker(h: RunHandle, pending: list[dict], appended: list[dict]):
                                   lambda text: _say(h, text))
 
 
-def _merged_sources(sources: list[dict] | None, appended: list[dict]) -> list[dict]:
-    """``sources`` plus the appended sources it carries no pinned copy of yet."""
-    from . import history                           # lazy: history imports this module
-    return history.merged_sources(sources, appended)
-
-
 async def _carried_appends(h: RunHandle, values: dict) -> tuple[list[dict], list[dict]]:
     """The pending /append rows (and their sources) the checkpoint already
     carries as pinned copies: an Extend or a fork merged them, then its pass
@@ -492,7 +493,7 @@ async def _carried_appends(h: RunHandle, values: dict) -> tuple[list[dict], list
     return history.carried_appends(values.get("sources"), *await _pending_appends(h))
 
 
-async def _appends_notice(h: RunHandle, *, sent: bool = False, carried: int = 0) -> str:
+async def _appends_notice(h: RunHandle, *, plan: bool = False, sent: bool = False, carried: int = 0) -> str:
     """The chat line for a resume or re-attach that leaves the run's pending
     /append sources unused: their count and the path that ingests them
     ("" when none are pending). ``carried``: the pending ones this resume
@@ -501,9 +502,178 @@ async def _appends_notice(h: RunHandle, *, sent: bool = False, carried: int = 0)
     pending = await lib.pending_sources(h.run_id) if lib is not None else []
     if len(pending) <= carried:
         return ""
-    how = (f"/continue {h.run_id} ingests them" if sent
+    how = ("✅ Approve takes them in" if plan else f"/continue {h.run_id} ingests them" if sent
            else f"🔎 Extend at the report preview ingests them, or /continue {h.run_id} once the report is sent")
     return f"📎 Run `{h.run_id}` has {len(pending) - carried} pending appended source(s): {how}."
+
+
+# ---------------------------------------------------------------------------
+# the choice of sources, at both gates (gate_sources.py)
+# ---------------------------------------------------------------------------
+
+async def _sources(h: RunHandle, values: dict, gate: str) -> gate_sources.GateSources:
+    return await gate_sources.read(_library(), h.run_id, values, plan=gate == PLAN, looking=h.looks)
+
+
+async def _keep_choice(h: RunHandle, out: set[str]) -> bool:
+    """The keys left out, on the run's library row; False when the library does not know the run."""
+    lib = _library()
+    return lib is not None and await lib.update_run(h.run_id, left_out_json=json.dumps(sorted(out)))
+
+
+async def _write_choice(h: RunHandle, desk: gate_sources.GateSources, update: dict[str, Any], *, take: bool = False,
+                        as_node: str | None = None) -> None:
+    """A gate action's state write, the choice of sources with it. ``take``:
+    what the reader added goes to the research with this drive, and the next
+    report gate marks what became of each (``_appends_marker``)."""
+    pending, appended = await _pending_appends(h) if take else ([], [])
+    calls = list(h.look_calls)
+    await h.graph.aupdate_state(h.cfg, {**update, **desk.update(appended), **({"model_calls": calls} if calls else {})},
+                                as_node=as_node)
+    del h.look_calls[:len(calls)]
+    if pending:
+        _end_looks(h)                               # they are read now, whatever a look would say
+        h.on_report = _appends_marker(h, pending, appended)
+        await _keep_choice(h, desk.out)             # an added one unticked before counts as ticked from here on
+
+
+def _end_looks(h: RunHandle) -> None:
+    for task in list(h.looks.values()):
+        task.cancel()
+
+
+async def look_ended(run_id: str) -> bool:
+    """Wait until a look at something that was added to the run has ended; False when none is under way."""
+    h = common._inflight.get(run_id)
+    if h is None or not h.looks:
+        return False
+    await asyncio.wait(list(h.looks.values()), return_when=asyncio.FIRST_COMPLETED)
+    return True
+
+
+async def sources_view(run_id: str) -> dict | None:
+    """``GateSources.view`` for a run resting at one of its gates, else None. An
+    untracked run (after a restart) is read only, as in ``plan_payload``."""
+    h = common._inflight.get(run_id)
+    if h is None:
+        lib = _library()
+        row = await lib.get_run(run_id) if lib is not None else None
+        if row is None or row.get("mode") == "quick":
+            return None
+        h = RunHandle.of(row, row["chat_id"])         # a view, not registered
+    if h.live:
+        return None
+    snap = await h.graph.aget_state(h.cfg)
+    values = snap.values or {}
+    gate = _gate(tuple(snap.next or ()), values)
+    if gate is None or not values.get("run_config"):
+        return None
+    return (await _sources(h, values, gate)).view()
+
+
+async def _change(run_id: str, what: str,
+                  change: Callable[[RunHandle, gate_sources.GateSources], Awaitable[Outcome]]) -> Outcome:
+    """``change`` on the choice of a run at rest at a gate, its handle held; one that fails is said and the run waits on."""
+    async with _hold(run_id, what) as h:
+        if isinstance(h, Outcome):
+            return h
+        if h.live:
+            return _running(h)
+        if h.gate_kind is None:
+            return _not_found(run_id)
+        try:
+            if _library() is None:
+                raise ValueError("the library is not available, so nothing can be kept")
+            return await change(h, await _sources(h, (await h.graph.aget_state(h.cfg)).values or {}, h.gate_kind))
+        except Exception as e:
+            return _refused(run_id, what, e)
+
+
+async def _changed(h: RunHandle, desk: gate_sources.GateSources, text: str = "", items: tuple[dict, ...] = ()) -> Outcome:
+    """The choice as ``desk`` has it now is kept, and the plan card follows."""
+    if not await _keep_choice(h, desk.out):
+        return Outcome("refused", f"⚠️ Run `{h.run_id}` is not in the library, so a choice cannot be kept.", h.run_id)
+    if desk.plan:
+        await _rerender_plan(h)
+    return Outcome("updated", text, h.run_id, items)
+
+
+def _look_at(h: RunHandle, desk: gate_sources.GateSources, src: dict) -> None:
+    rc = require(desk.values)
+    web = h.choices.web if desk.plan else "exa" if "exa" in rc.search.providers_enabled else "free"
+    gate_sources.look_at(h, _library(), src, question=desk.values.get("user_request") or h.topic, rc=rc,
+                         brief=ResearchBrief.model_validate(desk.values.get("brief") or {}), paid=web == "exa" and exa_enabled())
+
+
+async def choose_sources(run_id: str, left_out: list[str]) -> Outcome:
+    """The sources without a tick, all of them, by the ids ``sources_view`` gives. Nothing runs: Approve and Edit at the
+    plan gate, Apply, Extend and Revise at the report gate follow the choice."""
+    async def change(h: RunHandle, desk: gate_sources.GateSources) -> Outcome:
+        ticks = desk.ticks
+        if not set(left_out) <= set(ticks):
+            return Outcome("refused", "⚠️ The list of sources has changed; look at it again.", run_id)
+        desk.out = desk.out - set(ticks.values()) | {ticks[i] for i in left_out}
+        return await _changed(h, desk)
+    return await _change(run_id, "change the sources of", change)
+
+
+async def await_sources(run_id: str) -> Outcome:
+    """The chat's next text or .md/.txt file is what the reader adds (``add_sources``)."""
+    async def change(h: RunHandle, _desk: gate_sources.GateSources) -> Outcome:
+        common._pending_reply[h.chat_id] = ("add_sources", run_id)
+        return Outcome("updated", "", run_id)
+    return await _change(run_id, "add sources to", change)
+
+
+async def add_sources(run_id: str, items: list[dict]) -> Outcome:
+    """What the reader adds: ``{"url"}``, or ``{"text", "name"}`` for a note or a text full of links (``name``: its
+    file's). Each gets its own answer in ``items``; one that cannot be used never stops the others. What was added is
+    looked at in the background, and used unless that look refuses it."""
+    async def change(h: RunHandle, desk: gate_sources.GateSources) -> Outcome:
+        answers = []
+        for item in items:
+            for part in [item] if "url" in item else additions.sort_out(item["text"], item.get("name")):
+                answers.append(await gate_sources.accept(desk, _library(), get_settings(), part, most=MAX_ADDED))
+        text = gate_sources.told(answers)
+        if all(a["state"] == "refused" for a in answers):
+            return Outcome("refused", text, run_id, tuple(answers))
+        out = await _changed(h, desk, text, tuple(answers))
+        if out.code == "updated":
+            added = {a.get("ref") for a in answers}
+            for row in desk.mine.values():
+                if row["ref"] in added:
+                    _look_at(h, desk, row["src"])
+        return out
+    return await _change(run_id, "add sources to", change)
+
+
+async def source_action(run_id: str, source_id: str, action: str) -> Outcome:
+    """One source, as its ``moves`` in ``sources_view`` allow: ``remove`` what was added, ``retry`` a look or a reading
+    that failed, ``use`` what a look refused, ``read`` one that was left out before the research."""
+    async def change(h: RunHandle, desk: gate_sources.GateSources) -> Outcome:
+        key, moves = desk.moves(source_id)
+        if action not in moves:
+            return Outcome("refused", "⚠️ That is no longer possible for this source; look at the list again.", run_id)
+        lib, row = _library(), desk.mine.get(key)
+        if action == "remove":
+            if row["ref"] in h.looks:
+                h.looks[row["ref"]].cancel()
+            await lib.drop_run_source(run_id, row["ref"])
+            desk.out.add(key)                       # the search may have found it, too: it stays unticked there
+        elif action == "use":
+            await lib.set_source_check(run_id, row["ref"], {**row["check"], "state": "warned", "moves": ["remove"]}, status="pending")
+            desk.out.discard(key)
+        elif action == "retry":
+            await lib.set_source_check(run_id, row["ref"], None, status="pending")
+            desk.out.discard(key)
+            _look_at(h, desk, row["src"])
+        else:
+            answer = await gate_sources.accept(desk, lib, get_settings(), {"url": desk.unread[key]["url"]}, most=MAX_ADDED)
+            if answer["state"] == "refused":
+                return Outcome("refused", f"⚠️ {answer['title']}: {answer['why']}.", run_id)
+            _look_at(h, desk, desk.mine[key]["src"])
+        return await _changed(h, desk)
+    return await _change(run_id, "change the sources of", change)
 
 
 # ---------------------------------------------------------------------------
@@ -903,6 +1073,8 @@ async def drain_all(app) -> None:
     preparation past the bound aside)."""
     global _shutting_down, _launch_closed
     _shutting_down = True
+    for h in common._inflight.values():
+        _end_looks(h)
     loop = asyncio.get_running_loop()
     bound = get_settings().shutdown_drain_s
     deadline = loop.time() + bound
@@ -1119,7 +1291,6 @@ async def _payload(h: RunHandle, values: dict, *, service: bool = False) -> dict
     estimate = preview.exa_cost_estimate_usd(cfg.pricing.exa) if exa_on and error is None else None
     payload = {
         "run_id": h.run_id, "topic": h.topic, "plan": values.get("plan") or {},
-        "sources": list(values.get("sources") or []),
         "archetype": (brief.worded or brief.archetype) if values.get("brief") else None,        # the format on Auto
         "length": c.length, "depth": c.depth or RunConfig.default_depth(c.length), "depth_auto": c.depth is None,
         "profile": profile, "profile_problem": problem, "profiles": list(cfg.profiles),
@@ -1132,6 +1303,9 @@ async def _payload(h: RunHandle, values: dict, *, service: bool = False) -> dict
         "web": c.web, "fetch_chain": fetchers.available_chain(preview.fetch.chain),
         "fetch_missing": fetchers.missing_rungs(preview.fetch.chain),
     }
+    desk = await _sources(h, values, PLAN)
+    payload |= {"sources": desk.listed, "left_out": [i for i, key in desk.ticks.items() if key in desk.out],
+                "added": len(desk.new)}
     from . import research                          # lazy: research imports this module
     payload["format_planned"], payload["format_about"] = research._planned_format(payload)
     return payload
@@ -1275,7 +1449,9 @@ async def approve_plan(run_id: str, *, actor: str = "telegram", length: str | No
                     await _choose(h, chosen, knob, value)
             engines = await _chosen_engines(h, chosen)
             values = await _resumable(h, engines)
-            notice = await _appends_notice(h)
+            desk = await _sources(h, values, PLAN)
+            if desk.nothing_to_read:
+                raise ValueError("every source is unticked; tick one, add your own, or ✏️ Edit the plan for a new search")
             old = require(values)
             rc = _rebuilt(chosen, old, engines)
             update: dict[str, Any] = {"length": rc.length, "run_config": rc.model_dump()}
@@ -1283,7 +1459,7 @@ async def approve_plan(run_id: str, *, actor: str = "telegram", length: str | No
                 brief = ResearchBrief.model_validate(values.get("brief") or {})
                 update["search_spend"] = {**(values.get("search_spend") or {}),
                                           "recency": resolve_recency(rc, brief)[0]}
-            await h.graph.aupdate_state(h.cfg, update)
+            await _write_choice(h, desk, update, take=True)
             lib = _library()
             if lib is not None and not await lib.set_run_config(run_id, rc.model_dump()):
                 logger.warning("run %s has no library row; its run_config is in the checkpoint only", run_id)
@@ -1291,7 +1467,7 @@ async def approve_plan(run_id: str, *, actor: str = "telegram", length: str | No
             bus.publish(run_id, "gate", "", {"kind": PLAN, "actor": actor})
             await _edit_gate(h, "✅ approved from console" if actor == "webapp" else "_✅ Approved — continuing._")
             await _status(run_id, "running")
-            return _launch(h, Command(resume=True), stage="research") or Outcome("started", notice, run_id)
+            return _launch(h, Command(resume=True), stage="research") or Outcome("started", "", run_id)
         except Exception as e:
             return _refused(run_id, "approve", e)
         finally:
@@ -1314,9 +1490,9 @@ async def edit_plan(run_id: str, feedback: str, *, actor: str = "telegram") -> O
         if refused is not None:
             return refused
         try:
-            await _resumable(h)
-            notice = await _appends_notice(h)
-            await h.graph.aupdate_state(h.cfg, {"plan_feedback": feedback.strip()}, as_node="intake")
+            values = await _resumable(h)
+            notice = await _appends_notice(h, plan=True)
+            await _write_choice(h, await _sources(h, values, PLAN), {"plan_feedback": feedback.strip()}, as_node="intake")
             bus.publish(run_id, "gate", "", {"kind": PLAN, "actor": actor})
             await _edit_gate(h, "_✏️ Redrafting the plan with your changes…_")
             await _status(run_id, "planning")
@@ -1371,10 +1547,14 @@ async def _present_report(h: RunHandle, values: dict, *, shown: bool = False) ->
 async def report_action(run_id: str, action: str, *, feedback: str | None = None,
                         actor: str = "telegram", message_id: int | None = None,
                         handle: RunHandle | None = None) -> Outcome:
-    """Report gate: send · extend · revise (with ``feedback``) · cancel. An
-    Extend runs its normal pass with the run's pending /append sources merged
-    in as pinned sources; the next report gate marks them. ``handle``: an
-    auto step's (``_hold`` ``only``)."""
+    """Report gate: send · extend · revise (with ``feedback``) · apply ·
+    cancel. An Extend runs its normal pass with the run's pending /append
+    sources merged in as pinned sources; the next report gate marks them.
+    Apply does what a changed choice of sources asks for and no more
+    (``GateSources.apply``): an Extend that reads the added ones and searches
+    for nothing, a Revise of what rests on the others, or nothing. Extend and
+    Revise follow the choice, too. ``handle``: an auto step's (``_hold``
+    ``only``)."""
     if action == "cancel":
         return await cancel_run(run_id, actor=actor, message_id=message_id)
     async with _hold(run_id, action, message_id=message_id, card=REPORT, only=handle) as h:
@@ -1386,7 +1566,7 @@ async def report_action(run_id: str, action: str, *, feedback: str | None = None
             return Outcome("refused", f"Run `{run_id}` is not at its report preview.", run_id)
         if action == "send":
             return await _deliver(h, actor)
-        if action not in ("extend", "revise"):
+        if action not in ("extend", "revise", "apply"):
             return Outcome("refused", f"⚠️ unknown report action {action!r}", run_id)
         if action == "revise" and not (feedback or "").strip():
             return Outcome("refused", "Please send some text.", run_id)
@@ -1395,16 +1575,21 @@ async def report_action(run_id: str, action: str, *, feedback: str | None = None
             return refused
         try:
             values = await _resumable(h)
-            pending: list[dict] = []
-            appended: list[dict] = []
+            desk = await _sources(h, values, REPORT)
+            chosen = action == "apply"
+            if chosen:
+                does = desk.apply()
+                if does["action"] is None:
+                    return Outcome("updated", does["text"], run_id)
+                if does["problem"]:
+                    return Outcome("refused", f"⚠️ {does['problem']}", run_id)
+                action, feedback = does["action"], SOURCES_NOTE
             notice = ""
             if action == "extend":
                 if int(values.get("extend_rounds") or 0) >= MAX_EXTEND_ROUNDS:
                     raise ValueError(f"it already used its {MAX_EXTEND_ROUNDS} Extend rounds")
-                update: dict[str, Any] = {"extend_requested": True, "revision_requested": False}   # see _deliver
-                pending, appended = await _pending_appends(h)
-                if appended:                               # last-value channel: the full list
-                    update["sources"] = _merged_sources(values.get("sources"), appended)
+                update: dict[str, Any] = {"extend_requested": True, "revision_requested": False,   # see _deliver
+                                          "append_only": chosen}
             else:
                 if int(values.get("revise_rounds") or 0) >= MAX_REVISE_ROUNDS:
                     raise ValueError(f"it already used its {MAX_REVISE_ROUNDS} Revise rounds")
@@ -1412,11 +1597,12 @@ async def report_action(run_id: str, action: str, *, feedback: str | None = None
                 notes = [*(values.get("revision_notes") or []), REVISE_NOTE + feedback.strip()]
                 update = {"revision_requested": True, "extend_requested": False,   # see _deliver
                           "revision_notes": notes}                                 # last-value channel: the full list
-            await h.graph.aupdate_state(h.cfg, update)
-            if pending:
-                h.on_report = _appends_marker(h, pending, appended)
+            if problem := desk.problem(action):
+                return Outcome("refused", f"⚠️ {problem}", run_id)
+            await _write_choice(h, desk, update, take=action == "extend")
             bus.publish(run_id, "gate", "", {"kind": REPORT, "actor": actor})
-            await _edit_gate(h, ("🔎 Extending research — gathering more…" if action == "extend"
+            await _edit_gate(h, ("📚 Applying your choice of sources…" if chosen else
+                                 "🔎 Extending research — gathering more…" if action == "extend"
                                  else "🔁 Revising with your notes…") + (" (from console)" if actor == "webapp" else ""))
             await _status(run_id, "running")
             return _launch(h, Command(resume=True), stage="deliver") or Outcome("started", notice, run_id)
@@ -1506,9 +1692,16 @@ async def _deliver(h: RunHandle, actor: str) -> Outcome:
     try:
         await ensure_in_checkpoint(h.graph, h.cfg, engines=await registry.active_snapshot())
         values = (await h.graph.aget_state(h.cfg)).values or {}
+        desk = await _sources(h, values, REPORT)
         notice = await _appends_notice(h, sent=True)
     except Exception as e:
         return _refused(h.run_id, "send", e)
+    if cited := gate_sources.refs(desk.still_cited()):
+        if desk.rounds_left("revise") > 0:
+            return Outcome("refused", f"⚠️ You left out {cited}, and the report still rests on that. Tap Apply under 📚 Sources to "
+                                      "have those parts written again, or tick it again.", h.run_id)
+        notice = "\n".join(filter(None, (f"📚 This report still rests on {cited}, which you left out: its Revise rounds are used "
+                                         f"up. /continue {h.run_id} writes it again without that.", notice)))
     paths = values.get("report_paths") or {}
     bus.publish(h.run_id, "gate", "", {"kind": REPORT, "actor": actor})
     await _edit_gate(h, "📤 Sent" + (" from console." if actor == "webapp" else "."))
@@ -1597,10 +1790,12 @@ async def continue_run(row: dict, *, chat_id: int, appended: list[dict] | None =
                     await h.graph.aupdate_state(h.cfg, {}, as_node="deliver")    # finished, as Send now does
                     nxt, kind = (), None
                 if not nxt:
-                    merged = _merged_sources(values.get("sources"), appended or [])   # last-value channel
-                    await h.graph.aupdate_state(h.cfg, {"sources": merged, "extend_requested": True,
-                                                        "extend_rounds": 0, "revision_rounds": 0,
-                                                        "append_only": bool(appended)}, as_node="deliver")
+                    desk = await _sources(h, values, REPORT)
+                    await h.graph.aupdate_state(h.cfg, {"extend_requested": True, "extend_rounds": 0, "revision_rounds": 0,
+                                                        "append_only": bool(appended), **desk.update(appended)},
+                                                as_node="deliver")
+                    if appended:
+                        await _keep_choice(h, desk.out)
                     h.on_report = on_report
                 await _status(run_id, "running")
                 refused = _launch(h, None, stage=nxt[0] if nxt else "extend_prep",
@@ -1612,7 +1807,7 @@ async def continue_run(row: dict, *, chat_id: int, appended: list[dict] | None =
                 active = await registry.active_snapshot()
                 rc = await ensure_in_checkpoint(h.graph, h.cfg, engines=active)
                 values = (await h.graph.aget_state(h.cfg)).values or {}
-                notice = await _appends_notice(h)
+                notice = await _appends_notice(h, plan=kind == PLAN)
                 if kind == PLAN:
                     if h.choices is None:
                         _attached_choices(h, rc, active.profile)
@@ -1660,4 +1855,5 @@ async def snapshot(run_id: str) -> dict | None:
 
 __all__ = ["Outcome", "RunHandle", "bus", "init", "start_run", "approve_plan", "edit_plan", "await_reply",
            "set_plan_choice", "plan_payload", "report_action", "resend_report", "cancel_run", "continue_run", "snapshot",
-           "console_url", "tracked", "drain_all"]
+           "sources_view", "choose_sources", "await_sources", "add_sources", "source_action", "look_ended", "console_url",
+           "tracked", "drain_all"]

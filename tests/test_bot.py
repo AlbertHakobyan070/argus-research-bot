@@ -240,7 +240,7 @@ def test_help_lists_engines():
 
 def test_plan_keyboard_rows_and_run_scoping():
     """Lengths (✅ on the chosen), depths (✅ on the chosen), the cycling
-    ⚙ profile, 🕒 recency and 🌐 web buttons, then Approve / Edit / Cancel —
+    ⚙ profile, 🕒 recency and 🌐 web buttons, the sources, then Approve / Edit / Cancel —
     every button scoped to the run (WP-E1, spec §3)."""
     kb = _plan_keyboard({"run_id": "ab12cd34", "length": "long", "depth": "exhaustive",
                          "profile": "max-quality", "profile_problem": "ANTHROPIC_API_KEY is not set",
@@ -255,7 +255,8 @@ def test_plan_keyboard_rows_and_run_scoping():
     assert rows[3] == [("⚙ max-quality ⚠", "prof:next:ab12cd34"), ("🕒 past week", "rec:next:ab12cd34"),
                        ("🌐 Exa", "web:next:ab12cd34")]                       # no web key: Exa, the default
     assert rows[4] == [("📐 Format: Auto", "fmt:next:ab12cd34")]
-    assert [d for _, d in rows[5]] == ["plan:approve:ab12cd34", "plan:edit:ab12cd34", "plan:cancel:ab12cd34"]
+    assert rows[5] == [("📚 Sources", "src:open:ab12cd34")]
+    assert [d for _, d in rows[6]] == ["plan:approve:ab12cd34", "plan:edit:ab12cd34", "plan:cancel:ab12cd34"]
     assert not any("console" in t.lower() for row in rows for t, _ in row)     # no console button (spec §3)
 
 

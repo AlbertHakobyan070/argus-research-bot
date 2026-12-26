@@ -11,8 +11,11 @@ startup (PTB ``post_init``) and closed at shutdown. Tables:
                      transcript, report). ``UNIQUE(kind, path)`` so
                      re-downloading the same target upserts instead of
                      duplicating.
-- ``run_sources``  — sources appended to a run (/append) awaiting the
-                     next /continue. ``ref`` is a URL or ``asset:<id>``.
+- ``run_sources``  — sources a reader added to a run (at an approval step
+                     or with /append). ``ref`` is a URL or ``asset:<id>``;
+                     ``check_json`` what a look at it found. A ``pending``
+                     one is read by the run's next pass that takes them in,
+                     a ``refused`` one never.
 - ``settings``     — global key/value toggles, e.g. ``media_quality``
                      (the /quality setting), and the ``engines.*`` JSON
                      values of the engines registry.
@@ -30,6 +33,9 @@ there (``origin`` defaults to ``'telegram'``, the only pre-v4 writer).
 The service token's start options add ``external_ref`` (the caller's
 idempotency key, unique per origin) and ``options_json`` (the start options
 that differ from their defaults); NULL for every other run.
+``left_out_json``: the sources the reader unticked at an approval step, as
+a JSON list of ``graph/choice.py`` keys — what they want, applied to the run
+by its next action.
 
 The DB itself lives in the project directory (NOT the synced Obsidian
 vault — SQLite WAL + sync tooling is a corruption hazard). The vault
@@ -69,7 +75,7 @@ _BOOKMARK_COLS = ("bookmarks.*, (SELECT count(DISTINCT a.asset_id) FROM assets a
                   " AND json_extract(j.value, '$.key') = bookmarks.key) AS items")
 AUDIO_EXTS: tuple[str, ...] = (".mp3", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".flac")
 
-_SOURCE_STATUSES: tuple[str, ...] = ("pending", "ingested", "failed")
+_SOURCE_STATUSES: tuple[str, ...] = ("pending", "ingested", "failed", "refused")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -140,19 +146,24 @@ _V4_RUN_COLUMNS: tuple[tuple[str, str], ...] = (
     ("origin", "TEXT DEFAULT 'telegram'"), ("exa_usd", "REAL"))
 # Columns the service token's start options add, in the order _migrate adds them.
 _API_RUN_COLUMNS: tuple[tuple[str, str], ...] = (("external_ref", "TEXT"), ("options_json", "TEXT"))
+# Columns the choice of sources adds (at the approval steps).
+_GATE_COLUMNS: dict[str, tuple[tuple[str, str], ...]] = {"runs": (("left_out_json", "TEXT"),),
+                                                         "run_sources": (("check_json", "TEXT"),)}
 # What update_run may set (the identity columns and created_at never change).
-_UPDATABLE_RUN_COLUMNS = frozenset({"topic", "length", "mode", "status", "report_dir", "external_ref",
+_UPDATABLE_RUN_COLUMNS = frozenset({"topic", "length", "mode", "status", "report_dir", "external_ref", "left_out_json",
                                     *(name for name, _ in _V4_RUN_COLUMNS)})
 
 
 async def _migrate(db: aiosqlite.Connection) -> None:
-    """Add each missing v4 column to ``runs``. Additive only, so it is safe
-    on any pre-v4 DB and a no-op on a migrated one."""
-    async with db.execute("PRAGMA table_info(runs)") as cur:
-        have = {row[1] for row in await cur.fetchall()}
-    for name, decl in (*_V4_RUN_COLUMNS, *_API_RUN_COLUMNS):
-        if name not in have:
-            await db.execute(f"ALTER TABLE runs ADD COLUMN {name} {decl}")
+    """Add each missing column to ``runs`` and ``run_sources``. Additive only, so it is safe
+    on any older DB and a no-op on a migrated one."""
+    for table, columns in {"runs": (*_V4_RUN_COLUMNS, *_API_RUN_COLUMNS, *_GATE_COLUMNS["runs"]),
+                           "run_sources": _GATE_COLUMNS["run_sources"]}.items():
+        async with db.execute(f"PRAGMA table_info({table})") as cur:
+            have = {row[1] for row in await cur.fetchall()}
+        for name, decl in columns:
+            if name not in have:
+                await db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
     await db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_external_ref ON runs(origin, external_ref)")
     await db.commit()
 
@@ -747,17 +758,44 @@ class Library:
 
     async def add_run_source(self, run_id: str, ref: str,
                              kind: str = "url") -> None:
-        """Queue ``ref`` for the run's next /continue. A ``failed`` ref is
-        queued again (the retry /continue tells the user to make); a
-        ``pending`` or ``ingested`` one is left as it is."""
+        """Queue ``ref`` for the run's next pass that takes them in. A ``failed``
+        or ``refused`` ref is queued again (the retry /continue tells the user
+        to make), what was found then forgotten; a ``pending`` or
+        ``ingested`` one is left as it is."""
         db = self._conn()
         await db.execute(
             "INSERT INTO run_sources (run_id, ref, kind, status,"
             " added_at) VALUES (?,?,?,'pending',?)"
-            " ON CONFLICT(run_id, ref) DO UPDATE SET status='pending'"
-            " WHERE run_sources.status='failed'",
+            " ON CONFLICT(run_id, ref) DO UPDATE SET status='pending', check_json=NULL"
+            " WHERE run_sources.status IN ('failed','refused')",
             (run_id, ref, kind, _now()))
         await db.commit()
+
+    async def run_sources(self, run_id: str) -> list[dict[str, Any]]:
+        """Every source added to the run, whatever became of it, oldest first;
+        ``check``: what a look at it found (None: nobody looked)."""
+        async with self._conn().execute("SELECT * FROM run_sources WHERE run_id = ? ORDER BY rowid", (run_id,)) as cur:
+            rows = [dict(r) for r in await cur.fetchall()]
+        for r in rows:
+            r["check"] = json.loads(r.pop("check_json") or "null")
+        return rows
+
+    async def set_source_check(self, run_id: str, ref: str, check: dict[str, Any] | None, *, status: str) -> bool:
+        """What a look at an added source found, and the status it gives it. False when it is not there."""
+        if status not in _SOURCE_STATUSES:
+            raise ValueError(f"unknown source status {status!r}")
+        db = self._conn()
+        cur = await db.execute("UPDATE run_sources SET check_json = ?, status = ? WHERE run_id = ? AND ref = ?",
+                               (json.dumps(check, ensure_ascii=False) if check else None, status, run_id, ref))
+        await db.commit()
+        return cur.rowcount > 0
+
+    async def drop_run_source(self, run_id: str, ref: str) -> bool:
+        """Take an added source back; one that was read stays (False), since the report may cite it."""
+        db = self._conn()
+        cur = await db.execute("DELETE FROM run_sources WHERE run_id = ? AND ref = ? AND status <> 'ingested'", (run_id, ref))
+        await db.commit()
+        return cur.rowcount > 0
 
     async def pending_sources(self, run_id: str) -> list[dict[str, Any]]:
         db = self._conn()

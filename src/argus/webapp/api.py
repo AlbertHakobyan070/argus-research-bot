@@ -87,11 +87,13 @@ _AUTH_MESSAGES = {
     "bad_token": "invalid service token",
     "not_allowed": "this route does not accept a service token",
 }
-# What a service token may call: start, read, approve / edit / cancel at the plan gate, cancel.
-# Never Send (POST .../report delivers to the owner's chat) nor anything else.
+# What a service token may call: start, read, approve / edit / cancel and choose the sources at the plan
+# gate, cancel. Never Send (POST .../report delivers to the owner's chat) nor anything else.
 _SERVICE_ROUTES = frozenset({("POST", "/api/runs"), ("GET", "/api/runs/{id}"), ("GET", "/api/runs/{id}/events"),
                              ("GET", "/api/runs/{id}/evidence"), ("GET", "/api/runs/{id}/report"),
-                             ("POST", "/api/runs/{id}/plan"), ("POST", "/api/runs/{id}/cancel")})
+                             ("POST", "/api/runs/{id}/plan"), ("POST", "/api/runs/{id}/cancel"),
+                             ("GET", "/api/runs/{id}/sources"), ("PUT", "/api/runs/{id}/sources"),
+                             ("POST", "/api/runs/{id}/sources"), ("POST", "/api/runs/{id}/sources/{source}")})
 _START_OPTIONS = {"notify_chat": bool, "external_ref": str, "auto_approve_plan": bool, "auto_send_report": bool}
 _EXTERNAL_REF = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _FIELD_NAME = re.compile(r"[A-Za-z0-9_]{1,32}")
@@ -487,8 +489,8 @@ async def plan_action(request: web.Request) -> web.Response:
 async def report_action(request: web.Request) -> web.Response:
     d, run_id, body = _deps(request), request.match_info["id"], await _body(request)
     action = body.get("action")
-    if action not in ("send", "extend", "revise", "cancel"):
-        raise _bad("action must be send, extend, revise or cancel")
+    if action not in ("send", "apply", "extend", "revise", "cancel"):
+        raise _bad("action must be send, apply, extend, revise or cancel")
     feedback = _opt(body, "feedback")
     return _outcome(await d.runs.report_action(run_id, action, feedback=feedback, actor="webapp"))
 

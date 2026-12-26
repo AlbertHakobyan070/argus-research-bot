@@ -262,6 +262,48 @@ async def test_a_failed_source_is_queued_again_by_the_next_append():
         await lib.close()
 
 
+async def test_what_a_look_at_an_added_source_found_is_kept_with_it(lib: Library):
+    await _seed_run(lib)
+    refs = ["https://example.com/b", "https://example.com/a", "asset:7"]
+    for ref in refs:
+        await lib.add_run_source("ab12cd34", ref, kind="asset" if ref.startswith("asset:") else "url")
+    assert [(s["ref"], s["status"], s["check"]) for s in await lib.run_sources("ab12cd34")] == [
+        (r, "pending", None) for r in refs], "in the order they were added"
+    assert await lib.set_source_check("ab12cd34", refs[0], {"state": "refused", "why": "off topic"}, status="refused")
+    assert await lib.set_source_check("ab12cd34", refs[1], {"state": "ok", "why": "fits"}, status="pending")
+    assert {p["ref"] for p in await lib.pending_sources("ab12cd34")} == {refs[1], refs[2]}, "a refused one is not taken in"
+    assert (await lib.run_sources("ab12cd34"))[0]["check"] == {"state": "refused", "why": "off topic"}
+    assert not await lib.set_source_check("ab12cd34", "https://unknown.example", None, status="pending")
+    with pytest.raises(ValueError, match="status"):
+        await lib.set_source_check("ab12cd34", refs[0], None, status="nope")
+
+
+async def test_a_refused_source_added_again_is_looked_at_anew(lib: Library):
+    await _seed_run(lib)
+    ref = "https://example.com/a"
+    await lib.add_run_source("ab12cd34", ref)
+    await lib.set_source_check("ab12cd34", ref, {"state": "refused", "why": "off topic"}, status="refused")
+    await lib.add_run_source("ab12cd34", ref)
+    assert [(s["status"], s["check"]) for s in await lib.run_sources("ab12cd34")] == [("pending", None)]
+
+
+async def test_an_added_source_is_taken_back_until_it_was_read(lib: Library):
+    await _seed_run(lib)
+    for ref in ("https://example.com/a", "https://example.com/b"):
+        await lib.add_run_source("ab12cd34", ref)
+    await lib.mark_sources("ab12cd34", ["https://example.com/b"], "ingested")
+    assert await lib.drop_run_source("ab12cd34", "https://example.com/a")
+    assert not await lib.drop_run_source("ab12cd34", "https://example.com/b"), "the report may cite it"
+    assert [s["ref"] for s in await lib.run_sources("ab12cd34")] == ["https://example.com/b"]
+
+
+async def test_the_sources_a_reader_left_out_are_kept_with_the_run(lib: Library):
+    await _seed_run(lib)
+    assert (await lib.get_run("ab12cd34"))["left_out_json"] is None
+    assert await lib.update_run("ab12cd34", left_out_json='["https://example.com/a"]')
+    assert (await lib.get_run("ab12cd34"))["left_out_json"] == '["https://example.com/a"]'
+
+
 async def test_mark_sources_rejects_unknown_status(lib: Library):
     await _seed_run(lib)
     await lib.add_run_source("ab12cd34", "https://example.com/a")
@@ -356,6 +398,7 @@ CREATE TABLE run_sources (
 """
 _V4_COLUMNS = {"config_json", "depth", "archetype", "origin", "exa_usd"}
 _API_COLUMNS = {"external_ref", "options_json"}          # the service token's start options
+_GATE_COLUMNS = {"left_out_json"}                       # what a reader unticked at an approval step
 _TABLES = ("runs", "assets", "settings", "run_sources")
 
 
@@ -395,11 +438,12 @@ async def test_migration_adds_v4_columns_to_a_pre_v4_db_and_keeps_rows(tmp_path)
     assert await lib.get_run_config("old00001") is None        # pre-v4 row: no config stored
     assert await lib.get_setting("media_quality") == "max"
     assert len(await lib.pending_sources("old00001")) == 1
+    assert [(s["ref"], s["check"]) for s in await lib.run_sources("old00001")] == [("https://x.example", None)]
     await lib.close()
 
     counts_after, cols_after = _shape(db)
     assert counts_after == counts_before                       # additive only
-    assert cols_after == cols_before | _V4_COLUMNS | _API_COLUMNS
+    assert cols_after == cols_before | _V4_COLUMNS | _API_COLUMNS | _GATE_COLUMNS
     assert (old["topic"], old["length"], old["status"], old["report_dir"]) == (
         "old topic", "long", "done", "A:/r")
     assert (old["config_json"], old["depth"], old["archetype"], old["exa_usd"]) == (

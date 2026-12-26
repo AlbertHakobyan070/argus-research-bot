@@ -15,14 +15,14 @@ const UNREACHABLE = "the tunnel may have restarted — reopen the console from t
 /** No answer, or one that cannot be read (a dropped tunnel, a proxy's error page): ApiError(0, "network"). */
 export const network = (what) => new ApiError(0, "network", `${what}; ${UNREACHABLE}`);
 
-/** `raw`: a Blob sent as is (an upload chunk), instead of a JSON `body`. */
-export async function api(path, { method = "GET", body, raw } = {}) {
+/** `raw`: a Blob sent as is (an upload chunk), instead of a JSON `body`; `keepalive`: it goes out though the page closes. */
+export async function api(path, { method = "GET", body, raw, keepalive = false } = {}) {
   const headers = { Authorization: `tma ${authData()}` };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (raw !== undefined) headers["Content-Type"] = "application/octet-stream";
   let r;
   try {
-    r = await fetch(path, { method, headers, body: raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body) });
+    r = await fetch(path, { method, headers, keepalive, body: raw !== undefined ? raw : body === undefined ? undefined : JSON.stringify(body) });
   } catch (e) {
     throw network(`the console could not reach the bot (${e.message})`);
   }
@@ -62,6 +62,13 @@ export const post = {
   report: (id, body) => api(`/api/runs/${enc(id)}/report`, { method: "POST", body }),
   cancel: (id) => api(`/api/runs/${enc(id)}/cancel`, { method: "POST" }),
   send: (id, what) => api(`/api/runs/${enc(id)}/send`, { method: "POST", body: { what } }),
+};
+/** The sources of a run that waits at an approval step (webapp/sources_api.py). */
+export const sources = {
+  list: (id) => api(`/api/runs/${enc(id)}/sources`),
+  choose: (id, leftOut) => api(`/api/runs/${enc(id)}/sources`, { method: "PUT", body: { left_out: leftOut }, keepalive: true }),
+  add: (id, items) => api(`/api/runs/${enc(id)}/sources`, { method: "POST", body: { items } }),
+  act: (id, source, action) => api(`/api/runs/${enc(id)}/sources/${enc(source)}`, { method: "POST", body: { action } }),
 };
 export const putEngines = (body) => api("/api/engines", { method: "PUT", body });
 export const continueRun = (id) => api(`/api/runs/${enc(id)}/continue`, { method: "POST" });
