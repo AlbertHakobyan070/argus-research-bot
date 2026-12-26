@@ -60,9 +60,8 @@ export async function render(root) {
 
   // ---- a tap counts at once; the bot is told of one after the other ------------------------------------------------
   let answered = a;                                    // what the bot keeps, by its last answer
-  let turns = 0;
+  let newest = null;                                   // the latest tap, with the look still being made that gave way to it
   let told = null;
-  let dropped = null;                                  // a look still being made that gave way to one the bot then refused
   let gone = false;                                    // the page was left; an answer may still be on its way
   const tell = (title, text, undo) => {
     if (gone) return;
@@ -80,21 +79,16 @@ export async function render(root) {
    *  way to it, and comes back when the bot refuses and with Undo. */
   const put = (body, title, text) => {
     const before = a;
-    const draft = title ? edit.drop() : null;
-    const back = () => {
-      const again = draft ?? dropped;
-      dropped = null;
-      if (again && !gone && !edit.changed()) edit.start(again, true);
-    };
-    const turn = ++turns;
+    const tap = newest = { draft: title ? edit.drop() : null };
+    const back = () => { if (tap.draft && !gone && !edit.changed()) edit.start(tap.draft, true); };
     show(change(a, body, ready));
     const send = async () => {
       const r = await act(null, notice, () => saveAppearance(body));
       if (r) answered = r.appearance;
-      if (turn !== turns) { if (!r) dropped ??= draft; return; }        // the newer tap decides whether it comes back
+      if (tap !== newest) { if (!r) newest.draft ??= tap.draft; return; }
       if (!same(a, answered)) show(answered);
-      if (!r) back();
-      else if (title) tell(title, text, () => put(before).then(back));
+      if (!r || !title) back();
+      else tell(title, text, () => put(before).then(back));
       if (!r && gone) window.UI.toast("The bot did not take it. Open Look and try again.", { title: "The look was not saved", kind: "trap" });
     };
     line = line.then(send, send);
