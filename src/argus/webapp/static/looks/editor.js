@@ -28,7 +28,7 @@ export function editor(el, bar, { all, worn, use, save }) {
 
   // ---- the controls ------------------------------------------------------------------------------------------------
   const part = (id, label, body) => `<details class="acc" name="st-part" data-part="${id}"><summary><span class="acc-t">${label}</span><small class="meta"></small></summary><div class="acc-b">${body}</div></details>`;
-  const row = (label, body, note = "") => `<div class="st-row"><span class="set-l"><b>${label}</b>${note && `<small>${note}</small>`}</span>${body}</div>`;
+  const row = (label, body, note = "", tag = "div") => `<${tag} class="st-row"><span class="set-l"><b>${label}</b>${note && `<small>${note}</small>`}</span>${body}</${tag}>`;
   const seg = (path, label) => `<div class="seg seg-s" role="radiogroup" aria-label="${label}">${Object.entries(all.parts[path])
     .map(([value, text]) => `<label><input type="radio" name="look.${path}" value="${value}"><span>${esc(text)}</span></label>`).join("")}</div>`;
   const tiles = (path, label, sample) => `<div class="st-tiles" role="radiogroup" aria-label="${label}">${Object.entries(all.parts[path])
@@ -60,7 +60,7 @@ export function editor(el, bar, { all, worn, use, save }) {
       <span class="set-l"><b>Headings</b></span>${tiles("heading", "Headings", (kind) => `<span class="st-s" data-look data-heading="${kind}"><b class="mini-h">Aa</b></span>`)}
       ${row("Page titles", seg("title", "Page titles"))}${row("Controls", seg("style", "Controls"), "Cozy has softer tabs and switches.")}`)}
     ${part("motion", "Motion and touch", `${row("Motion", seg("motion", "Motion"), "How pages arrive, how buttons answer, and whether anything moves by itself.")}
-      ${row("Haptic feedback", '<input type="checkbox" role="switch" class="switch" name="look.haptics" aria-label="Haptic feedback">', "A light tap in the hand, inside Telegram on a phone.")}`)}
+      ${row("Haptic feedback", '<input type="checkbox" role="switch" class="switch" name="look.haptics" aria-label="Haptic feedback">', "A light tap in the hand, inside Telegram on a phone.", "label")}`)}
   </div></div>`;
   bar.innerHTML = `<b role="status">Not saved</b><button class="btn" type="button" data-discard>Discard</button><button class="btn" type="button" data-use>Use</button><button class="btn btn-a" type="button" data-save>Save…</button>`;
 

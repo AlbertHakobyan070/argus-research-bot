@@ -88,6 +88,7 @@
 .st-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
 .st-row .set-l{flex:1 1 15em;min-width:0}
 .st-row > .input{flex:1 1 13em}
+label.st-row{min-height:44px;flex-wrap:nowrap;cursor:pointer}
 .studio .set-l b{display:block;font:500 calc(13.5px*var(--tx,1))/1.35 var(--body);color:var(--ink)}
 .studio .set-l small{display:block;font-size:calc(12.4px*var(--tx,1));line-height:1.5;color:var(--ink-dim)}
 .st-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(96px,100%),1fr));gap:8px}
@@ -130,8 +131,9 @@ body:has(.st-bar:not([hidden])) :is(.toasts,.to-top){bottom:calc(76px + env(safe
   .studio textarea.input{font-size:16px}
   .st-share textarea.input{line-height:1.35}
 }
-/* the preview stays in sight while there is room under it */
-@media (max-height:560px){.st-side{position:static}}
+/* the preview stays in sight while there is room under it, and what gets the focus stays clear of it and of the bar */
+:root:has(#st-adjust:not([hidden])){scroll-padding-block:310px 96px}
+@media (max-height:560px){.st-side{position:static}:root:has(#st-adjust:not([hidden])){scroll-padding-top:70px}}
 @media (max-width:620px){
   .st-now .seg{justify-self:stretch;display:flex}
   .st-now .seg > label{flex:1 1 auto}
@@ -139,4 +141,5 @@ body:has(.st-bar:not([hidden])) :is(.toasts,.to-top){bottom:calc(76px + env(safe
 @media (min-width:1000px){
   .st-desk{grid-template-columns:minmax(0,1fr) minmax(0,400px);gap:var(--s5)}
   .st-side{grid-column:2;grid-row:1;align-self:start}
+  :root:has(#st-adjust:not([hidden])){scroll-padding-top:70px}
 }
