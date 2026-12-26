@@ -49,7 +49,7 @@ export function fromLch([light, chroma, hue]) {
     const s = (light - 0.0894841775 * A - 1.291485548 * B) ** 3;
     const out = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
       -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s];
-    if (c <= 0 || out.every((v) => v > -0.001 && v < 1.001)) return toHex(out.map((v) => 255 * encoded(Math.min(1, Math.max(0, v)))));
+    if (!(c > 0) || out.every((v) => v > -0.001 && v < 1.001)) return toHex(out.map((v) => 255 * encoded(Math.min(1, Math.max(0, v)))));
   }
 }
 /** A companion for an accent, a step round the colour wheel: amber to red, blue to teal, green to yellow. */

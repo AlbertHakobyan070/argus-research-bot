@@ -68,7 +68,8 @@ export function lay(el, look) {
 function draw() {
   const webApp = tg();
   const dark = darkNow();
-  const look = draft || worn.looks?.[dark ? "dark" : "light"];
+  const own = draft || worn.looks?.[dark ? "dark" : "light"];
+  const look = own && themeTokens(own.theme) && own;   // the looks' stylesheet can fail to arrive: the console works without
   put.forEach((name) => page.style.removeProperty(name));
   PARTS.forEach((name) => delete page.dataset[name]);
   page.setAttribute("data-theme", look ? look.theme : dark ? worn.dark : worn.light);
