@@ -124,7 +124,7 @@ export function editor(el, bar, { all, worn, use, save }) {
   const recolour = (path, value) => {
     const [where, key] = [path.split(".")[0], path.split(".").at(-1)];
     const next = structuredClone(draft);
-    if (where === "backdrop") next.backdrop.colors = backs().with(key, value);
+    if (where === "backdrop") next.backdrop.colors = backs().map((was, i) => (i === Number(key) ? value : was));
     else if (value) next.colors[key] = value;
     else delete next.colors[key];
     change(next);
