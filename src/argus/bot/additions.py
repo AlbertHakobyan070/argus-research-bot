@@ -20,7 +20,7 @@ from .. import media_service as ms
 from ..engines import fetchers
 from ..engines.urls import domain
 from ..graph.jsonx import parse_json_obj
-from ..graph.research import _sub_question_lines
+from ..graph.research import _sub_question_lines, note_chars
 from ..graph.run_config import RunConfig
 from ..graph.state import ResearchBrief
 from ..media import detect_platform
@@ -51,9 +51,21 @@ Return ONLY JSON: {"fit": <0-5>, "trust": <0-5>, "problem": "<one word>", "why":
 """
 
 
-def sort_out(text: str, name: str | None = None) -> list[dict]:
+BLOCKED = "Open it yourself and add its text as a note, or try again later."
+
+
+def _decoded(data: bytes) -> str:
+    return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+
+
+def sort_out(text: str | bytes, name: str | None = None) -> list[dict]:
     """The links of a text that is mostly links, one by one (``{"url"}``); any other text as one note (``{"name",
-    "text"}``; ``name``: its file's)."""
+    "text"}``; ``name``: its file's, whose bytes ``text`` may be)."""
+    if isinstance(text, bytes):
+        try:
+            text = _decoded(text)
+        except UnicodeDecodeError:                      # ``note`` says what is wrong with it
+            return [{"name": name, "text": text}]
     links = [m.group(0).rstrip(".,;:!?'*") for m in _LINK.finditer(text)]
     rest = _LINK.sub("", text)
     if not links and text.split() and all(_BARE.fullmatch(t) for t in text.split()):
@@ -98,7 +110,7 @@ def note(name: str | None, data: str | bytes) -> tuple[str, str]:
         raise ValueError("a note may have at most 1 MB; send the part that matters")
     if isinstance(data, bytes):
         try:
-            data = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+            data = _decoded(data)
         except UnicodeDecodeError:
             raise ValueError("its text is not in UTF-8; save it as UTF-8 and send it again") from None
     if "\x00" in data:
@@ -162,7 +174,7 @@ def look(src: dict, *, question: str, brief: ResearchBrief, rc: RunConfig, paid:
             why = f"It could not be opened ({(res.rungs_tried or [{'error': res.error}])[0]['error'][:120]})."
             if paid:
                 return Found("warned", f"{why} The paid reader tries it during the research.", ("retry", "remove"), title), []
-            return Found("refused", f"{why} Open it yourself and add its text as a note, or try again later.{hint}",
+            return Found("refused", f"{why} {BLOCKED}{hint}",
                          ("retry", "remove"), title), []
         text, title = Path(res.markdown_path).read_text(encoding="utf-8"), res.title or title
         origin = f"a page of {domain(url)}"
@@ -175,6 +187,8 @@ def look(src: dict, *, question: str, brief: ResearchBrief, rc: RunConfig, paid:
         return Found("unchecked", "No model could judge it just now, so it is used as it is.", ("retry", "remove"), title), [
             a.model_dump() for a in e.attempts]
     fit, trust, problem, why = res.parsed
+    if src.get("kind") == "note" and len(text) > note_chars(rc.research):
+        why += f" It is long, so parts of it are skipped; one of up to {note_chars(rc.research):,} characters is read in full."
     calls = [r.model_dump() for r in res.records]
     if min(fit, trust) <= 1 or problem in ("no-content", "misleading", "nonsense"):
         return Found("refused", why + hint, ("use", "remove"), title, fit, trust), calls

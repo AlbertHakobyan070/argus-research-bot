@@ -50,6 +50,14 @@ def test_a_text_with_a_link_in_it_is_one_note():
     assert sort_out(PAGE, name="kafka.md") == [{"name": "kafka.md", "text": PAGE}]
 
 
+def test_a_files_bytes_are_read_as_its_text():
+    assert sort_out(b"https://a.example/x\r\nhttps://b.example", "links.txt") == [
+        {"url": "https://a.example/x"}, {"url": "https://b.example"}]
+    text = "What running it for three years taught me. " * 9
+    assert sort_out(text.encode("utf-16"), "n.txt") == [{"name": "n.txt", "text": text}]
+    assert sort_out(b"\xff\x00\xe9pdf", "n.pdf") == [{"name": "n.pdf", "text": b"\xff\x00\xe9pdf"}], "note() refuses it in words"
+
+
 def test_a_file_of_links_is_a_list_of_links():
     text = "# Sources\n\n" + "\n".join(f"{i}. https://s{i}.example/p — what it says about the cost" for i in range(1, 6))
     assert sort_out(text, name="links.md") == [{"url": f"https://s{i}.example/p"} for i in range(1, 6)]
@@ -210,6 +218,14 @@ def test_a_note_is_read_from_its_file(monkeypatch, web, tmp_path):
     found, _, seen = _look(monkeypatch, FITS, src)
     assert (found.state, found.title) == ("ok", "My years with Kafka") and web.asked == []
     assert "three years" in seen[0][1] and str(tmp_path) not in seen[0][1], "no path of this machine goes to a model"
+
+
+@pytest.mark.parametrize("size,skips", [(90_000, False), (120_000, True)])
+def test_a_note_too_long_to_be_read_in_full_says_so(monkeypatch, web, tmp_path, size, skips):
+    (tmp_path / "n.md").write_text("word " * (size // 5), encoding="utf-8")
+    src = {"kind": "note", "title": "N", "url": "file:///n.md", "local_path": str(tmp_path / "n.md"), "ref": "asset:7"}
+    found, _, _ = _look(monkeypatch, FITS, src)
+    assert found.state == "ok" and ("parts of it are skipped" in found.why) is skips
 
 
 def test_a_note_whose_file_is_gone_is_refused(monkeypatch, web, tmp_path):

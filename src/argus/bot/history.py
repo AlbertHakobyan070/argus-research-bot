@@ -13,6 +13,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 
 from ..config import get_settings
 from ..engines.urls import canonical_url
+from ..graph import choice
 from ..graph.research import _is_pinned, _source_key
 from ..library import Library
 from ..media import extract_urls
@@ -187,7 +188,7 @@ async def _sources_from_refs(lib: Library,
                 continue
             a = rows[0]
             out.append({
-                "kind": "local",
+                "kind": "note" if a.get("platform") == "notes" else "local",
                 "title": a.get("title") or Path(a["path"]).name,
                 "url": "file:///" + str(a["path"]).replace("\\", "/"),
                 "local_path": a["path"],
@@ -240,15 +241,6 @@ async def pending_appends(lib: Library, run_id: str) -> tuple[list[dict], list[d
     return pending, await _sources_from_refs(lib, pending)
 
 
-def _append_key(src: dict) -> str:
-    """A source as research dedupes it (``_source_key``: the canonical URL);
-    a malformed URL, which research drops, as given."""
-    try:
-        return _source_key(src)
-    except ValueError:
-        return src.get("url") or ""
-
-
 def merged_sources(sources: list[dict] | None, appended: list[dict]) -> list[dict]:
     """``sources`` plus each appended source it carries no pinned copy of yet
     (research's ``_is_pinned``): an Extend or a fork drained or refused after
@@ -256,10 +248,10 @@ def merged_sources(sources: list[dict] | None, appended: list[dict]) -> list[dic
     URL) is no merged append: the pinned copy goes in, wins research's
     dedupe and is ingested (§2.4)."""
     out = list(sources or [])
-    keys = {_append_key(s) for s in out if _is_pinned(s)}
+    keys = {choice.key(s) for s in out if _is_pinned(s)}
     for src in appended:
-        if _append_key(src) not in keys:
-            keys.add(_append_key(src))
+        if choice.key(src) not in keys:
+            keys.add(choice.key(src))
             out.append(src)
     return out
 
@@ -270,8 +262,8 @@ def carried_appends(sources: list[dict] | None, pending: list[dict],
     carries as pinned copies — merged by an Extend or a fork whose pass was
     drained: resuming that pass ingests them. An unpinned copy (the scout
     found the URL) is not one, so a resume leaves that append pending."""
-    keys = {_append_key(s) for s in sources or [] if _is_pinned(s)}
-    carried = [s for s in appended if _append_key(s) in keys]
+    keys = {choice.key(s) for s in sources or [] if _is_pinned(s)}
+    carried = [s for s in appended if choice.key(s) in keys]
     refs = {s["ref"] for s in carried}
     return [p for p in pending if p["ref"] in refs], carried
 
@@ -330,7 +322,8 @@ async def append_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"➕ Appended {len(refs)} source(s) to run {run['run_id']} "
         f"({len(pending)} pending total).\n"
-        f"Run /continue {run['run_id']} to ingest them.")
+        + ("✅ Approve on its plan takes them in." if run.get("status") == "awaiting_plan"
+           else f"Run /continue {run['run_id']} to ingest them."))
 
 
 async def continue_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):

@@ -1112,20 +1112,20 @@ async def test_a_reattach_names_the_pending_appends(env):
     common._inflight.clear()
     await env.lib.add_run_source(run_id, "https://a.example/p")
     await history.continue_cmd(_update(), _ctx(env, [run_id]))
+    assert _sent(env)[-1] == f"📎 Run `{run_id}` has 1 pending appended source(s): ✅ Approve takes them in."
+    run_id = await _at_report_gate(env)
+    common._inflight.clear()
+    await env.lib.add_run_source(run_id, "https://a.example/p")
+    await history.continue_cmd(_update(), _ctx(env, [run_id]))
     assert _sent(env)[-1] == (f"📎 Run `{run_id}` has 1 pending appended source(s): 🔎 Extend at the report "
                               f"preview ingests them, or /continue {run_id} once the report is sent.")
 
 
-async def test_a_resume_that_leaves_pending_appends_unused_says_so(env):
-    """Approve and Send ingest no appends: each says how many are pending and
-    which path ingests them (the re-attach is the test above)."""
-    run_id = await _at_plan_gate(env)
+async def test_a_send_that_leaves_pending_appends_unused_says_so(env):
+    """Send ingests no appends: it says how many are pending and which path
+    ingests them (the re-attach is the test above)."""
+    run_id = await _at_report_gate(env)
     await env.lib.add_run_source(run_id, "https://a.example/p")
-    out = await runs.approve_plan(run_id)
-    assert (out.code, out.text) == ("started", f"📎 Run `{run_id}` has 1 pending appended source(s): 🔎 Extend "
-                                               f"at the report preview ingests them, or /continue {run_id} once "
-                                               "the report is sent.")
-    await common._inflight[run_id].task
     out = await runs.report_action(run_id, "send")
     assert (out.code, out.text) == ("delivered", f"📎 Run `{run_id}` has 1 pending appended source(s): "
                                                  f"/continue {run_id} ingests them.")

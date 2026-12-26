@@ -15,6 +15,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 
 from .. import report_formats as formats
 from ..config import get_settings
+from ..graph import choice
 from ..graph.anchors import SOURCE as ANCHOR_SOURCE
 from ..graph.archetypes import TEMPLATES
 from ..graph.report_builder_helpers import render_degradation_notes
@@ -328,8 +329,11 @@ def _format_plan(p: dict) -> str:
     intents = plan.get("planned_sources") or []
     anchors = plan.get("anchors") or []
     sources = p.get("sources")
+    left = set(p.get("left_out") or [])           # what the user unticked, by id
+    mine = f"➕ {p['added']} added by you" if p.get("added") else ""
+    anchors = [a for a in anchors if choice.short(choice.key({"url": a.get("url")})) not in left]
     if sources is not None:                       # the user's links have their own block
-        sources = [s for s in sources if s.get("source") != ANCHOR_SOURCE]
+        sources = [s for s in sources if s.get("source") != ANCHOR_SOURCE and choice.short(choice.key(s)) not in left]
 
     def render(lim: dict) -> str:
         out = list(lines)
@@ -366,7 +370,7 @@ def _format_plan(p: dict) -> str:
             out.append("")
         if sources is not None:
             if sources:
-                out.append(f"*Found sources ({len(sources)}, live search):*")
+                out.append(f"*Found sources ({len(sources)}, live search{f'; {len(left)} left out by you' if left else ''}):*")
                 for s in sources[:lim["sources"]]:
                     title = (s.get("title") or "").strip()
                     url = s.get("url") or ""
@@ -375,10 +379,15 @@ def _format_plan(p: dict) -> str:
                     url = url.replace("(", "%28").replace(")", "%29")     # a URL ends at its first ")"
                     out.append(f"- [{_md_inside(title[:70], ']')}]({url})")
                 out += _more(len(sources) - lim["sources"])
-            else:
+            elif left:
+                out.append(f"*Found sources:* {len(left)} left out by you" + ("" if mine or anchors else
+                           " — ⚠️ nothing is left to read. Tick one or add your own under 📚 Sources, or Edit the plan."))
+            elif not mine:
                 out.append(
                     "⚠️ *Live search found no sources.* Approving will fetch "
                     "nothing — Edit the plan or Cancel.")
+            if mine:
+                out.append(mine)
         return "\n".join(out)
 
     lim = {"summary": None, "sq": len(sub_qs), "sq_chars": None, "intents": min(len(intents), 14),

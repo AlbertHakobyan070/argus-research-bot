@@ -640,6 +640,7 @@ Return ONLY JSON:
  "formulas": [{"says": "...", "latex": "...", "quote": ""}]}
 """
 _PROMPT_CHARS = 12_000          # a digest prompt's length, at most
+_NOTE_PARTS = 12                # of a note of the reader's own, one digest call each
 _RELATION = re.compile("(?<= )(?:[<>≤≥≠=]|equiv|simeq|propto)(?= )")       # between a formula's steps, among its ``_words``
 
 
@@ -650,15 +651,21 @@ def _head_and_middle(text: str, head: int, mid: int) -> str:
     return text[:head] + "\n\n[... document truncated ...]\n\n" + text[at:at + mid]
 
 
-def _digest_chunks(text: str, research) -> list[tuple[str, str]]:
+def note_chars(research) -> int:
+    """How long a note of the reader's own may be to be read in full."""
+    return _NOTE_PARTS * (research.digest_head_chars + research.digest_mid_chars)
+
+
+def _digest_chunks(text: str, research, *, note: bool = False) -> list[tuple[str, str]]:
     """The text's parts, each with what the digest reads of it: the whole
     text when it fits ``head + mid`` chars; else ``digest_chunks_long_doc``
     equal parts (no more than the length needs), each cut to its head +
-    middle."""
+    middle. A ``note`` of the reader's own was given to be considered: as
+    many parts as it takes to read all of it, up to ``note_chars``."""
     head, mid = research.digest_head_chars, research.digest_mid_chars
     if len(text) <= head + mid:
         return [(text, text)]
-    k = min(research.digest_chunks_long_doc, math.ceil(len(text) / (head + mid)))
+    k = min(_NOTE_PARTS if note else research.digest_chunks_long_doc, math.ceil(len(text) / (head + mid)))
     size = math.ceil(len(text) / k)
     return [(part, _head_and_middle(part, head, mid))
             for part in (text[i * size:(i + 1) * size] for i in range(k))]
@@ -852,7 +859,7 @@ def digest_one(item: dict, source_id: int, brief: ResearchBrief, user_request: s
     tags = list(item.get("sub_qs") or [])
     sub_q_lines = "\n".join(f"- ({i}) {brief.sub_questions[i].q}"
                             for i in tags if 0 <= i < len(brief.sub_questions)) or "- (any aspect)"
-    chunks = _digest_chunks(text, rc.research)
+    chunks = _digest_chunks(text, rc.research, note=item.get("section") == "note")
     parts: list[dict] = []
     calls: list[dict] = []
     errors: list[str] = []
