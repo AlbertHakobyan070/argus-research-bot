@@ -79,12 +79,12 @@ def _links(d, a: dict, hours: int) -> dict:
     name = ms.download_name(a)
     out = {"file": ms.link_url("", ms.sign_link(d.bot_token, a["asset_id"], "f", hours), name),
            "download": ms.link_url("", ms.sign_link(d.bot_token, a["asset_id"], "d", hours), name)}
-    if a["meta"].get("thumb"):
+    if ms.thumb_path(a):
         out["thumb"] = ms.link_url("", ms.sign_link(d.bot_token, a["asset_id"], "t", hours), "thumb.jpg")
     return out
 
 
-def _item(d, a: dict, hours: int) -> dict:
+async def _item(d, a: dict, hours: int) -> dict:
     meta = a.get("meta") or {}
     return {"id": a["asset_id"], "kind": a["kind"], "type": ms.media_type(a), "title": a.get("title") or Path(a["path"]).name,
             "platform": a.get("platform"), "source_url": a.get("source_url"), "bytes": a.get("bytes") or 0,
@@ -96,7 +96,7 @@ def _item(d, a: dict, hours: int) -> dict:
             "media_asset_id": meta.get("media_asset_id"), "backend": meta.get("backend"),
             "language": meta.get("language"), "imported": bool(meta.get("imported")),
             "repos": meta.get("repos") or [], "investigate": meta.get("investigate"),
-            "links": _links(d, a, hours)}
+            "links": await asyncio.to_thread(_links, d, a, hours)}      # looks on disk for the picture
 
 
 async def _hours(lib) -> int:
@@ -126,7 +126,7 @@ async def list_items(request: web.Request) -> web.Response:
     except ValueError as e:
         raise _bad(str(e)) from None
     hours = await _hours(lib)
-    return _ok({"items": [_item(d, a, hours) for a in rows], "total": total, "facets": await lib.asset_facets()})
+    return _ok({"items": [await _item(d, a, hours) for a in rows], "total": total, "facets": await lib.asset_facets()})
 
 
 async def get_item(request: web.Request) -> web.Response:
@@ -135,14 +135,14 @@ async def get_item(request: web.Request) -> web.Response:
     if a is None or a["kind"] not in ("media", "transcript"):
         raise ApiError(404, "not_found", f"no library item {request.match_info['id']}")
     hours = await _hours(lib)
-    parts = [_item(d, r, hours) for r in await lib.related_assets(a)]
+    parts = [await _item(d, r, hours) for r in await lib.related_assets(a)]
     text = None
     if a["kind"] == "transcript":
         text = await asyncio.to_thread(ms._read_text, a["path"], 12000)
     present = await asyncio.to_thread(Path(a["path"]).is_file)
     keys = [r["key"] for r in a["meta"].get("repos") or []] + \
            [f["key"] for f in (a["meta"].get("investigate") or {}).get("found") or []]
-    return _ok({"item": _item(d, a, hours), "parts": parts, "text": text, "present": present,
+    return _ok({"item": await _item(d, a, hours), "parts": parts, "text": text, "present": present,
                 "public_url": d.bot_data.get("webapp_public_url") or None,
                 "facets": await lib.asset_facets(), "bookmarked": sorted(await lib.bookmarked_keys(keys))})
 
@@ -259,7 +259,7 @@ async def put_tags(request: web.Request) -> web.Response:
         raise _bad(str(e)) from None
     except ms.MediaError as e:
         raise _media_error(e) from None
-    return _ok({"item": _item(d, row, await _hours(lib))})
+    return _ok({"item": await _item(d, row, await _hours(lib))})
 
 
 async def investigate(request: web.Request) -> web.Response:
@@ -283,7 +283,7 @@ async def put_repos(request: web.Request) -> web.Response:
         raise _bad(str(e)) from None
     except ms.MediaError as e:
         raise _media_error(e) from None
-    return _ok({"item": _item(d, row, await _hours(lib))})
+    return _ok({"item": await _item(d, row, await _hours(lib))})
 
 
 async def bookmark_item(request: web.Request) -> web.Response:
@@ -309,7 +309,7 @@ async def put_title(request: web.Request) -> web.Response:
         raise _bad(str(e)) from None
     except ms.MediaError as e:
         raise _media_error(e) from None
-    return _ok({"item": _item(d, row, await _hours(lib))})
+    return _ok({"item": await _item(d, row, await _hours(lib))})
 
 
 async def send(request: web.Request) -> web.Response:
@@ -487,7 +487,7 @@ async def upload_finish(request: web.Request) -> web.Response:
         job = await ms.maybe_autotag(lib, asset_id, title)
         if job is not None:
             started.append(job)
-    return _ok({"item": _item(d, a, await _hours(lib)), "jobs": [j.as_json() for j in started]})
+    return _ok({"item": await _item(d, a, await _hours(lib)), "jobs": [j.as_json() for j in started]})
 
 
 async def upload_cancel(request: web.Request) -> web.Response:
@@ -516,7 +516,7 @@ async def serve_file(request: web.Request) -> web.StreamResponse:
     if d.library is None or d.settings is None:
         raise web.HTTPServiceUnavailable(text="the media library is not available")
     a = await d.library.get_asset(asset_id)
-    raw = (a or {}).get("meta", {}).get("thumb") if kind == "t" else (a or {}).get("path")
+    raw = a and (await asyncio.to_thread(ms.thumb_path, a) if kind == "t" else a["path"])
     if not raw:
         raise web.HTTPNotFound(text="this item no longer exists")
     path = Path(raw)

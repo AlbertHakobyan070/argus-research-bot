@@ -29,6 +29,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import shutil
 import time
@@ -167,6 +168,16 @@ def media_type(asset: dict) -> str:
     if asset["kind"] == "transcript":
         return "transcript"
     return "audio" if Path(asset["path"]).suffix.lower() in AUDIO_EXTS else "video"
+
+
+def thumb_path(asset: dict) -> Path | None:
+    """The item's picture on disk: ``meta.thumb``, else the .jpg beside its
+    file — a library moved to another machine has only ``path`` rewritten, and
+    a video fetched for its transcript stores no picture. None: a text card."""
+    for p in (asset["meta"].get("thumb"), Path(asset["path"]).with_suffix(".jpg")):
+        if p and os.path.isfile(p):       # Path.is_file raises for a foreign path too long to be a name here
+            return Path(p)
+    return None
 
 
 async def require(lib, asset_id: int, kind: str | None = None) -> dict:
@@ -609,23 +620,26 @@ async def set_bookmark_note(lib, bookmark_id: int, note: Any) -> dict:
 
 async def delete(lib, s, asset_id: int) -> list[str]:
     """Delete an item — its file, info.json and thumbnail, and its parts —
-    or one part (an mp3, a transcript: the parent's thumbnail stays). Files
-    outside the Argus roots are never touched. The names removed from disk."""
+    or one part (an mp3, a transcript: the parent's thumbnail stays). A
+    thumbnail also stays while another file of its name is there (one link in
+    two formats, two imports of one name in the same second). Files outside
+    the Argus roots are never touched. The names removed from disk."""
     from .bot.delete import _safe_to_delete
     a = await lib.get_asset(int(asset_id))
     if a is None or a["kind"] not in ("media", "transcript"):
         raise MediaError(f"no library item {asset_id}")
     is_part = a["meta"].get("derived_from") is not None or a["meta"].get("media_asset_id") is not None
     rows = [a] if is_part else [a, *await lib.related_assets(a)]
+    files = [f for r in rows for f in (r["path"], r["meta"].get("info_json")) if f]
+    thumbs = [t for r in rows if r["meta"].get("derived_from") is None and (t := thumb_path(r))]
     removed: list[str] = []
-    for r in rows:
-        derived = r["meta"].get("derived_from") is not None
-        for f in dict.fromkeys(x for x in (r["path"], r["meta"].get("info_json"),
-                                           None if derived else r["meta"].get("thumb")) if x):
-            fp = Path(f)
-            if fp.is_file() and _safe_to_delete(fp, s):
-                await asyncio.to_thread(fp.unlink)
-                removed.append(fp.name)
+    for f in dict.fromkeys([*files, *thumbs]):          # the files first: a thumbnail goes with the last of its name
+        fp = Path(f)
+        if f in thumbs and any(fp.with_suffix(e).exists() for e in (*VIDEO_EXTS, *AUDIO_EXTS)):
+            continue
+        if fp.is_file() and _safe_to_delete(fp, s):
+            await asyncio.to_thread(fp.unlink)
+            removed.append(fp.name)
     await lib.delete_assets([r["asset_id"] for r in rows])
     return removed
 
