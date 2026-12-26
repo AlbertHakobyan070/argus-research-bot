@@ -20,7 +20,7 @@ from argus.graph.assemble import assemble_draft
 from argus.graph.run_config import PRESETS, RunConfig
 from argus.graph.state import VALID_LENGTHS
 from argus.graph.synthesis_modes import SYNTHESIS_MODES
-from argus.webapp import api, recipes
+from argus.webapp import recipes
 
 from helpers import fake_engines_snapshot
 from test_webapp_api import engines  # noqa: F401  (a fixture)
