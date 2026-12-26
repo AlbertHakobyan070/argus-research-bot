@@ -80,7 +80,7 @@ async def send_looks(request: web.Request) -> dict:
     filename = f"argus-look-{named}.json" if named else "argus-looks.json"
     try:
         await d.bot.send_document(chat_id=d.allowed_user_id, document=text.encode(), filename=filename,
-                                  caption="Argus looks. To use them again: console, Look, Mine, Import.")
+                                  caption="Argus looks. To use them again: console, Look, Mine, Bring looks in.")
     except TelegramError as e:
         raise ApiError(502, "send_failed", f"⚠️ send failed: {e}") from None
     return {"sent": filename}
