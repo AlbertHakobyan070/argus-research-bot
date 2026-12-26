@@ -4,7 +4,7 @@
 
 Writes ``src/argus/webapp/static/themes-noetrix.css`` (a ``:root[data-theme=…]``
 block and a swatch per theme, in the kit's token names) and
-``themes-noetrix.json`` (id, name, mode: read by ``webapp/api.py`` and the
+``themes-noetrix.json`` (id, name, mode: read by ``webapp/looks.py`` and the
 Settings view). Noetrix tokens map onto the kit's; the ones Noetrix does not
 carry (shadows, chart colours c1–c8) come from the kit's own light or dark
 theme for the theme's mode. An invalid colour or a clash with a kit theme id

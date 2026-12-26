@@ -10,6 +10,7 @@ import * as newRun from "./views/new.js";
 import * as run from "./views/run.js";
 import * as runs from "./views/runs.js";
 import * as settings from "./views/settings.js";
+import { applyLook } from "./look.js";
 import { initSwipe } from "./swipe.js";
 
 const ROUTES = [
@@ -29,23 +30,6 @@ let routeSeq = 0;                          // the latest route; an older view st
 // painted while a view fetches; the view's own markup replaces it
 const SKELETON = `<div class="page-head"><div class="skel-head"><span class="skel w40"></span><span class="skel h"></span><span class="skel w60"></span></div></div>
   <section class="sec skel-sec">${'<div class="skel-row"><span class="skel w80"></span><span class="skel w40"></span></div>'.repeat(5)}</section>`;
-
-// ---- theme: the saved appearance (#/settings) — Telegram's light/dark or a pinned one, then which kit
-// theme, and the style (classic or cozy: shape and motion, app.css); Telegram's own header and background
-// take the theme's ground colour
-let appearance = { mode: "telegram", light: "ledger", dark: "dark", style: "classic" };
-function applyTheme() {
-  const webApp = tg();
-  const dark = appearance.mode === "dark" || (appearance.mode === "telegram" && webApp?.colorScheme === "dark");
-  document.documentElement.setAttribute("data-theme", dark ? appearance.dark : appearance.light);
-  document.documentElement.setAttribute("data-style", appearance.style);
-  const ground = getComputedStyle(document.documentElement).getPropertyValue("--ground").trim();
-  if (/^#[0-9a-f]{6}$/i.test(ground) && webApp?.isVersionAtLeast?.("6.9")) {
-    webApp.setHeaderColor(ground);
-    webApp.setBackgroundColor(ground);
-  }
-}
-window.addEventListener("argus:appearance", (e) => { appearance = e.detail; applyTheme(); });
 
 function crumbs(items) {
   $("#crumbs").innerHTML = [["#/runs", "Argus"], ...items].map(([href, label], i, all) => (i === all.length - 1
@@ -116,12 +100,12 @@ async function route() {
 
 async function start() {
   takeLaunchParams();
-  applyTheme();
+  applyLook();
   const webApp = tg();
   if (webApp) {
     webApp.ready?.();
     webApp.expand?.();
-    webApp.onEvent?.("themeChanged", applyTheme);
+    webApp.onEvent?.("themeChanged", () => applyLook());
   }
   $("#refresh").addEventListener("click", () => route());
   const toTop = $("#to-top");                // shown once the page is scrolled past one screen
@@ -132,8 +116,7 @@ async function start() {
   initSwipe(view);
   try {
     const me = await get.me();
-    appearance = me.appearance;
-    applyTheme();
+    applyLook(me.appearance);
     $("#who").textContent = `Signed in as ${me.user.first_name || me.user.id} · Argus ${me.bot.version}`;
   } catch (e) {
     if (!(e instanceof ApiError)) throw e;

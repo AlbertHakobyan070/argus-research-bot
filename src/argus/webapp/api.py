@@ -42,7 +42,7 @@ from ..engines.schema import ProfileOverrides, TranscriberConfig
 from ..graph.run_config import FREE_FETCH_CHAIN, PRESETS, FetchConfig, RunConfig
 from ..graph.state import VALID_LENGTHS
 from ..tools import refresh_report
-from . import render
+from . import looks, render
 from .auth import AuthError, AuthUser, validate_init_data, validate_service_token
 
 logger = logging.getLogger("argus.webapp")
@@ -294,23 +294,6 @@ async def _report_file(d: Deps, run_id: str, key: str, snap: dict | None = None)
 # routes
 # ---------------------------------------------------------------------------
 
-# The console's look: follow Telegram's light/dark, or pin one; a light and a dark theme from the kit;
-# and the style (shape and motion), independent of the colours.
-APPEARANCE_KEY = "console.appearance"
-APPEARANCE_MODES = ("telegram", "light", "dark")
-APPEARANCE_STYLES = ("classic", "cozy")
-# plus the imported Noetrix themes (scripts/import_noetrix_themes.py writes the listing)
-_NOETRIX = json.loads((Path(__file__).resolve().parent / "static" / "themes-noetrix.json").read_text(encoding="utf-8"))
-LIGHT_THEMES = ("ledger", "steel", "solar", "paper", *(t["id"] for t in _NOETRIX if t["mode"] == "light"))
-DARK_THEMES = ("dark", "graphite", "slate", "contrast", *(t["id"] for t in _NOETRIX if t["mode"] == "dark"))
-APPEARANCE_DEFAULT = {"mode": "telegram", "light": "ledger", "dark": "dark", "style": "classic"}
-
-
-async def _appearance(library) -> dict:
-    raw = await library.get_setting(APPEARANCE_KEY)
-    return {**APPEARANCE_DEFAULT, **(json.loads(raw) if raw else {})}
-
-
 async def me(request: web.Request) -> web.Response:
     d, user = _deps(request), request[USER]
     try:
@@ -321,20 +304,7 @@ async def me(request: web.Request) -> web.Response:
                 "bot": {"allowed_user_id": d.allowed_user_id, "active_profile": profile,
                         "public_url": d.bot_data.get("webapp_public_url") or None,
                         "console_ok": d.bot_data.get("webapp_ok") is True, "version": __version__},
-                "appearance": await _appearance(d.library)})
-
-
-async def put_appearance(request: web.Request) -> web.Response:
-    d, body = _deps(request), await _body(request)
-    cur = await _appearance(d.library)
-    for key, allowed in (("mode", APPEARANCE_MODES), ("light", LIGHT_THEMES), ("dark", DARK_THEMES),
-                         ("style", APPEARANCE_STYLES)):
-        if key in body:
-            if body[key] not in allowed:
-                raise _bad(f"{key} must be one of {', '.join(allowed)}")
-            cur[key] = body[key]
-    await d.library.set_setting(APPEARANCE_KEY, json.dumps(cur))
-    return _ok({"appearance": cur})
+                "appearance": await looks.saved(d.library)})
 
 
 async def list_runs(request: web.Request) -> web.Response:
@@ -662,7 +632,6 @@ async def presets(request: web.Request) -> web.Response:
 def setup(app: web.Application) -> None:
     r = app.router
     r.add_get("/api/me", me)
-    r.add_put("/api/appearance", put_appearance)
     r.add_get("/api/runs", list_runs)
     r.add_post("/api/runs", start_run)
     r.add_get("/api/runs/{id}", get_run)
