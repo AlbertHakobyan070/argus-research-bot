@@ -4,7 +4,6 @@
    rules reads them, so that a miniature inside a page with another look takes its own: --a- is the first button, --b-
    the others, --fx- what moves on a button, --sf- a panel. A page without a look has no [data-look]: none of this
    applies. What moves by itself moves by transform and opacity only, and rests under [data-rest]. */
-@import url("looks/themes.css");
 
 [data-look]{
   --disp:"IBM Plex Sans Condensed",system-ui,"Segoe UI",sans-serif;--kit-label:"IBM Plex Sans Condensed",system-ui,"Segoe UI",sans-serif;

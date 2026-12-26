@@ -80,6 +80,7 @@ const PROBLEMS = {
   already_running: ["Already running", "This run is being driven right now"],
   refused: ["Refused", "The bot refused this action"],
   not_found: ["Not found", "Nothing here"],
+  taken: ["Name in use", "You have a look of this name"],
   engine_config: ["Engines", "The engines configuration refused this"],
   bad_request: ["Request", "The console sent something the server refused"],
   send_failed: ["Send to chat", "Sending to the chat failed"],
