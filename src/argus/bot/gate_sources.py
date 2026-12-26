@@ -196,8 +196,9 @@ class GateSources:
         does = [f"reads {new} new source{'s' * (new > 1)} into the report"] * bool(new) + [f"leaves out {refs(gone)}"] * bool(gone) + [
             f"brings {refs(back)} back in"] * bool(back)
         text = " and ".join(filter(None, (", ".join(does[:-1]), does[-1])))
-        return {"action": action, "problem": self.problem(action),
-                "text": f"{text[0].upper()}{text[1:]}. The parts this changes are written again."}
+        parts = (self.values.get("outline") or {}).get("sections")      # none: the report is one text (tldr, short)
+        return {"action": action, "problem": self.problem(action), "text": f"{text[0].upper()}{text[1:]}. "
+                f"{'The parts this changes are' if parts else 'The whole text is'} written again."}
 
     def rounds_left(self, action: str) -> int:
         most, used = (MAX_EXTEND_ROUNDS, "extend_rounds") if action == "extend" else (MAX_REVISE_ROUNDS, "revise_rounds")

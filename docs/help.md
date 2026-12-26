@@ -85,8 +85,9 @@ under **📚 Sources**, in the console on the run's page.
 - **Untick** what is off topic or too much. At the plan gate it is not read. At
   the preview gate, **Apply** takes it out of the report: what rests on it (a
   passage, an entry of the table, a citation) goes, and only the parts this
-  changes are written again. The numbers of the other sources stay. Nothing is
-  deleted: tick it again, and it counts again.
+  changes are written again (a short report is one text: all of it). The numbers
+  of the other sources stay. Nothing is deleted: tick it again, and it counts
+  again.
 - **Add your own**: links (one or many), a `.md` or `.txt` file, or a text you
   paste. In the chat, tap **➕ Add your own** and send them in one message; an
   album of files works, too. A text that is mostly links is a list of links; any
