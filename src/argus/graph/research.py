@@ -1036,7 +1036,8 @@ class _Pass:
         self.extra: dict[str, Any] = {}
         self.waves = 0
         self.done = {canonical_url(f.get("url") or "") for f in self.fetched}
-        self.attempted: set[str] = set()          # submitted this run: a failure is not retried in a later wave
+        # submitted this run (a failure is not retried in a later wave), or left out by the reader (graph/choice.py)
+        self.attempted: set[str] = set(state.get("left_out") or [])
         self.last = (0, 0, 1)                     # (fetches done, picked, wave) for the cancelled: line
         self.drain_seen = self.drain_noted = False
 
