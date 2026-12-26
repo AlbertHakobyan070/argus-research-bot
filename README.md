@@ -29,7 +29,9 @@ quotes it cites, and **cuts** what fails. You get Markdown, a PDF and an
 - **A console in Telegram.** The Argus menu button opens a Mini App, served
   from your machine through a cloudflared quick tunnel: runs, live progress,
   plan controls, a report reader with tap-to-verify citations, and engines
-  settings.
+  settings. **Recipes** shows what each report template, length and depth gives,
+  with every setting behind it; **Look** has ready-made themes, an editor, and
+  import and export.
 - **Media.** YouTube, X, Reddit and Instagram downloads into your vault, with
   transcription (local faster-whisper or an OpenAI-compatible audio API).
 
@@ -92,7 +94,8 @@ to it. Its actions are recorded with the actor `service`, never as the
 console's.
 
 `POST /api/runs` takes these start options beside `topic` (from the console
-too):
+too). What the console's settings say about new runs does not count here: an
+option you leave out has Argus's own default.
 
 - `notify_chat` (default `true`): `false` posts nothing to your chat for the
   run (no progress card, plan card, report preview or restart notice); your
