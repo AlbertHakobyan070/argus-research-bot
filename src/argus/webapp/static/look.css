@@ -57,6 +57,7 @@
 :where([data-look]) .input{border-color:var(--edge);padding-inline:max(10px,calc(var(--r)*.6))}
 :where([data-look]) textarea.input{border-radius:min(var(--r),14px)}
 :where([data-look]) select.input{padding-right:30px}
+[data-look] .input::file-selector-button{margin-right:10px;padding:3px 10px;font:inherit;color:var(--ink);background:var(--panel-2);border:1px solid var(--edge);border-radius:min(var(--r),10px)}
 :where([data-look]) :is(.switch,button.chip){border-color:var(--edge)}
 [data-look] .seg{border-color:var(--edge)}
 [data-look] :is(.seg > button[aria-pressed="true"],.seg > label > input:checked + span){background:var(--fill)}
