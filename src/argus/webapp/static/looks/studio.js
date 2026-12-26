@@ -1,9 +1,10 @@
-// The studio on #/look: the gallery of looks, the editor (editor.js) and the user's own looks. A look goes on at once and
-// the bot is told after (PUT /api/appearance); a toast takes it back. Looks are plain data (webapp/looks.py): what a
-// person typed is escaped, and no colour or name ever becomes CSS or markup.
+// The studio on #/look: the gallery of looks, the editor (editor.js) and the user's own looks. A look goes on at once
+// (change.js) and the bot is told after (PUT /api/appearance); a toast takes it back. Looks are plain data
+// (webapp/looks.py): what a person typed is escaped, and no colour or name ever becomes CSS or markup.
 import { api, get, saveAppearance } from "../api.js";
 import { applyLook, darkNow, DEFAULT, lay, wear } from "../look.js";
-import { $, $$, act, confirmDialog, esc, showProblem } from "../views/common.js";
+import { $, $$, act, confirmDialog, esc, showProblem, tg } from "../views/common.js";
+import { change } from "./change.js";
 import { editor } from "./editor.js";
 
 const MODES = { telegram: "Follow Telegram", light: "Always light", dark: "Always dark" };
@@ -54,30 +55,40 @@ export async function render(root) {
   const gallery = $("#st-looks", root);
   const own = $("#st-mine", root);
 
-  // ---- one change after the other; the page shows the last one picked ----------------------------------------------
+  // ---- a tap counts at once; the bot is told of one after the other ------------------------------------------------
+  let answered = a;                                    // what the bot keeps, by its last answer
   let line = Promise.resolve();
   let turns = 0;
   let told = null;
+  let gone = false;                                    // the page was left; an answer may still be on its way
   const tell = (title, text, undo) => {
+    if (gone) return;
     told?.close();
     told = window.UI.toast(text, { title, kind: "cost", timeout: 7000, action: undo && { label: "Undo", run: undo } });
   };
-  /** Save `body` (PUT /api/appearance); `show` is the look to have on the page before the bot answers. A draft gives way
-   *  to it, and comes back when the bot refuses and with Undo. */
-  const put = (body, title, text, show) => {
-    const draft = show ? edit.drop(show) : null;
-    const back = () => { if (draft) edit.start(draft, true); };
+  const show = (next) => {
+    a = next;
+    applyLook(a, edit.unsaved());
+    if (gone) return;
+    paint();
+    edit.follow();
+  };
+  /** Save `body` (PUT /api/appearance). One with a `title` puts something else on the page: a look still being made gives
+   *  way to it, and comes back when the bot refuses and with Undo. */
+  const put = (body, title, text) => {
+    const before = a;
+    const draft = title ? edit.drop() : null;
+    const back = () => { if (draft && !gone && !edit.changed()) edit.start(draft, true); };
     const turn = ++turns;
+    show(change(a, body, ready));
     const send = async () => {
-      const before = a;
       const r = await act(null, notice, () => saveAppearance(body));
-      if (r) a = r.appearance;
+      if (r) answered = r.appearance;
       if (turn !== turns) return;
-      applyLook(a, edit.unsaved());
-      paint();
-      edit.follow();
+      if (!same(a, answered)) show(answered);
       if (!r) back();
       else if (title) tell(title, text, () => put(before).then(back));
+      if (!r && gone) window.UI.toast("The bot did not take it. Open Look and try again.", { title: "The look was not saved", kind: "trap" });
     };
     line = line.then(send, send);
     return line;
@@ -87,7 +98,7 @@ export async function render(root) {
     const at = side(look);
     const pin = at !== now();
     return put({ looks: { [at]: given }, ...(pin && { mode: at }) }, `${look.name || "Your look"} is on`,
-      pin ? `It is a ${at} look, so the console stays ${at} now. Follow Telegram, above, switches that back.` : `It is your ${at} look now.`, look);
+      pin ? `It is a ${at} look, so the console stays ${at} now. Follow Telegram, above, switches that back.` : `It is your ${at} look now.`);
   };
 
   // ---- the gallery ---------------------------------------------------------------------------------------------------
@@ -204,8 +215,12 @@ export async function render(root) {
       <div class="dlg-f"><button class="btn" type="button" data-close>Close</button></div>`);
     d.addEventListener("close", () => {
       const what = d.returnValue;
-      if (what === "adjust") { edit.start(look); $$("[role=tab]", studio)[1].click(); }
-      else if (what === "share") share([look], look.name);
+      if (what === "adjust") {
+        const draft = edit.drop();
+        edit.start(look);
+        $$("[role=tab]", studio)[1].click();
+        if (draft) tell(`You are changing “${look.name}”`, "Your unsaved changes were put aside.", () => edit.start(draft, true));
+      } else if (what === "share") share([look], look.name);
       else ({ rename, double, drop })[what]?.(look);
     }, { once: true });
   };
@@ -235,10 +250,12 @@ export async function render(root) {
     found.innerHTML = `<aside class="callout" data-kind="trap"><h4>Import<i>Nothing was added</i></h4><ul>${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul></aside>`;
   };
   const looks = (n) => `${n} ${n === 1 ? "look" : "looks"}`;
+  let seen = "";                                       // the text of what is listed: that is what "Add" adds
   const bring = async (clash, add) => {
+    const given = add ? seen : text.value;
     let r;
     try {
-      r = await looksApi("POST", { text: text.value, clash, add }, "/import");
+      r = await looksApi("POST", { text: given, clash, add }, "/import");
     } catch (e) {
       if (e.code === "bad_request") refused(e.message.split("\n")); else showProblem(notice, e);
       return;
@@ -252,6 +269,7 @@ export async function render(root) {
       tell(`${looks(count)} added`, "In the list above.");
       return;
     }
+    seen = given;
     found.innerHTML = `<div class="st-grid">${r.found.map((f) => `<div>${card(f.look, "", "disabled")}
         <p class="hint"><b>${esc(f.look.name)}</b>: ${STATES[f.state]}${f.as === null ? ", left out" : f.as !== f.look.name ? `, added as “${esc(f.as)}”` : ""}</p></div>`).join("")}</div>
       ${r.found.some((f) => f.state === "taken") ? seg("clash", "Looks whose name you have already", CLASHES, clash) : ""}
@@ -260,6 +278,7 @@ export async function render(root) {
     dress(found, r.found.map((f) => f.look));
   };
   $("#st-read", own).addEventListener("click", () => bring("both", false));
+  text.addEventListener("input", () => { found.innerHTML = ""; });
   $("input[type=file]", own).addEventListener("change", async (e) => {
     const [file] = e.target.files;
     if (!file) return;
@@ -320,7 +339,13 @@ export async function render(root) {
   const edit = editor($("#st-adjust", root), $("#st-bar", root), { all, use, save,
     worn: () => a.looks?.[now()] || { ...all.plain, theme: a[now()], style: a.style } });
   studio.addEventListener("tabchange", (e) => edit.show(e.detail.index === 1));
+  tg()?.onEvent?.("themeChanged", edit.follow);        // the other look of the pair is on: the editor goes with it
   applyLook(a);
   paintMine();
-  return () => { edit.drop(); told?.close(); };
+  return () => {
+    gone = true;
+    tg()?.offEvent?.("themeChanged", edit.follow);
+    edit.drop();
+    told?.close();
+  };
 }

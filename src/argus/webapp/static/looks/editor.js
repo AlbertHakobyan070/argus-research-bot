@@ -172,14 +172,17 @@ export function editor(el, bar, { all, worn, use, save }) {
     $("#st-seed", el).value = dress(draft, themeTokens(draft.theme)).accent.toLowerCase();
     preview(draft);
     paint();
+    kinds();
   };
-  /** Give the draft up, for the look `next` or for what the bot keeps; returns it when it held changes. */
-  const drop = (next = null) => {
+  /** Give the draft up: what the console wears shows again. Returns it when it held changes. */
+  const drop = () => {
     const held = changed ? draft : null;
-    draft = null;
-    changed = false;
-    bar.hidden = true;
-    preview(next);
+    if (draft) {
+      draft = null;
+      changed = false;
+      bar.hidden = true;
+      preview(null);
+    }
     return held;
   };
   /** What the console wears is another look now: start from that one, unless there are changes to lose. */
@@ -191,7 +194,7 @@ export function editor(el, bar, { all, worn, use, save }) {
     else if ("save" in dataset) save(draft);
   });
   return {
-    start, drop, follow, unsaved: () => (changed || open ? draft : null),
+    start, drop, follow, changed: () => changed, unsaved: () => draft,
     show(on) {
       open = on;
       if (on && !draft) start(worn());

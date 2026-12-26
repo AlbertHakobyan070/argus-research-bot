@@ -545,6 +545,20 @@ def test_any_theme_reads_in_a_look_with_any_button_and_backdrop():
 HUES = [(h, c, l) for h in range(0, 360, 24) for c, l in ((0, .5), (.06, .8), (.12, .35), (.2, .6))]
 
 
+async def test_the_page_knows_at_once_what_the_bot_will_answer(lib):
+    """The studio shows a tap before the bot has answered: its change() is the bot's."""
+    dark, light = (next(i for i, r in looks.READY.items() if r["look"]["theme"] in t) for t in (looks.DARK_THEMES, looks.LIGHT_THEMES))
+    pair = {"mode": "telegram", "looks": {"light": looks.check(DAY), "dark": looks.check(NIGHT)}}
+    steps, answers, now = [], [], await looks.saved(lib)
+    for body in ({"mode": "dark"}, {"mode": "dark", "looks": {"dark": dark}}, {"mode": "light", "looks": {"light": light}}, pair,
+                 {"light": "paper", "mode": "light"}, {"dark": "graphite"}, pair, {"looks": {"dark": None}}, {"style": "cozy"}, pair, PLAIN,
+                 {**PLAIN, **pair}):
+        steps.append([now, body])
+        now = await looks.change(lib, body)
+        answers.append(now)
+    assert _node("out(data.steps.map(([now, body]) => m.change(now, body, data.ready)));", "change.js", {"steps": steps, "ready": looks.READY}) == answers
+
+
 def test_a_palette_from_any_one_colour_reads():
     made = _node("""const { fromLch } = await import(new URL('colour.js', process.argv[1]));
         out(data.hues.flatMap(([h, c, l]) => [false, true].map((dark) => ({ ...data.plain, ...m.fromSeed(fromLch([l, c, h]), dark) }))));""",
