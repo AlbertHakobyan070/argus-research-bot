@@ -66,9 +66,14 @@ class GateSources:
         return hits
 
     @property
+    def listed(self) -> list[dict]:
+        """At the plan step: what has a tick there. One the reader added as well is among their own."""
+        return [s for k, s in self.found.items() if k not in self.mine]
+
+    @property
     def ticks(self) -> dict[str, str]:
         """id → key of every source that has a tick."""
-        return {choice.short(k): k for k in (self.read if not self.plan else (k for k in self.found if k not in self.mine))}
+        return {choice.short(k): k for k in (map(choice.key, self.listed) if self.plan else self.read)}
 
     @property
     def new(self) -> list[dict]:
@@ -107,7 +112,7 @@ class GateSources:
         """The list for a page, a chat card or an agent: ``sources`` (each with a tick), ``unread`` (left out before the
         research; report step), ``added`` (not read yet) and what ``apply`` would do (report step). No path of this machine."""
         if self.plan:
-            listed = [self._entry(k, s, s.get("summary")) for k, s in self.found.items() if k not in self.mine]
+            listed = [self._entry(choice.key(s), s, s.get("summary")) for s in self.listed]
         else:
             notes = {n["source_id"]: n for n in self._notes()}
             listed = [{**self._entry(k, page, ((notes.get(n) or {}).get("claims") or [{}])[0].get("text")), "n": n,

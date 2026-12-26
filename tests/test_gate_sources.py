@@ -68,9 +68,15 @@ async def gate(env, monkeypatch):                       # noqa: F811
     return env
 
 
+async def _looked(run_id: str) -> None:
+    """Until every look at what was added has ended."""
+    while await runs.look_ended(run_id):
+        pass
+
+
 async def _add(run_id: str, *items: dict):
     out = await runs.add_sources(run_id, list(items))
-    await runs.looks_done(run_id)
+    await _looked(run_id)
     return out
 
 
@@ -161,7 +167,7 @@ async def test_added_links_are_looked_at_and_taken_in_with_the_plan(gate):
     out = await runs.add_sources(run_id, [{"text": f"Look at {MINE} and at https://b.example/y"}])
     assert out.code == "updated" and [(i["title"], i["state"]) for i in out.items] == [
         (MINE, "checking"), ("https://b.example/y", "checking")]
-    await runs.looks_done(run_id)
+    await _looked(run_id)
     assert [(a["title"], a["state"], a["why"], a["moves"], a["fit"], a["trust"]) for a in (await _view(run_id))["added"]] == [
         ("Mine", "ok", "It fits.", ["remove"], 4, 4)] * 2
     assert gate.looked[0] == (MINE, "topic", True), "judged against the request; the paid reader may still open it"
@@ -256,7 +262,7 @@ async def test_a_refused_source_waits_for_the_reader(gate):
     assert (await runs.source_action(run_id, mine, "use")).code == "updated"
     del gate.found["https://b.example/y"]
     assert (await runs.source_action(run_id, b, "retry")).code == "updated"
-    await runs.looks_done(run_id)
+    await _looked(run_id)
     assert [(a["state"], a["why"]) for a in (await _view(run_id))["added"]] == [
         ("warned", "It is about Franz Kafka."), ("ok", "It fits."), ("refused", "It is about Franz Kafka.")]
     assert (await runs.source_action(run_id, c, "remove")).code == "updated"
@@ -431,7 +437,7 @@ async def test_a_used_up_allowance_says_how_to_go_on(gate, rounds, what):
 async def test_a_source_left_out_before_the_research_is_read_after_all(gate):
     run_id = await _reported(gate, IDS[2])
     assert (await runs.source_action(run_id, IDS[2], "read")).code == "updated"
-    await runs.looks_done(run_id)
+    await _looked(run_id)
     view = await _view(run_id)
     assert view["unread"] == [] and [a["ref"] for a in view["added"]] == [PAGES[2]]
     await runs.report_action(run_id, "apply")
@@ -448,7 +454,7 @@ async def test_a_source_that_could_not_be_read_says_why_and_may_be_tried_again(g
     (a,) = (await _view(run_id))["added"]
     assert a["state"] == "failed" and "HTTP 403" in a["why"] and a["moves"] == ["retry", "remove"]
     await runs.source_action(run_id, a["id"], "retry")
-    await runs.looks_done(run_id)
+    await _looked(run_id)
     assert (await _view(run_id))["added"][0]["state"] == "ok"
 
 
@@ -465,5 +471,5 @@ async def test_a_finished_run_goes_on_with_the_choice(gate):
 async def test_two_messages_at_once_are_added_one_after_the_other(gate):
     run_id = await _at_plan_gate(gate)
     await asyncio.gather(*(runs.add_sources(run_id, [{"url": f"https://m{i}.example"}]) for i in range(4)))
-    await runs.looks_done(run_id)
+    await _looked(run_id)
     assert len((await _view(run_id))["added"]) == 4

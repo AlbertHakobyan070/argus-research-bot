@@ -324,8 +324,8 @@ async def _hold(run_id: str, what: str, *, message_id: int | None = None, card: 
     """The run's handle with its lock held. An untracked run resting at a
     gate is attached first (§2.5: buttons minted before a restart keep
     working); the tapped message (``message_id``) becomes its gate message
-    when it is that gate's card (``card``: the gate the tapped button
-    belongs to). With ``row`` (``continue_run``) an untracked run is
+    when none is known and it is that gate's card (``card``: the gate the
+    tapped button belongs to). With ``row`` (``continue_run``) an untracked run is
     registered from it as it is: the caller re-attaches or resumes it. An
     actor that waited for the lock of a handle another actor then forgot (a
     failed attach, say) looks the run up again, once. Yields an ``Outcome``
@@ -365,7 +365,7 @@ async def _hold(run_id: str, what: str, *, message_id: int | None = None, card: 
                 h.attaching = False
                 if row is None:
                     try:
-                        kind = await _attach(h, message_id, card)
+                        kind = await _attach(h)
                     except Exception as e:
                         _forget(h)
                         yield _refused(run_id, what, e)
@@ -374,16 +374,18 @@ async def _hold(run_id: str, what: str, *, message_id: int | None = None, card: 
                         _forget(h)
                         yield _not_found(run_id, quick=h.quick)
                         return
+            if h.gate_msg is None and message_id is not None and card is not None and card == h.gate_kind:
+                # its text is rendered from the payload at the first edit
+                h.gate_msg = (message_id, None, ParseMode.MARKDOWN if card == PLAN else ParseMode.HTML)
             yield h
             return
 
 
-async def _attach(h: RunHandle, message_id: int | None, card: str | None) -> str | None:
+async def _attach(h: RunHandle) -> str | None:
     """An untracked run resting at its gate: the checkpoint's gate, its
     RunConfig (``ensure_in_checkpoint``) and the default plan choices (the
     run's own engines profile among them); None when the run does not rest
-    at a gate (nothing is written then). The tapped message becomes the gate
-    message only when its button belongs to this gate (``card``)."""
+    at a gate (nothing is written then)."""
     snap = await h.graph.aget_state(h.cfg)
     kind = _gate(tuple(snap.next or ()), snap.values) if snap.values else None
     if kind is None:
@@ -393,8 +395,6 @@ async def _attach(h: RunHandle, message_id: int | None, card: str | None) -> str
     if kind == PLAN:
         _attached_choices(h, rc, active.profile)
     h.gate_kind = kind
-    if message_id is not None and card == kind:     # its text is rendered from the payload at the first edit
-        h.gate_msg = (message_id, None, ParseMode.MARKDOWN if kind == PLAN else ParseMode.HTML)
     logger.info("run %s: attached at its %s gate", h.run_id, kind)
     return kind
 
@@ -542,11 +542,13 @@ def _end_looks(h: RunHandle) -> None:
         task.cancel()
 
 
-async def looks_done(run_id: str) -> None:
-    """Wait until every look at what was added to the run has ended."""
+async def look_ended(run_id: str) -> bool:
+    """Wait until a look at something that was added to the run has ended; False when none is under way."""
     h = common._inflight.get(run_id)
-    if h is not None and h.looks:
-        await asyncio.wait(list(h.looks.values()))
+    if h is None or not h.looks:
+        return False
+    await asyncio.wait(list(h.looks.values()), return_when=asyncio.FIRST_COMPLETED)
+    return True
 
 
 async def sources_view(run_id: str) -> dict | None:
@@ -613,6 +615,14 @@ async def choose_sources(run_id: str, left_out: list[str]) -> Outcome:
         desk.out = desk.out - set(ticks.values()) | {ticks[i] for i in left_out}
         return await _changed(h, desk)
     return await _change(run_id, "change the sources of", change)
+
+
+async def await_sources(run_id: str) -> Outcome:
+    """The chat's next text or .md/.txt file is what the reader adds (``add_sources``)."""
+    async def change(h: RunHandle, _desk: gate_sources.GateSources) -> Outcome:
+        common._pending_reply[h.chat_id] = ("add_sources", run_id)
+        return Outcome("updated", "", run_id)
+    return await _change(run_id, "add sources to", change)
 
 
 async def add_sources(run_id: str, items: list[dict]) -> Outcome:
@@ -1281,7 +1291,6 @@ async def _payload(h: RunHandle, values: dict, *, service: bool = False) -> dict
     estimate = preview.exa_cost_estimate_usd(cfg.pricing.exa) if exa_on and error is None else None
     payload = {
         "run_id": h.run_id, "topic": h.topic, "plan": values.get("plan") or {},
-        "sources": list(values.get("sources") or []),
         "archetype": (brief.worded or brief.archetype) if values.get("brief") else None,        # the format on Auto
         "length": c.length, "depth": c.depth or RunConfig.default_depth(c.length), "depth_auto": c.depth is None,
         "profile": profile, "profile_problem": problem, "profiles": list(cfg.profiles),
@@ -1295,7 +1304,8 @@ async def _payload(h: RunHandle, values: dict, *, service: bool = False) -> dict
         "fetch_missing": fetchers.missing_rungs(preview.fetch.chain),
     }
     desk = await _sources(h, values, PLAN)
-    payload |= {"left_out": [i for i, key in desk.ticks.items() if key in desk.out], "added": len(desk.new)}
+    payload |= {"sources": desk.listed, "left_out": [i for i, key in desk.ticks.items() if key in desk.out],
+                "added": len(desk.new)}
     from . import research                          # lazy: research imports this module
     payload["format_planned"], payload["format_about"] = research._planned_format(payload)
     return payload
@@ -1845,4 +1855,5 @@ async def snapshot(run_id: str) -> dict | None:
 
 __all__ = ["Outcome", "RunHandle", "bus", "init", "start_run", "approve_plan", "edit_plan", "await_reply",
            "set_plan_choice", "plan_payload", "report_action", "resend_report", "cancel_run", "continue_run", "snapshot",
-           "sources_view", "choose_sources", "add_sources", "source_action", "looks_done", "console_url", "tracked", "drain_all"]
+           "sources_view", "choose_sources", "await_sources", "add_sources", "source_action", "look_ended", "console_url",
+           "tracked", "drain_all"]

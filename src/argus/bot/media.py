@@ -28,7 +28,7 @@ from ..media import (
 from ..engines.registry import EngineConfigError
 from ..engines.transcribers import asr_label
 from ..transcribe import engines_config, transcribe_url
-from . import cards, repos, tgx
+from . import cards, repos, sources_card, tgx
 from .common import (
     _TG_UPLOAD_CAP_BYTES, _allowed, _fmt_bytes, _fmt_duration, _get_library,
     _html_escape_for_tg, _md_escape, _parse_indices, _safe_send,
@@ -310,6 +310,8 @@ async def handle_file(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     says so and points to the console upload."""
     s = get_settings()
     if not _allowed(s, update.effective_user.id):
+        return
+    if await sources_card.handle_file(update, ctx):     # a note for a run that waits for one
         return
     msg = update.message
     app = ctx.application
