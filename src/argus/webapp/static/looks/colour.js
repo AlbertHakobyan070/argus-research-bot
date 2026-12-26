@@ -133,7 +133,7 @@ export function dress(look, theme) {
   t.shine = String(shine);
   t.fill = held(base);
   t["fill-2"] = held(t["accent-2"]);
-  const along = () => [1, 2, 3, 4, 5, 6, 7, 8].every((i) => reads(mix(t.fill, t["fill-2"], i / 8)));
+  const along = () => Array.from({ length: 16 }, (_, i) => mix(t.fill, t["fill-2"], (i + 1) / 16)).every(reads);
   for (let i = 0; i < 12 && !along(); i++) t["fill-2"] = mix(t["fill-2"], t.fill, 0.2);
   if (!along()) t["fill-2"] = t.fill;                  // whole steps can keep the two a hair apart for ever
 
