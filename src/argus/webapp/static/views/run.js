@@ -1,6 +1,7 @@
 // #/run/<id> — one run: progress (events polled every 2 s while a drive runs, the snapshot re-fetched
 // on stage end), the plan gate, the report gate, the report reader with tap-to-verify, Send to chat.
 import { continueRun, get, post } from "../api.js";
+import { runConfigHtml, wireSettings } from "./config.js";
 import {
   $, $$, act, clearMainButton, confirmDialog, drawFormulas, esc, exaEstimate, formatOptions, LENGTHS, mainButton, openLink,
   RECENCY, showProblem, statusHtml, toast, usd, when,
@@ -10,6 +11,8 @@ const POLL_MS = 2000;
 const GRACE_TICKS = 3;          // after an action, poll this long for the new drive to show up
 const SHOWN_EVENTS = 30;
 const MAX_EVENTS = 500;          // the bus keeps as many per run
+const CONFIG = `<section class="sec" id="config"><details class="acc"><summary><span class="acc-t">Configuration <span class="meta">what this run was told</span></span></summary>
+    <div class="acc-b"><p class="meta">Loading…</p></div></details></section>`;
 
 export async function render(el, [id], ctx) {
   ctx.crumbs([["#/runs", "Runs"], ["", id]]);
@@ -17,14 +20,34 @@ export async function render(el, [id], ctx) {
   const s = { id, data, presets, events: [], lastSeq: 0, between: false, grace: 0, ticking: false,
               timer: null, stopped: false, reportKey: null, evidence: null };
   await moreEvents(s);
-  el.innerHTML = `<div id="run-head"></div><div id="notice" hidden></div>
+  const asked = ctx.query.get("show") === "config";         // the Recipes page's way here: open, and above the report
+  el.innerHTML = `<div id="run-head"></div><div id="notice" hidden></div>${asked ? CONFIG : ""}
     <section class="sec" id="gate" hidden></section><section class="sec" id="report" hidden></section>
-    <section class="sec" id="appends" hidden></section><section class="sec" id="progress"></section>`;
+    <section class="sec" id="appends" hidden></section><section class="sec" id="progress"></section>${asked ? "" : CONFIG}`;
   s.el = el;
   s.notice = $("#notice", el);
+  wireConfig(s, asked);
   paint(s);
   schedule(s);
   return () => { s.stopped = true; clearTimeout(s.timer); clearMainButton(); hidePop(); };
+}
+
+/** The run's configuration, read each time it is opened: the plan gate can change it. */
+function wireConfig(s, open) {
+  const box = $("#config details", s.el), out = $(".acc-b", box);
+  box.addEventListener("toggle", async () => {
+    if (!box.open) return;
+    out.hidden = false;
+    try {
+      out.innerHTML = runConfigHtml(await get.runConfig(s.id));
+      wireSettings(out);
+      window.UI.init(out);
+    } catch (e) {
+      if (e.code === "no_config") out.innerHTML = `<p class="hint">${esc(e.message)}</p>`;
+      else showProblem(out, e);
+    }
+  });
+  box.open = open;
 }
 
 // ---- polling -------------------------------------------------------------------------------------

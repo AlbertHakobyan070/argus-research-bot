@@ -1,5 +1,6 @@
-// The console's hash router: #/runs, #/run/<id>, #/new, #/engines. Each view module exports
-// render(el, params, ctx) and may return a cleanup function (polling, Telegram buttons).
+// The console's hash router: #/runs, #/run/<id>, #/new, #/recipes, #/engines… Each view module exports
+// render(el, params, ctx) and may return a cleanup function (polling, Telegram buttons). What stands behind a "?" in
+// the address is ctx.query.
 import { ApiError, get } from "./api.js";
 import { takeLaunchParams } from "./auth.js";
 import { $, $$, backButton, clearMainButton, esc, problemHtml, tg } from "./views/common.js";
@@ -8,6 +9,7 @@ import * as look from "./views/look.js";
 import * as media from "./views/media.js";
 import * as mediaItem from "./views/media_item.js";
 import * as newRun from "./views/new.js";
+import * as recipes from "./views/recipes.js";
 import * as run from "./views/run.js";
 import * as runs from "./views/runs.js";
 import * as settings from "./views/settings.js";
@@ -18,6 +20,7 @@ const ROUTES = [
   [/^\/runs$/, runs, "runs"],
   [/^\/run\/([A-Za-z0-9_-]+)$/, run, "runs"],
   [/^\/new$/, newRun, "new"],
+  [/^\/recipes(?:\/depth\/([a-z]+)|\/([a-z0-9-]+))?$/, recipes, "recipes"],
   [/^\/engines$/, engines, "engines"],
   [/^\/media(?:\/(library|get|review|repos|jobs|settings))?$/, media, "media"],
   [/^\/media\/item\/(\d+)$/, mediaItem, "media"],
@@ -68,7 +71,7 @@ async function route() {
   const current = () => seq === routeSeq;
   if (cleanup) { cleanup(); cleanup = null; }
   clearMainButton();
-  const path = location.hash.replace(/^#/, "") || "/runs";
+  const [path, query] = (location.hash.replace(/^#/, "") || "/runs").split("?");
   const hit = ROUTES.map(([re, mod, nav]) => [path.match(re), mod, nav]).find(([m]) => m);
   if (!hit) { location.replace("#/runs"); return; }
   const [m, mod, nav] = hit;
@@ -86,7 +89,8 @@ async function route() {
   view.replaceChildren(box);
   view.setAttribute("aria-busy", "true");
   try {
-    const done = (await mod.render(box, m.slice(1), { crumbs: (items) => { if (current()) crumbs(items); } })) || null;
+    const done = (await mod.render(box, m.slice(1), { crumbs: (items) => { if (current()) crumbs(items); },
+                                                      query: new URLSearchParams(query) })) || null;
     if (!current()) { done?.(); return; }
     cleanup = done;
   } catch (e) {

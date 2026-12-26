@@ -1,10 +1,9 @@
 // #/new — start a research run (POST /api/runs): topic, length, report format (and keeping one of your own),
 // web mode (Exa or free), depth, recency, engines profile, dotted RunConfig overrides, and the Exa upper-bound
-// estimate for those settings.
+// estimate for those settings. It starts with the user's own defaults, or with what the address says after "?".
 import { ApiError, get, ownFormats, post } from "../api.js";
-import { $, act, confirmDialog, esc, exaEstimate, formatChoice, formatOptions, LENGTHS, mainButton, RECENCY, toast, usd } from "./common.js";
-
-const DEFAULT_LENGTH = "short";
+import { $, act, confirmDialog, depthOptions, esc, exaEstimate, formatChoice, formatOptions, LENGTHS, mainButton, radios, RECENCY, recencyOptions,
+  toast, usd, WEBS } from "./common.js";
 
 /** "research.waves=2" lines → {"research.waves": 2}; a value is JSON when it parses, else a string. */
 export function parseOverrides(text) {
@@ -22,6 +21,26 @@ export function parseOverrides(text) {
   return out;
 }
 
+/** What the form starts with: what the link says (config.js `newRunLink`), else the user's own defaults. `unknown`: what
+ *  the link says and nothing here knows. */
+export function prefill(query, { presets, formats, defaults }) {
+  const known = { length: Object.keys(LENGTHS), depth: ["auto", ...Object.keys(presets)], web: WEBS.map(([v]) => v),
+                  recency: ["auto", ...Object.keys(RECENCY)], format: formats.map((f) => f.name) };
+  const said = { ...defaults }, unknown = [];
+  for (const [key, value] of query) {
+    const fits = ["topic", "criteria", "sections", "overrides"].includes(key) || (Object.hasOwn(known, key) && known[key].includes(value));
+    if (fits) said[key] = value; else unknown.push(`${key} “${value}”`);
+  }
+  const own = formats.find((f) => f.name === said.format);
+  const orAuto = (v) => (v === "auto" ? "" : v ?? "");
+  return { topic: said.topic ?? "", length: said.length, depth: orAuto(said.depth), web: said.web, recency: orAuto(said.recency), format: own.name,
+           criteria: said.criteria ?? own.criteria.join(", "), sections: said.sections ?? own.sections.join("\n"),
+           overrides: said.overrides ?? "", unknown };
+}
+
+/** What the API takes for the format a form says (its name, its criteria and sections as typed). */
+export const typed = (formats, { format, criteria, sections }) => formatChoice(formats.find((f) => f.name === format), criteria, sections);
+
 export async function render(el, _params, ctx) {
   ctx.crumbs([["", "New research"]]);
   const [presets, engines] = await Promise.all([get.presets(), get.engines().catch((e) => {
@@ -29,23 +48,24 @@ export async function render(el, _params, ctx) {
     throw e;
   })]);
   const profiles = engines.config ? Object.keys(engines.config.profiles) : [];
-  const depths = Object.keys(presets.presets);
+  const said = prefill(ctx.query, presets);
   const freeChain = (engines.fetch?.chains?.free || []).filter((r) => r !== "exa_text").join(" → ");
   el.innerHTML = `<div class="page-head"><div><span class="kicker">New research</span><h1>Start a research run</h1>
       <p>The bot drafts a plan from live search first; nothing is fetched until you approve it. Progress shows here and in the chat.</p></div></div>
     <div id="notice" hidden></div>
     <section class="sec set-sec" id="new-run">
-      <div class="set-intro"><h2>The question</h2><p>Ask it the way you would in the chat with <code>/research</code>. Length and depth can still change at the plan gate.</p></div>
+      <div class="set-intro"><h2>The question</h2><p>Ask it the way you would in the chat with <code>/research</code>. Length and depth can still change at the plan gate.</p>
+        <p>What each choice gives: <a href="#/recipes">Recipes</a>. What the form starts with: <a href="#/settings">Settings</a>.</p></div>
       <form class="set-panel" id="new-form" novalidate>
         <div class="fields">
           <div class="field"><label for="topic">Topic</label>
-            <textarea class="input" id="topic" name="topic" required placeholder="What should Argus research?"></textarea>
+            <textarea class="input" id="topic" name="topic" required placeholder="What should Argus research?">${esc(said.topic)}</textarea>
             <p class="err" id="topic-err" hidden>Write the topic first.</p></div>
         </div>
         <div class="set-row"><span class="set-l"><b>Length</b><small>How long the report is.</small></span>
-          <div class="seg seg-s" role="radiogroup" aria-label="Length">${Object.entries(LENGTHS).map(([v, label]) => `<label><input type="radio" name="length" value="${v}"${v === DEFAULT_LENGTH ? " checked" : ""}><span>${esc(label)}</span></label>`).join("")}</div></div>
+          ${radios("length", "Length", Object.entries(LENGTHS), said.length)}</div>
         <div class="set-row"><label class="set-l" for="format"><b>Format</b><small id="format-shows"></small></label>
-          <select class="input" id="format" name="format">${formatOptions(presets.formats, "auto")}</select></div>
+          <select class="input" id="format" name="format">${formatOptions(presets.formats, said.format)}</select></div>
         <details class="acc" id="format-own"><summary><span class="acc-t">Criteria, sections, formats of your own</span></summary>
           <div class="acc-b fields">
             <div class="field"><label for="criteria">Criteria <span class="faint">(for a table or a scorecard)</span></label>
@@ -61,16 +81,16 @@ export async function render(el, _params, ctx) {
               <p class="hint">Then it is in this list, on the plan card's button and at <code>/research /format</code>.</p></div>
           </div></details>
         <div class="set-row"><span class="set-l"><b>Web</b><small>Exa, or free: DuckDuckGo, GitHub and arXiv, with pages read by ${freeChain ? esc(freeChain) : "the free fetchers"}. No Exa spend.</small></span>
-          <div class="seg seg-s" role="radiogroup" aria-label="Web">${[["exa", "Exa"], ["free", "Free web"]].map(([v, label]) => `<label><input type="radio" name="web" value="${v}"${v === "exa" ? " checked" : ""}><span>${esc(label)}</span></label>`).join("")}</div></div>
+          ${radios("web", "Web", WEBS, said.web)}</div>
         <div class="set-row"><label class="set-l" for="depth"><b>Depth</b><small>How much it searches and fetches.</small></label>
-          <select class="input" id="depth" name="depth"><option value="">Auto</option>${depths.map((d) => `<option value="${esc(d)}">${esc(d)}</option>`).join("")}</select></div>
+          <select class="input" id="depth" name="depth">${depthOptions(Object.keys(presets.presets), said.depth)}</select></div>
         <div class="set-row"><label class="set-l" for="recency"><b>Recency</b><small>Limit sources to a recent window.</small></label>
-          <select class="input" id="recency" name="recency">${Object.entries(RECENCY).map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join("")}</select></div>
+          <select class="input" id="recency" name="recency">${recencyOptions(said.recency)}</select></div>
         <div class="set-row"><label class="set-l" for="profile"><b>Engines profile</b><small>${engines.problem ? `<span class="err">${esc(engines.problem)}</span>` : "Which models run each role."}</small></label>
           <select class="input" id="profile" name="profile"${profiles.length ? "" : " disabled"}>${profiles.map((n) => `<option${n === engines.active_profile ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></div>
         <div class="fields">
           <div class="field"><label for="overrides">Overrides <span class="faint">(optional)</span></label>
-            <textarea class="input mono" id="overrides" name="overrides" placeholder="research.waves=2&#10;search.exa.max_searches=8"></textarea>
+            <textarea class="input mono" id="overrides" name="overrides" placeholder="research.waves=2&#10;search.exa.max_searches=8">${esc(said.overrides)}</textarea>
             <p class="hint">One <code>dotted.key=value</code> per line on the run configuration (research, search, fetch, compose, panel, recency).</p>
             <p class="err" id="overrides-err" hidden></p></div>
         </div>
@@ -110,7 +130,7 @@ export async function render(el, _params, ctx) {
   form.addEventListener("change", estimate);
   estimate();
   const picked = () => presets.formats.find((f) => f.name === form.format.value);
-  const typedFormat = () => formatChoice(picked(), form.criteria.value, form.sections.value);
+  const typedFormat = () => typed(presets.formats, { format: form.format.value, criteria: form.criteria.value, sections: form.sections.value });
   const showFormat = () => {
     const f = picked();
     $("#format-shows", form).textContent = f.shows;
@@ -127,6 +147,14 @@ export async function render(el, _params, ctx) {
   };
   form.format.addEventListener("change", showFormat);
   showFormat();
+  form.criteria.value = said.criteria;
+  form.sections.value = said.sections;
+  $("#format-own", form).open = typeof typedFormat() !== "string";          // what the link adds to the format is in sight
+  if (said.unknown.length) {
+    notice.innerHTML = `<aside class="callout problem" data-kind="trap" role="alert"><h4>Link<i>Not all of it fits here</i></h4>
+      <p>There is no ${esc(said.unknown.join(", no "))}. Your usual choice stands there; the rest is filled in.</p></aside>`;
+    notice.hidden = false;
+  }
   $("#format-name", form).addEventListener("keydown", (e) => {      // Enter would submit the form: a run nobody asked for
     if (e.key === "Enter") { e.preventDefault(); $("#format-keep", form).click(); }
   });

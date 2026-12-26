@@ -386,7 +386,8 @@ async function jobs(t) {
 }
 
 // ---- Settings ------------------------------------------------------------------------------------
-async function settings(t) {
+/** Also a part of the Settings page: `t` needs the `root` it is drawn into and the `notice` for a problem. */
+export async function settings(t) {
   const s = await media.settings();
   const c = s.settings;
   t.root.innerHTML = `<section class="sec set-sec">
