@@ -198,6 +198,18 @@ async def test_a_reply_adds_links_and_its_answer_follows_their_check(gate, monke
     assert common._pending_reply == {}, "one reply, one message"
 
 
+async def test_a_card_opened_while_checks_run_follows_them(gate, monkeypatch):
+    hold = threading.Event()
+    monkeypatch.setattr(additions, "look", lambda src, **kw: (hold.wait(5) and Found("ok", "It fits.", ("remove",), "Theirs", 4, 4), []))
+    run_id = await _at_plan_gate(gate)
+    await runs.add_sources(run_id, [{"url": MINE}])     # from the console, or before the card was closed
+    card = await _press(gate, await _open(gate, run_id), "📥 Yours (1)")
+    assert "⏳ Being checked…" in card["text"]
+    hold.set()
+    await _looks(run_id)
+    assert "It fits." in _edits(gate, CARD)[-1]["text"]
+
+
 async def test_the_count_leaves_out_what_is_not_used(gate):
     gate.found = {MINE: Found("refused", "It is about Franz Kafka.", ("use", "remove"), "Kafka", 0, 4)}
     run_id = await _at_plan_gate(gate)
@@ -348,6 +360,20 @@ async def test_a_file_that_cannot_be_fetched_is_said(files):
     await _send_file(files, bad)
     card = _last_sent(files)[1]
     assert "n.md" in card["text"] and "no route" in card["text"] and "➕ Add more" in _buttons(card)
+    await _send_file(files, _file("n.md", NOTE.encode()))
+    assert len((await _view(run_id))["added"]) == 1 and common._pending_reply == {}, "sent again, as it says, it is added"
+
+
+async def test_one_file_of_an_album_that_cannot_be_fetched_can_be_sent_again(files):
+    run_id = await _at_plan_gate(files)
+    await _tap(files, f"src:add:{run_id}", CARD)
+    sent, bad = files.bot.send_message.await_count, _file("n.md", b"")
+    bad.get_file.side_effect = OSError("no route")
+    await _send_file(files, bad, album="g2")
+    await _send_file(files, _file("a.md", NOTE.encode()), album="g2")
+    assert files.bot.send_message.await_count == sent + 1, "the album's others stay in the one card"
+    await _send_file(files, _file("n.md", (NOTE + "n").encode()))
+    assert len((await _view(run_id))["added"]) == 2 and common._pending_reply == {}
 
 
 async def test_a_file_nobody_asked_for_goes_to_the_library_as_ever(files):

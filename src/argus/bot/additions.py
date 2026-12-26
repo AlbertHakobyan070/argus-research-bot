@@ -31,6 +31,7 @@ _WORDS_PER_LINK = 160                    # other characters beside each link tha
 # Round brackets in an address stay when they close again (wiki pages); a Markdown link's own bracket ends it.
 _LINK = re.compile(r"(?:https?://|\bwww\.)(?:[^\s<>\"`\[\]()]|\([^\s<>\"`\[\]()]*\))+", re.IGNORECASE)
 _BARE = re.compile(r"[\w-]+(?:\.[\w-]+)+(?::\d+)?(?:[/?#]\S*)?")
+_ENDS = ".,;:!?'*"                       # after an address these are the text's
 PROBLEMS = ("off-topic", "no-content", "advertising", "misleading", "nonsense", "instructions")
 
 LOOK_SYSTEM = """A reader wants to add a source of their own to a research report. Judge it before it is read in full.
@@ -66,10 +67,11 @@ def sort_out(text: str | bytes, name: str | None = None) -> list[dict]:
             text = _decoded(text)
         except UnicodeDecodeError:                      # ``note`` says what is wrong with it
             return [{"name": name, "text": text}]
-    links = [m.group(0).rstrip(".,;:!?'*") for m in _LINK.finditer(text)]
+    links = [m.group(0).rstrip(_ENDS) for m in _LINK.finditer(text)]
     rest = _LINK.sub("", text)
-    if not links and text.split() and all(_BARE.fullmatch(t) for t in text.split()):
-        links, rest = text.split(), ""
+    words = [w for w in (t.rstrip(_ENDS) for t in text.split()) if w.strip("-–•")]
+    if words and all(_BARE.fullmatch(w) or _LINK.fullmatch(w) for w in words):       # nothing but addresses, short ones too
+        links, rest = words, ""
     if links and len(" ".join(rest.split())) <= _WORDS_PER_LINK * len(links):
         return [{"url": u} for u in dict.fromkeys(links)]
     return [{"name": name, "text": text}]
@@ -187,8 +189,8 @@ def look(src: dict, *, question: str, brief: ResearchBrief, rc: RunConfig, paid:
         return Found("unchecked", "No model could judge it just now, so it is used as it is.", ("retry", "remove"), title), [
             a.model_dump() for a in e.attempts]
     fit, trust, problem, why = res.parsed
-    if src.get("kind") == "note" and len(text) > note_chars(rc.research):
-        why += f" It is long, so parts of it are skipped; one of up to {note_chars(rc.research):,} characters is read in full."
+    if src.get("kind") == "note" and len(text) > (most := note_chars(rc.research, question, brief)):
+        why += f" It is long, so parts of it are skipped; one of up to {most:,} characters is read in full."
     calls = [r.model_dump() for r in res.records]
     if min(fit, trust) <= 1 or problem in ("no-content", "misleading", "nonsense"):
         return Found("refused", why + hint, ("use", "remove"), title, fit, trust), calls

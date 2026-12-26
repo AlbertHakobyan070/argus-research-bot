@@ -1713,7 +1713,8 @@ async def _deliver(h: RunHandle, actor: str) -> Outcome:
         logger.exception("run %s: sending the report failed", h.run_id)
         await _say(h, f"⚠️ send failed: {e}")
     try:
-        await h.graph.aupdate_state(h.cfg, {"extend_requested": False, "revision_requested": False},
+        await h.graph.aupdate_state(h.cfg, {"extend_requested": False, "revision_requested": False,
+                                            **({"model_calls": list(h.look_calls)} if h.look_calls else {})},
                                     as_node="deliver")              # Send ends the run: next == ()
     except Exception as e:
         return _refused(h.run_id, "finish", e)                       # it still rests at its report gate
