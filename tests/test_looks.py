@@ -417,6 +417,22 @@ def test_a_theme_of_the_looks_is_complete_and_reads_as_it_stands(theme):
     assert all(_rgb(t[k]) for k in t if re.match(r"c\d|bd-|status-|accent-2|line", k))
 
 
+# where the older themes fall short of that in the plain console, which stays as it was (inside a look they reach it)
+SHORT = {"ledger": "accent on-fill", "dark": "trap", "tokyo-night": "ink-dim ink-faint", "nordic-slate-frosted-glass": "ink-faint accent on-fill",
+         "atelier-cream-indigo": "ink-faint accent on-fill", "matcha-dragon-fruit": "ink-faint accent trap on-fill", "retro-futuristic": "accent trap on-fill",
+         "obsidian-electric-iris": "on-fill", "warm-espresso-smoked-coppe": "trap", "high-voltage": "ink-faint trap"}
+
+
+def test_the_older_themes_fall_short_where_it_is_known_and_nowhere_else():
+    found = {}
+    for theme, t in TOKENS.items():
+        pairs = [(name, on, need) for name, need in (("ink", 7), ("ink-dim", 4.5), ("ink-faint", 3), ("accent", 4.5), ("trap", 4.5)) for on in ("ground", "panel")]
+        weak = dict.fromkeys(name for name, on, need in (*pairs, ("on-fill", "accent", 4.5)) if contrast(t[name], t[on]) < need)
+        if weak and theme != "light":                  # Ledger is in the kit's sheet under both names
+            found[theme] = " ".join(weak)
+    assert found == SHORT
+
+
 def test_late_evening_sends_out_hardly_any_blue():
     ember = {k: _rgb(v) for k, v in TOKENS["ember"].items() if v.startswith("#")}
     assert all(b <= 0.62 * r for r, _, b in ember.values()), "less blue than red in every colour of the theme"
@@ -492,7 +508,7 @@ def _failures(look: dict, t: dict) -> list[str]:
         least(where, "ink-dim accent trap", on, 4.5)
         least(where, "ink-faint edge", on if where != "page" else [ground], 3)
         least(where, "ink-faint", on, 3)
-    least("callouts and code", " ".join(KINDS), [t["ground"], t["panel"], t["code-bg"]], 4.5)
+    least("callouts and code", " ".join(KINDS), [t["ground"], t["code-bg"], *panels], 4.5)
     least("tinted", "accent", [_over(g, t["accent"], .12) for g in (t["ground"], t["panel"])], 4.5)
     if look["title"] == "gradient":
         for i in range(9):
@@ -501,6 +517,8 @@ def _failures(look: dict, t: dict) -> list[str]:
     fills = [_over(t["fill"], t["fill-2"], i / 8) for i in range(9)] if look["buttons"] in ("gradient", "shimmer") else [t["fill"]]
     least("button", "on-fill", fills + [_over(f, "#FFFFFF", float(t["shine"])) for f in fills], 4.5)
     least("soft button", "soft-ink", [t["soft"]], 4.5)
+    if look["buttons"] == "glass":
+        least("second button", "ink", [g for p in page for q in [_over(p, t["panel-2"], .72)] for g in (q, _over(q, "#FFFFFF", .09))], 4.5)
     least("danger", "on-trap", [t["trap"]], 4.5)
     return bad
 
@@ -522,3 +540,99 @@ def test_any_theme_reads_in_a_look_with_any_button_and_backdrop():
              for buttons, surface, colors in (("solid", "flat", []), ("gradient", "glass", []), ("shimmer", "line", ["#FF0000", "#0000FF", "#00FF00"]),
                                               ("glass", "edge", ["#FFFFFF", "#000000"]))]
     assert {f"{g['theme']} {g['buttons']}": bad for g, t in zip(given, _dressed(given)) if (bad := _failures(g, t))} == {}
+
+
+HUES = [(h, c, l) for h in range(0, 360, 24) for c, l in ((0, .5), (.06, .8), (.12, .35), (.2, .6))]
+
+
+def test_a_palette_from_any_one_colour_reads():
+    made = _node("""const { fromLch } = await import(new URL('colour.js', process.argv[1]));
+        out(data.hues.flatMap(([h, c, l]) => [false, true].map((dark) => ({ ...data.plain, ...m.fromSeed(fromLch([l, c, h]), dark) }))));""",
+                 "palette.js", {"hues": HUES, "plain": looks.PLAIN})
+    given = [looks.check({**look, "buttons": buttons, "backdrop": {"kind": "mesh", "strength": 100}})
+             for n, look in enumerate(made) for buttons in (("solid", "gradient") if n % 2 else ("shimmer", "soft"))]
+    assert {json.dumps(g["colors"]): bad for g, t in zip(given, _dressed(given)) if (bad := _failures(g, t))} == {}
+
+
+def test_a_look_by_chance_is_a_look_and_reads():
+    chances = """let seed = 7; const random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+        out(Array.from({ length: 150 }, () => m.surprise(data, random)));"""
+    given = [looks.check(look) for look in _node(chances, "palette.js", looks.PLAIN)]
+    assert {json.dumps(g["colors"]): bad for g, t in zip(given, _dressed(given)) if (bad := _failures(g, t))} == {}
+    assert len({json.dumps(g) for g in given}) == len(given)
+    for part, least in (("buttons", 8), ("surface", 6), ("heading", 4)):
+        assert len({g[part] for g in given}) >= least
+    assert {g["backdrop"]["kind"] for g in given} == set(looks.PARTS["backdrop.kind"])
+
+
+def test_repair_makes_any_choice_of_colours_read():
+    """What a person can do with five colour fields: whatever it is, one tap makes it read."""
+    odd = ["#FFFFFF", "#000000", "#808080", "#FF0000", "#FFE97F", "#1B2A6B", "#6B6B00", "#C8C8C8"]
+    given = [looks.check({"theme": theme, "buttons": "gradient", "colors": dict(zip(looks.COLOURS, colours))})
+             for theme in ("ledger", "argus") for colours in itertools.islice(itertools.product(odd, repeat=5), 0, None, 131)]
+    given += [looks.check({"theme": theme, "colors": {part: colour}}) for theme in ("ledger", "argus") for part in looks.COLOURS for colour in odd]
+    probe = """out(data.looks.map((l) => { const theme = data.themes[l.theme]; const fixed = m.repair(l, theme);
+        return [fixed, m.dress(fixed, theme), m.audit(fixed, theme).every(([, ratio, least]) => ratio >= least), m.audit(l, theme).every(([, ratio, least]) => ratio >= least)]; }));"""
+    found = _node(probe, "colour.js", {"looks": given, "themes": TOKENS})
+    assert sum(not before for *_, before in found) > 50, "the editor warns"
+    for look, (fixed, t, passes, before) in zip(given, found):
+        assert passes and _failures(looks.check(fixed), t) == [], look["colors"]
+        assert not before or fixed["colors"].keys() == look["colors"].keys()
+
+
+# --- the page's styles ----------------------------------------------------------
+
+def _rules(css: str) -> list[tuple[str, str]]:
+    """(selector, body) of every rule, those inside @media, @supports and @starting-style as well."""
+    css = re.sub(r"@(media|supports|starting-style)[^{]*\{|@import[^;]*;", "", css)
+    frames = re.sub(r"@keyframes[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}", "", css)
+    return [(sel.strip(" }\n\r"), body) for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", frames)]
+
+
+def _each(selectors: str) -> list[str]:
+    """The selectors of a list; a comma inside brackets does not part them."""
+    while selectors != (selectors := re.sub(r"\(([^()]*)\)", lambda m: f"\x01{m[1].replace(',', chr(3))}\x02", selectors)):
+        pass
+    return [s.translate({1: "(", 2: ")", 3: ","}) for s in selectors.split(",")]
+
+
+def test_a_page_without_a_look_is_not_touched():
+    look = r"\[data-(look|buttons|surface|heading|title|density|text|motion|rest|bd)\b|\.bd\b"
+    for selectors, _ in _rules(_css("look.css")):
+        for selector in _each(selectors):
+            assert re.search(look, selector), f"{selector!r} would change the pages of somebody without a look"
+
+
+def test_what_moves_moves_by_transform_and_opacity_and_only_where_it_may():
+    css = _css("look.css") + _css("looks", "studio.css")
+    frames = re.findall(r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)", css)
+    assert frames
+    for name, body in frames:
+        moved = {p.split(":")[0].strip() for step in re.findall(r"\{([^{}]*)\}", body) for p in step.split(";") if p.strip()}
+        assert moved <= {"transform", "opacity"}, name
+    assert "@media (prefers-reduced-motion:reduce){.bd > i,[data-look] :is(.btn-a,.ib-a)::before{animation:none!important}}" in css
+    assert '[data-motion="off"] *' in css and '[data-rest]' in css
+
+
+def test_every_choice_has_its_styles_and_every_picture_is_there():
+    css, listed = _css("look.css"), looks.LISTING["parts"]
+    for attribute, part, usual in (("buttons", "buttons", "solid"), ("surface", "surface", "line"), ("heading", "heading", "condensed"),
+                                   ("title", "title", "plain"), ("density", "density", "normal"), ("motion", "motion", None), ("bd", "backdrop.kind", "none")):
+        for choice in listed[part]:
+            assert choice == usual or f'[data-{attribute}="{choice}"]' in css, f"{part} {choice}"
+    everything = css + _css("looks", "themes.css") + _css("looks", "studio.css")
+    used = set(re.findall(r"url\(([^)]*)\)", everything))
+    assert used and all((STATIC / u.strip('"')).is_file() for u in used), "only our own files"
+    assert "//" not in everything and "expression" not in everything
+
+
+def test_the_icons_of_the_studio_are_in_the_kits_set():
+    kit = STATIC.joinpath("vendor", "arsenal", "kits", "web-ui", "icons", "icons.js").read_text(encoding="utf-8")
+    code = "".join((STATIC / "looks" / name).read_text(encoding="utf-8") for name in ("studio.js", "editor.js"))
+    used = set(re.findall(r'icon\((?:fine \? )?"([\w-]+)"', code) + re.findall(r'fine \? "[\w-]+" : "([\w-]+)"\)', code) + re.findall(r'item\("\w+", "([\w-]+)"', code))
+    assert len(used) > 10 and {name for name in used if f'"{name}":[' not in kit} == set()
+
+
+def test_the_looks_stay_small():
+    files = [STATIC / "look.js", STATIC / "look.css", STATIC / "views" / "look.js", *(STATIC / "looks").iterdir()]
+    assert sum(len(f.read_bytes().replace(b"\r\n", b"\n")) for f in files) < 160_000

@@ -63,6 +63,9 @@ function worst(ground, colours, alpha) {
   if (!isLight(ground)) return Math.max(...points.map(lum));
   return luminance([0, 1, 2].map((i) => Math.min(...points.map((p) => rgb(p)[i]))));
 }
+/** How many colours each backdrop is drawn with. */
+export const COLOURS = { none: 0, gradient: 3, mesh: 3, aurora: 3, beams: 3, waves: 3, stars: 3, eyes: 3, dots: 2, grid: 2, grain: 1 };
+
 const TEXTS = [["ink", 7], ["ink-dim", 4.5], ["ink-faint", 3], ["accent", 4.5], ["trap", 4.5]];
 
 /** The strongest a backdrop may be with every text that reads on the bare page still reading on its worst point. */
@@ -106,7 +109,7 @@ export function dress(look, theme) {
   t.edge = firm(t.line, on, 3.1);                      // the outline of a field, a switch, an outlined button
 
   const accent = own.accent || theme.accent;
-  t.accent = settle(accent, [t.ground, t.panel].flatMap((g) => [g, mix(g, accent, 0.12)]), 4.5);
+  t.accent = settle(accent, [...on, mix(t.ground, accent, 0.12), mix(t.panel, accent, 0.12)], 4.52);
   if (t.accent !== theme.accent) {
     Object.assign(t, { "accent-soft": clear(t.accent, 0.11), "accent-line": clear(t.accent, 0.42), sel: clear(t.accent, 0.18), mark: clear(t.accent, 0.3) });
   }
@@ -116,20 +119,23 @@ export function dress(look, theme) {
 
   // filled buttons: the text reads on the fill, all along its gradient and under a passing shine
   const text = (fill) => [theme["on-fill"], white, black].find((c) => contrast(c, fill) >= 4.5);
-  t["on-fill"] = text(accent);
+  const near = !own.accent && contrast(theme["on-fill"], accent) >= 3;     // a theme's own button keeps its text and gets a
+  const base = near ? firm(accent, [theme["on-fill"]], 4.55) : accent;      // little deeper; a colour of the user's stays
+  t["on-fill"] = text(base);
   t["on-trap"] = text(t.trap);
   const dark = isLight(t["on-fill"]) === false;        // dark text: a white shine only helps it
   const shine = ["shimmer", "glass"].includes(look.buttons) ? (dark ? 0.5 : 0.2) : 0;
   const reads = (fill) => contrast(t["on-fill"], mix(fill, white, dark ? 0 : shine)) >= 4.5;
   const held = (fill) => { let f = fill; for (let i = 0; i < 40 && !reads(f); i++) f = mix(f, dark ? white : black, 0.05); return f; };
   t.shine = String(shine);
-  t.fill = held(accent);
+  t.fill = held(base);
   t["fill-2"] = held(t["accent-2"]);
-  while (![1, 2, 3, 4, 5, 6, 7].every((i) => reads(mix(t.fill, t["fill-2"], i / 8)))) t["fill-2"] = mix(t["fill-2"], t.fill, 0.2);
+  while (![1, 2, 3, 4, 5, 6, 7, 8].every((i) => reads(mix(t.fill, t["fill-2"], i / 8)))) t["fill-2"] = mix(t["fill-2"], t.fill, 0.2);
 
   const chosen = look.backdrop.colors;
-  const colours = chosen.length ? chosen
-    : theme["bd-1"] && !own.accent && !own.accent2 ? [theme["bd-1"], theme["bd-2"], theme["bd-3"]] : [t.accent, t["accent-2"]];
+  const colours = (chosen.length ? chosen
+    : theme["bd-1"] && !own.accent && !own.accent2 ? [theme["bd-1"], theme["bd-2"], theme["bd-3"]] : [t.accent, t["accent-2"]])
+    .slice(0, COLOURS[look.backdrop.kind] || 1);
   t["bd-a"] = (strongest(t, colours) * (look.backdrop.strength / 100)).toFixed(3);
   for (const i of [0, 1, 2]) t[`bd-${i + 1}`] = colours[i % colours.length];
   return t;
