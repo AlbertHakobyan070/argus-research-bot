@@ -282,6 +282,12 @@ class _FakeLib:
     async def pending_sources(self, run_id):
         return list(self.pending)
 
+    async def get_run(self, run_id):
+        return self.run
+
+    async def run_sources(self, run_id):
+        return [{**p, "check": None} for p in self.pending]
+
     async def mark_sources(self, run_id, refs, status):
         self.marked.append((run_id, tuple(refs), status))
 

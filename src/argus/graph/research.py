@@ -640,6 +640,7 @@ Return ONLY JSON:
  "formulas": [{"says": "...", "latex": "...", "quote": ""}]}
 """
 _PROMPT_CHARS = 12_000          # a digest prompt's length, at most
+_NOTE_PARTS = 12                # of a note of the reader's own, one digest call each
 _RELATION = re.compile("(?<= )(?:[<>≤≥≠=]|equiv|simeq|propto)(?= )")       # between a formula's steps, among its ``_words``
 
 
@@ -650,15 +651,26 @@ def _head_and_middle(text: str, head: int, mid: int) -> str:
     return text[:head] + "\n\n[... document truncated ...]\n\n" + text[at:at + mid]
 
 
-def _digest_chunks(text: str, research) -> list[tuple[str, str]]:
+def note_chars(research, question: str, brief: ResearchBrief) -> int:
+    """How long a note of the reader's own may be to be read in full: each of its parts shares a prompt with the question."""
+    beside = len(question) + len(_sub_question_lines(brief)) + 800         # its title, its address and the prompt's own words
+    return _NOTE_PARTS * min(research.digest_head_chars + research.digest_mid_chars, max(500, _PROMPT_CHARS - beside))
+
+
+def _digest_chunks(text: str, research, *, note: int = 0) -> list[tuple[str, str]]:
     """The text's parts, each with what the digest reads of it: the whole
     text when it fits ``head + mid`` chars; else ``digest_chunks_long_doc``
     equal parts (no more than the length needs), each cut to its head +
-    middle."""
-    head, mid = research.digest_head_chars, research.digest_mid_chars
+    middle. A note of the reader's own was given to be considered: as many
+    parts as it takes to read all of it, up to ``note`` (``note_chars``)."""
+    head, mid, most = research.digest_head_chars, research.digest_mid_chars, research.digest_chunks_long_doc
+    if note:
+        most, room = _NOTE_PARTS, note // _NOTE_PARTS
+        head = min(head, room)
+        mid = min(mid, room - head)
     if len(text) <= head + mid:
         return [(text, text)]
-    k = min(research.digest_chunks_long_doc, math.ceil(len(text) / (head + mid)))
+    k = min(most, math.ceil(len(text) / (head + mid)))
     size = math.ceil(len(text) / k)
     return [(part, _head_and_middle(part, head, mid))
             for part in (text[i * size:(i + 1) * size] for i in range(k))]
@@ -852,7 +864,7 @@ def digest_one(item: dict, source_id: int, brief: ResearchBrief, user_request: s
     tags = list(item.get("sub_qs") or [])
     sub_q_lines = "\n".join(f"- ({i}) {brief.sub_questions[i].q}"
                             for i in tags if 0 <= i < len(brief.sub_questions)) or "- (any aspect)"
-    chunks = _digest_chunks(text, rc.research)
+    chunks = _digest_chunks(text, rc.research, note=note_chars(rc.research, user_request, brief) if item.get("section") == "note" else 0)
     parts: list[dict] = []
     calls: list[dict] = []
     errors: list[str] = []
@@ -1036,7 +1048,8 @@ class _Pass:
         self.extra: dict[str, Any] = {}
         self.waves = 0
         self.done = {canonical_url(f.get("url") or "") for f in self.fetched}
-        self.attempted: set[str] = set()          # submitted this run: a failure is not retried in a later wave
+        # submitted this run (a failure is not retried in a later wave), or left out by the reader (graph/choice.py)
+        self.attempted: set[str] = set(state.get("left_out") or [])
         self.last = (0, 0, 1)                     # (fetches done, picked, wave) for the cancelled: line
         self.drain_seen = self.drain_noted = False
 

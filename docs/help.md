@@ -48,6 +48,9 @@ live progress card (stage, counts, last event) follows the run while it works.
    - **🌐 web** — Exa or Free web (below). It switches the rest of the run —
      the research waves and every page read — not the search that drafted
      this plan, which ran in the mode the run started with.
+   - **📚 Sources** — choose what the research reads: untick what is off
+     topic, and add links or notes of your own (**Your choice of sources**,
+     below).
    - **✅ Approve** — research the plan with these choices.
    - **✏️ Edit** — reply with changes; Argus redrafts the plan and re-searches.
    - **❌ Cancel** — drop the run.
@@ -70,9 +73,35 @@ live progress card (stage, counts, last event) follows the run while it works.
      Sophia in the table is wrong", "turn it into pros and cons", "no table",
      "draw it as a diagram", "the arrow from the broker to the consumer is
      wrong", "add a code example". One about the code alone leaves the text as it is.
+   - **📚 Sources** — take a source out of the report, or add one that is
+     missing, then **Apply** (**Your choice of sources**, below).
    - **❌ Cancel** — drop the report.
 
 Pre-pin the length without the keyboard: `/research /length long <topic>`.
+
+**Your choice of sources.** At both gates a run shows its sources: in the chat
+under **📚 Sources**, in the console on the run's page.
+
+- **Untick** what is off topic or too much. At the plan gate it is not read. At
+  the preview gate, **Apply** takes it out of the report: what rests on it (a
+  passage, an entry of the table, a citation) goes, and only the parts this
+  changes are written again (a short report is one text: all of it). The numbers
+  of the other sources stay. Nothing is deleted: tick it again, and it counts
+  again.
+- **Add your own**: links (one or many), a `.md` or `.txt` file, or a text you
+  paste. In the chat, tap **➕ Add your own** and send them in one message; an
+  album of files works, too. A text that is mostly links is a list of links; any
+  other text is a note, which is read in full, but the links in it are not
+  opened.
+- **Each addition is looked at first**: can it be read, does it fit the
+  question, can it be relied on? The list then says that it is used, used with
+  care, or not used, with the reason and what you can do: use it anyway, try
+  again, or remove it. When nobody can judge it just now, it is used and marked
+  as not checked.
+- **Nothing holds the run up.** One bad item never stops the others, and
+  **Approve** does not wait: what is still being looked at is used as it is.
+- At the preview gate, **Apply** reads what you added and searches for nothing
+  else. **Extend** and **Revise** follow your choice, too.
 
 **Report formats.** Some questions want more than prose. Such a report opens
 with a block of its own under **At a glance**:
@@ -197,8 +226,9 @@ words; "only the README" or "just this page" keeps it on the link.
 
 The **Argus** menu button next to the chat's text field opens the console:
 the runs list, a run's live progress, its plan gate (with the same knobs as
-the chat card), the report with **tap-to-verify** citations (tap `[n]` to see
-the source and its quotes) and **Send to chat**, a new-research form, and
+the chat card), its sources at both gates (untick them, add your own), the
+report with **tap-to-verify** citations (tap `[n]` to see the source and its
+quotes) and **Send to chat**, a new-research form, and
 the engines settings. **Appearance** picks a light and a dark theme and
 whether to follow Telegram's light/dark or always use one, and a **Style**:
 Classic (crisp and still) or Cozy (rounder and softer, with small
@@ -415,8 +445,11 @@ health.
 ### `/append <run-id> <url…|asset:N…>`
 Queue extra sources onto an existing run — web URLs, or vault transcripts by
 their `asset:<N>` id (see `/transcripts`). They are always ingested, outside
-every budget, on the next `/continue` or Extend; one that cannot be fetched is
-named to you with the reasons, and `/append`ing it again queues it again.
+every budget, by the next step that reads: **Approve** at the plan gate,
+**Apply** or Extend at the preview, or `/continue`. At a gate they stand under
+**📚 Sources**, where you can have them checked or take them out again. One that
+cannot be fetched is named to you with the reasons, and `/append`ing it again
+queues it again.
 
 ### `/continue <run-id>`
 - If the run **waits** at the plan or preview gate (even after a restart), it

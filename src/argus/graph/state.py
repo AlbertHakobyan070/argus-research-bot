@@ -238,6 +238,8 @@ class ArgusState(TypedDict, total=False):
     brief: dict | None              # ResearchBrief.model_dump()
     queries: list[dict]             # planned search queries (scout + waves)
     evidence: list[dict]            # EvidenceNote.model_dump() list
+    left_out: list[str]             # the sources the reader unticked, each as graph/choice.py's ``key``
+    evidence_out: list[dict]        # the notes set aside for that choice
     coverage: dict                  # {sub_q_idx(str): strength int}
     content: dict | None            # graph/content.py: the format, its options, criteria and checked entries
     outline: dict | None            # {"sections": [OutlineSection...], "changed_sections": [str]}

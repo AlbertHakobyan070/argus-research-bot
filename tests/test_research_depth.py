@@ -296,6 +296,32 @@ def test_chunked_digest_merges_the_chunks(facade, tmp_path):
     assert (note["source_type"], note["authority"]) == ("official_doc", 2)
 
 
+@pytest.mark.parametrize("question", ["q", "What does it cost to run, and why? " * 160])
+def test_a_note_of_the_readers_own_is_read_in_full(facade, tmp_path, question):
+    """A long page is sampled. A note was given to be considered, all of it, at the smallest depth and beside a long
+    question, too."""
+    by_system, _ = facade
+    prompts = []
+
+    def digest(human):
+        prompts.append(human.partition("DOCUMENT TEXT:\n")[2])
+        return json.dumps({"relevance": 5, "stance": "supports", "source_type": "other", "claims": [
+            {"text": "a lesson", "quote": "costs more than the last one", "confidence": "high"}]})
+
+    by_system[research_mod.DIGEST_SYSTEM] = digest
+    md = tmp_path / "note.md"
+    md.write_text("".join(f"Lesson {i} costs more than the last one, and here is why it did so. " for i in range(400)),
+                  encoding="utf-8")
+    rc = RunConfig.model_validate(make_run_config("short"))            # digest_chunks_long_doc = 1
+    for section, whole in (("note", True), ("search_result", False)):
+        prompts.clear()
+        note, _, errors = research_mod.digest_one({"url": "file:///n.md", "title": "N", "section": section,
+                                                   "markdown_path": str(md)}, 1, BRIEF, question, rc=rc, rnd=1)
+        read = "".join(p.removesuffix("\n\nReturn the evidence JSON.") for p in prompts)
+        assert errors == [] and note["relevance"] == 5
+        assert all(f"Lesson {i} costs" in read for i in range(400)) is whole, section
+
+
 def _paper(tmp_path):
     """~28,000 chars: a formula where the digest reads, one between its head and its middle, 90 after them."""
     prose = "The encoder and the decoder are trained together on the whole data set. "

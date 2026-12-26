@@ -15,11 +15,12 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 
 from .. import report_formats as formats
 from ..config import get_settings
+from ..graph import choice as source_choice
 from ..graph.anchors import SOURCE as ANCHOR_SOURCE
 from ..graph.archetypes import TEMPLATES
 from ..graph.report_builder_helpers import render_degradation_notes
 from ..graph.state import DEFAULT_LENGTH, VALID_LENGTHS
-from . import common, runs
+from . import common, runs, sources_card
 from .common import (
     _LENGTH_LABELS, TG_LIMIT, _allowed, _get_library, _html_escape_for_tg, _md_escape, _parse_length, _safe_send,
     _tg_cut, _tg_len,
@@ -175,7 +176,7 @@ async def handle_pending_reply(update: Update,
                                ctx: ContextTypes.DEFAULT_TYPE,
                                chat_id: int, text: str) -> bool:
     """The HITL branch of ``app.on_text``: consume this chat's pending
-    plan-edit / revise-feedback reply. Returns False when none is
+    plan-edit / revise-feedback / sources reply. Returns False when none is
     pending, so the text goes on to the media branch."""
     pending = common._pending_reply.get(chat_id)
     if not pending:
@@ -185,6 +186,9 @@ async def handle_pending_reply(update: Update,
         return True
     common._pending_reply.pop(chat_id, None)
     kind, run_id = pending
+    if kind == sources_card.REPLY:
+        await sources_card.handle_reply(update, ctx, chat_id, run_id, text)
+        return True
     if kind == "plan_edit":
         out = await runs.edit_plan(run_id, text.strip())
     else:
@@ -328,8 +332,11 @@ def _format_plan(p: dict) -> str:
     intents = plan.get("planned_sources") or []
     anchors = plan.get("anchors") or []
     sources = p.get("sources")
+    left = set(p.get("left_out") or [])           # what the user unticked, by id
+    mine = f"➕ {p['added']} added by you" if p.get("added") else ""
+    anchors = [a for a in anchors if source_choice.short(source_choice.key({"url": a.get("url")})) not in left]
     if sources is not None:                       # the user's links have their own block
-        sources = [s for s in sources if s.get("source") != ANCHOR_SOURCE]
+        sources = [s for s in sources if s.get("source") != ANCHOR_SOURCE and source_choice.short(source_choice.key(s)) not in left]
 
     def render(lim: dict) -> str:
         out = list(lines)
@@ -366,7 +373,7 @@ def _format_plan(p: dict) -> str:
             out.append("")
         if sources is not None:
             if sources:
-                out.append(f"*Found sources ({len(sources)}, live search):*")
+                out.append(f"*Found sources ({len(sources)}, live search{f'; {len(left)} left out by you' if left else ''}):*")
                 for s in sources[:lim["sources"]]:
                     title = (s.get("title") or "").strip()
                     url = s.get("url") or ""
@@ -375,10 +382,15 @@ def _format_plan(p: dict) -> str:
                     url = url.replace("(", "%28").replace(")", "%29")     # a URL ends at its first ")"
                     out.append(f"- [{_md_inside(title[:70], ']')}]({url})")
                 out += _more(len(sources) - lim["sources"])
-            else:
+            elif left:
+                out.append(f"*Found sources:* {len(left)} left out by you" + ("" if mine or anchors else
+                           " — ⚠️ nothing is left to read. Tick one or add your own under 📚 Sources, or Edit the plan."))
+            elif not mine:
                 out.append(
                     "⚠️ *Live search found no sources.* Approving will fetch "
                     "nothing — Edit the plan or Cancel.")
+            if mine:
+                out.append(mine)
         return "\n".join(out)
 
     lim = {"summary": None, "sq": len(sub_qs), "sq_chars": None, "intents": min(len(intents), 14),
@@ -400,7 +412,7 @@ def _format_plan(p: dict) -> str:
 def _plan_keyboard(p: dict) -> InlineKeyboardMarkup:
     """The plan-gate keyboard: lengths (tldr→lecture), depths and Auto (the
     length's own), the engines profile, recency, web mode and report format
-    (each tap cycles), Approve / Edit / Cancel. The ✅ marks the current length and depth (Auto
+    (each tap cycles), the sources (their own card), Approve / Edit / Cancel. The ✅ marks the current length and depth (Auto
     while the depth follows the length). Callback data is run-scoped
     (``len:long:<run8>``) so an old card never acts on a newer run."""
     rid = p.get("run_id") or ""
@@ -421,6 +433,7 @@ def _plan_keyboard(p: dict) -> InlineKeyboardMarkup:
          button(f"🕒 {_RECENCY_LABELS.get(p.get('recency'), p.get('recency'))}", "rec:next"),
          button(f"🌐 {_WEB_LABELS.get(p.get('web') or 'exa', p.get('web'))}", "web:next")],
         [button(f"📐 Format: {_clip(p.get('format_label') or 'Auto', 40)}", "fmt:next")],
+        [button(sources_card.label(p), "src:open")],
         [button("✅ Approve", "plan:approve", style="success"), button("✏️ Edit", "plan:edit"),
          button("❌ Cancel", "plan:cancel", style="danger")],
     ])
@@ -437,6 +450,7 @@ def _report_keyboard(run_id: str = "") -> InlineKeyboardMarkup:
             InlineKeyboardButton("🔁 Revise", callback_data=f"report:revise{sfx}"),
             InlineKeyboardButton("❌ Cancel", callback_data=f"report:cancel{sfx}", style="danger"),
         ],
+        [InlineKeyboardButton("📚 Sources", callback_data=f"src:open{sfx}")],
     ])
 
 

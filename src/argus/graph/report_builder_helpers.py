@@ -35,6 +35,7 @@ from typing import Any
 
 from .. import quarantine
 from .assemble import ANALYSIS_SECTION, CITE_RE
+from .choice import left_ids
 from .panel import failure_reason
 
 TLDR_LABEL = "_TL;DR — compiled from the report's own cited, judged findings_"
@@ -293,7 +294,9 @@ def info_lines(*, state, rc, panel: dict, reroute_rate: float | None) -> list[st
     coverage = [int(v) for v in (state.get("coverage") or {}).values()]
     cov = (f"coverage min {min(coverage)} / mean {round(sum(coverage) / len(coverage), 1):g}"
            if coverage else "coverage n/a")
-    lines.append(f"_Research: {len(state.get('fetched') or [])} sources · {cov} · gap waves "
+    left = len(left_ids(state))
+    lines.append(f"_Research: {len(state.get('fetched') or []) - left} sources"
+                 f"{f' ({left} left out by the reader)' if left else ''} · {cov} · gap waves "
                  f"{int(state.get('gap_waves') or 0)} · compose runs {int(state.get('compose_runs') or 0)}_")
     return lines
 

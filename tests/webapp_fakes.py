@@ -117,6 +117,23 @@ class FakeRuns:
         call = self.calls[-1][1]
         return out or Outcome("delivered" if call["action"] == "send" else "started", "", call["run_id"])
 
+    async def sources_view(self, *args, **kw) -> dict | None:
+        run_id = self._bind("sources_view", args, kw)["run_id"]
+        return ({"run_id": run_id, "gate": "plan", "sources": [], "unread": [], "added": [], "apply": None}
+                if run_id in self.snapshots else None)
+
+    async def choose_sources(self, *args, **kw) -> Outcome:
+        out = self._act("choose_sources", args, kw, None)
+        return out or Outcome("updated", "", self.calls[-1][1]["run_id"])
+
+    async def add_sources(self, *args, **kw) -> Outcome:
+        out = self._act("add_sources", args, kw, None)
+        return out or Outcome("updated", "", self.calls[-1][1]["run_id"])
+
+    async def source_action(self, *args, **kw) -> Outcome:
+        out = self._act("source_action", args, kw, None)
+        return out or Outcome("updated", "", self.calls[-1][1]["run_id"])
+
     async def continue_run(self, *args, **kw) -> Outcome:
         out = self._act("continue_run", args, kw, None)
         return out or Outcome("started", "", self.calls[-1][1]["row"]["run_id"])

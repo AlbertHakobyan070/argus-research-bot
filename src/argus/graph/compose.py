@@ -725,7 +725,10 @@ def compose_node(state, runtime: Runtime | None = None) -> dict:
         _keep_known(outline, {int(n["source_id"]) for n in notes})
         _allocate(outline, notes)
 
-    prior = {s["title"]: s for s in state.get("sections") or []}
+    # a text that rests on a source the reader left out since is no earlier version: it is written anew
+    gone = {int(n["source_id"]) for n in state.get("evidence_out") or []}
+    prior = {s["title"]: s for s in state.get("sections") or []
+             if not gone & {*(s.get("note_ids") or []), *map(int, CITE_RE.findall(s["md"]))}}
     if panel_rewrite:
         targets = set(pv.get("revise_sections") or [])
     else:

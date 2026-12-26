@@ -410,10 +410,12 @@ def outline_node(state, runtime: Runtime | None = None) -> dict:
         message = f"🧭 Outline: {len(sections)} sections."
     else:
         sections = [OutlineSection.model_validate(s) for s in existing]
+        rewrite = (state.get("outline") or {}).get("rewrite")       # a Revise in words with a changed choice of sources
         held = {i for s in sections for i in s.note_ids}
         new = [n for n in notes if int(n["source_id"]) not in held]
-        if not new:
-            return {"outline": {"sections": existing, "changed_sections": []},
+        gone = held & {int(n["source_id"]) for n in state.get("evidence_out") or []}     # the reader left them out
+        if not new and not gone:
+            return {"outline": {"sections": existing, "changed_sections": [s.title for s in sections] if rewrite else []},
                     "messages": [{"role": "assistant", "content": "🧭 Outline unchanged — no new notes."}]}
         before: dict[str, set[int]] = {}
         for s in sections:                      # each title's notes as written (a repeat: its first one's)
@@ -421,7 +423,7 @@ def outline_node(state, runtime: Runtime | None = None) -> dict:
         sections = _merge_repeated(sections)    # an outline written before titles were deduplicated
         there = {_title_key(s.title): s for s in sections}      # one of the user's that had no evidence is offered again
         sections = _merge_repeated([*(there.get(_title_key(t)) or OutlineSection(title=t) for t in own), *sections])
-        added, calls, errors = _extend(state, rc, brief, sections, new, runtime)
+        added, calls, errors = _extend(state, rc, brief, sections, new, runtime) if new else (None, [], [])
         if added is not None:
             sections.append(added)
         _keep_known(sections, {int(n["source_id"]) for n in notes})
@@ -430,8 +432,14 @@ def outline_node(state, runtime: Runtime | None = None) -> dict:
         if added is not None and len(added.note_ids) < min_notes:
             sections.remove(added)
             _merge_into(sections[-1], added)
-        changed = [s.title for s in sections if set(s.note_ids) != before.get(s.title)]
-        message = f"🧭 Outline extended: {len(new)} new notes; changed: {', '.join(changed) or 'none'}."
+        for s in [s for s in sections if not s.note_ids and before.get(s.title)]:     # all it rested on was left out
+            if len(sections) > 1:
+                k = sections.index(s)
+                del sections[k]
+                _merge_into(sections[max(0, k - 1)], s)
+        changed = [s.title for s in sections if rewrite or set(s.note_ids) != before.get(s.title)]
+        message = (f"🧭 Outline extended: {len(new)} new notes; {f'{len(gone)} left out; ' if gone else ''}"
+                   f"changed: {', '.join(changed) or 'none'}.")
     return {
         "outline": {"sections": [s.model_dump() for s in sections], "changed_sections": changed},
         "model_calls": calls,

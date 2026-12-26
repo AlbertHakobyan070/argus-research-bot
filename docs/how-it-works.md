@@ -28,6 +28,14 @@ real sources live search found) and before `deliver` (report preview). The
 run driver resumes them; it treats a gate as one only while no drive holds
 the run.
 
+At both gates the reader can leave sources out and add their own
+(`bot/gate_sources.py`; a link or note of theirs is read and judged by
+`bot/additions.py` before it counts). The choice is a list of keys in the state:
+at the plan gate `research` skips what is on it; at the report gate
+`graph/choice.py` sets aside the notes, entries and passages that rest on it,
+and what is left without a base is written again. A source never leaves
+`fetched` and never moves in it, so a citation's number stays the same.
+
 ### What each stage does
 
 | Stage | Job |
@@ -35,7 +43,7 @@ the run.
 | `intake` | classify quick vs deep, refine the request |
 | `brief` | sub-questions, success criteria, archetype, time sensitivity, entities — no URLs, so hallucinated links are structurally impossible; the links *you* typed are read first (GitHub metadata, README or page text, and at a repo or site root up to three parts that fit the question: docs, releases, changelog, pricing…), excerpted into the brief and pinned as sources |
 | `scout` | one live discovery wave per sub-question across the search providers; decides the recency window |
-| **PLAN GATE** | Approve / Edit / Cancel over the real found sources, with length, depth, engines-profile and recency knobs |
+| **PLAN GATE** | Approve / Edit / Cancel over the real found sources (each can be left out, and the reader can add their own), with length, depth, engines-profile and recency knobs |
 | `research` | waves of rerank → fetch (an SSRF-guarded native fetcher, Exa text, optional intel-stack rungs) → digest (an LLM reads each document into claims with verbatim-checked quotes) under one spend ledger; gap waves and Extend passes are targeted and budgeted |
 | `content` | what the report shows besides prose, settled on the evidence: its format, the options and criteria (or the parts of a diagram) of the block under "At a glance", which answers are steps or bullets, whether code is needed. Each entry of the block names numbered evidence lines, is checked by code, then judged; places left empty are searched for once more |
 | `outline` | sections with allocated evidence notes, shaped by the archetype; an Extend keeps the titles |
@@ -43,7 +51,7 @@ the run.
 | `analyst` | takeaways with confidence labels, disagreements and scenarios, from the findings; for a question that asks for numbers, worked calculations — the model proposes formulas, the code checks each input against the finding it cites (or takes it as a labelled assumption) and evaluates them |
 | `panel` | batched grounding judge (every finding gets a verdict of its own against its cited quotes; it sees every source its sentence cites, and the claim behind each number in it; a rejected finding is judged once more, and only what both looks reject is cut), coverage review, deterministic precision scan; routes to a gap wave, a targeted rewrite or the report |
 | `report_builder` | cuts rejected claims, and entries of the block that say the same; draws the block and puts in the code samples; compiles the TL;DR from kept findings, banners and degradation notes, Sources, PDF, `metadata.json`, `evidence.json` |
-| **REPORT GATE** | Send / Extend / Revise / Cancel |
+| **REPORT GATE** | Send / Extend / Revise / Apply (the reader's choice of sources) / Cancel |
 | `deliver` | ends the run, or routes to Extend / Revise |
 
 Design documents, on GitHub:

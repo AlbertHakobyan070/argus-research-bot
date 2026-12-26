@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Collection
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -335,13 +336,17 @@ def read_anchors(request: str, *, rc, ledger: SpendLedger, known: list[dict] | N
     return anchors, sources, errors
 
 
-def brief_context(anchors: list[dict]) -> str:
-    """The prompt block the brief reads: each anchor that was read, excerpted, with its extra parts."""
+def brief_context(anchors: list[dict], left_out: Collection[str] = ()) -> str:
+    """The prompt block the brief reads: each anchor that was read, excerpted, with its extra parts —
+    without those the reader unticked at the plan gate (their canonical URLs)."""
+    def counts(page: dict) -> bool:
+        return bool(page.get("ok")) and canonical_url(page["url"]) not in left_out
+
     parts = []
-    read = [a for a in anchors if a.get("ok") or any(p["ok"] for p in a.get("pages") or [])]
+    read = [a for a in anchors if counts(a) or any(map(counts, a.get("pages") or []))]
     for i, a in enumerate(read, 1):
-        block = [f"[{i}] {a['title']} ({a['kind']})", a.get("context") or ""]
-        block += [f"--- {p['title']} ({p['why']}) ---\n{p['context']}" for p in a.get("pages") or [] if p["ok"]]
+        block = [f"[{i}] {a['title']} ({a['kind']})", (a.get("context") or "") if counts(a) else ""]
+        block += [f"--- {p['title']} ({p['why']}) ---\n{p['context']}" for p in a.get("pages") or [] if counts(p)]
         parts.append("\n".join(b for b in block if b))
     if not parts:
         return ""

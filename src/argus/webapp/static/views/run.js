@@ -5,6 +5,7 @@ import {
   $, $$, act, clearMainButton, confirmDialog, drawFormulas, esc, exaEstimate, formatOptions, LENGTHS, mainButton, openLink,
   RECENCY, showProblem, statusHtml, toast, usd, when,
 } from "./common.js";
+import { flushSources, leaveSources, showSources } from "./sources.js";
 
 const POLL_MS = 2000;
 const GRACE_TICKS = 3;          // after an action, poll this long for the new drive to show up
@@ -24,7 +25,7 @@ export async function render(el, [id], ctx) {
   s.notice = $("#notice", el);
   paint(s);
   schedule(s);
-  return () => { s.stopped = true; clearTimeout(s.timer); clearMainButton(); hidePop(); };
+  return () => { s.stopped = true; clearTimeout(s.timer); leaveSources(s); clearMainButton(); hidePop(); };
 }
 
 // ---- polling -------------------------------------------------------------------------------------
@@ -88,6 +89,7 @@ export async function refresh(s) {
     const data = await get.run(s.id);
     if (s.stopped) return;
     s.data = data;
+    s.reportKey = null;                    // the pass may be over already, and nothing in the answer tells it ran
     s.grace = GRACE_TICKS;
     paint(s);
     schedule(s);
@@ -106,24 +108,22 @@ function paint(s) {
   window.UI.init(s.el);
 }
 
-/** Sources queued for the run (/append, or Add to run in the media library) and how they get in. */
+/** Sources queued for the run (/append, or Add to run in the media library) and how they get in. At an approval
+ *  step they stand among its sources (sources.js). */
 function paintAppends(s) {
   const sec = $("#appends", s.el);
-  const pending = s.data.pending_sources || [];
   const { run } = s.data;
+  const pending = run.awaiting ? [] : s.data.pending_sources || [];
   sec.hidden = !pending.length;
   if (!pending.length) { sec.innerHTML = ""; return; }
-  const canContinue = !run.in_flight && !run.awaiting;
   const how = run.in_flight ? "They go in on the next Continue after this pass."
-    : run.awaiting === "report" ? "Extend at the report preview ingests them."
-    : run.awaiting === "plan" ? "Approve the plan first; a Continue after the run ingests them."
     : "Continue ingests them: an append-only pass on a finished run, no new searches.";
   sec.innerHTML = `<div class="sec-head"><span class="kicker">Queued sources</span><h2>${pending.length} source${pending.length === 1 ? "" : "s"} waiting</h2><p>${esc(how)}</p></div>
     <ul class="pending-sources">${pending.map((p) => {
       const m = /^asset:(\d+)$/.exec(p.ref);
       return `<li>${m ? `<a href="#/media/item/${m[1]}">Library item ${m[1]}</a>` : esc(p.ref)}</li>`;
     }).join("")}</ul>
-    ${canContinue ? '<div class="btn-row"><button class="btn btn-a" type="button" id="continue-run"><i data-icon="play"></i>Continue run</button></div>' : ""}`;
+    ${!run.in_flight ? '<div class="btn-row"><button class="btn btn-a" type="button" id="continue-run"><i data-icon="play"></i>Continue run</button></div>' : ""}`;
   const go = $("#continue-run", sec);
   if (go) go.addEventListener("click", async () => {
     const r = await act(go, s.notice, () => continueRun(s.id));
@@ -227,19 +227,21 @@ function paintGate(s) {
     sec.innerHTML = `${head}<aside class="callout" data-kind="mech"><h4>mech<i>Plan not available</i></h4>
       <p>This run's checkpoint carries no plan data the console can show (for example a checkpoint from before v4). You can still approve, edit or cancel it.</p></aside>${planActions()}`;
   } else {
-    sec.innerHTML = head + planBody(p) + planKnobs(s, p) + planActions();
+    sec.innerHTML = `${head}${planBody(p)}<div class="sources"></div>${planKnobs(s, p)}${planActions()}`;
     wireKnobs(s, p);
+    showSources(s, $(".sources", sec), () => refresh(s));
   }
   wirePlanActions(s, sec);
 }
+
+/** An action that takes the run on from an approval step: the ticks not saved yet go first, and when that fails nothing runs. */
+const goOn = (s, button, fn) => act(button, s.notice, async () => ((await flushSources(s)) ? fn() : null));
 
 function planBody(p) {
   const plan = p.plan || {};
   const subs = plan.sub_questions || [];
   const intents = plan.planned_sources || [];
   const anchors = plan.anchors || [];
-  const sources = (p.sources || []).filter((x) => x.source !== "anchor");   // the user's links have their own block
-  const shown = sources.slice(0, 12);
   return `${p.error ? `<aside class="callout" data-kind="trap"><h4>trap<i>The plan's settings do not fit</i></h4><p>${esc(p.error)}</p></aside>` : ""}
     ${plan.summary ? `<p class="lede plan-summary">${esc(plan.summary)}</p>` : ""}
     ${anchors.length ? `<div class="plan-anchors"><h3>Read from your links</h3><ul>${anchors.map((a) => `<li>${link(a.url, a.title || host(a.url))} ${a.ok
@@ -247,15 +249,11 @@ function planBody(p) {
       : `<span class="tag" data-kind="trap">not read</span> <span class="meta">${esc(a.error || "")}</span>`}${(a.pages || []).length
       ? `<ul class="plan-anchor-pages">${a.pages.map((g) => `<li>${link(g.url, g.title || host(g.url))} <span class="meta">${esc(g.why || "")}${g.ok
         ? ` · ${esc(Number(g.chars || 0).toLocaleString())} chars` : ` · not read: ${esc(g.error || "")}`}</span></li>`).join("")}</ul>` : ""}</li>`).join("")}</ul>
-      <p class="meta">Pinned: research always reads them, outside the fetch budget.</p></div>` : ""}
-    <div class="plan-grid">
+      <p class="meta">Pinned: research reads them outside the fetch budget, unless you untick them below.</p></div>` : ""}
+    ${subs.length || intents.length ? `<div class="plan-grid">
       ${subs.length ? `<div><h3>Sub-questions</h3><ol>${subs.map((q) => `<li>${esc(q)}</li>`).join("")}</ol></div>` : ""}
       ${intents.length ? `<div><h3>Search intents</h3><ul>${intents.map((i) => `<li><code>${esc(i.kind || "search")}</code> ${esc(i.query || "live search")}</li>`).join("")}</ul></div>` : ""}
-      <div><h3>Found sources</h3>${sources.length
-        ? `<ol>${shown.map((x) => `<li>${link(x.url, (x.title || "").trim() || host(x.url))} <span class="meta">${esc(host(x.url))}</span></li>`).join("")}</ol>`
-          + (sources.length > shown.length ? `<p class="meta">…and ${sources.length - shown.length} more.</p>` : "")
-        : `<aside class="callout" data-kind="trap"><h4>trap<i>Live search found no sources</i></h4><p>Approving would fetch nothing. Edit the plan or cancel it.</p></aside>`}</div>
-    </div>`;
+    </div>` : ""}`;
 }
 
 /** The Format row: what the report will have, and a select standing on the plan's format (a format given by its parts
@@ -337,7 +335,7 @@ function wirePlanActions(s, sec) {
   const doApprove = async () => {
     const body = { action: "approve", ...choices(s, s.data.snapshot.plan || {}) };
     if (!s.data.snapshot.plan) { delete body.length; delete body.depth; delete body.engines_profile; }
-    const r = await act(approve, s.notice, () => post.plan(s.id, body));
+    const r = await goOn(s, approve, () => post.plan(s.id, body));
     if (r) { toast(r.message || "Approved — the research is running.", "cost", "Plan approved"); await refresh(s); }
   };
   approve.addEventListener("click", doApprove);
@@ -353,7 +351,7 @@ function wirePlanActions(s, sec) {
     const feedback = area.value.trim();
     area.setAttribute("aria-invalid", String(!feedback));
     if (!feedback) { area.focus(); return; }
-    const r = await act(edit, s.notice, () => post.plan(s.id, { action: "edit", feedback }));
+    const r = await goOn(s, edit, () => post.plan(s.id, { action: "edit", feedback }));
     if (r) { toast(r.message || "Redrafting the plan.", "cost", "Plan edit"); await refresh(s); }
   });
   $('[data-plan="cancel"]', sec).addEventListener("click", (e) => cancelRun(s, e.currentTarget));
@@ -377,7 +375,7 @@ function paintReport(s) {
     <div class="set-panel send-panel"><div class="set-row"><span class="set-l"><b>Send to chat</b><small>The bot sends the files to your Telegram chat.</small></span>
       <div class="row">${files.map((k) => `<label class="check"><input type="checkbox" name="send" value="${k}"${k !== "evidence" ? " checked" : ""}>${k === "md" ? "Markdown" : k === "pdf" ? "PDF" : "Evidence"}</label>`).join("")}
       <button class="btn" type="button" id="send-chat"><i data-icon="share-2"></i>Send to chat</button></div></div></div>
-    ${atGate ? reportActions() : ""}
+    ${atGate ? `${reportActions()}<div class="sources"></div>` : ""}
     <article class="prose report" id="report-body"><span class="skel h"></span><span class="skel w80"></span><span class="skel w60"></span></article>`;
   const send = $("#send-chat", sec);
   send.addEventListener("click", async () => {
@@ -386,7 +384,10 @@ function paintReport(s) {
     const r = await act(send, s.notice, () => post.send(s.id, what));
     if (r) toast(r.message, "cost", "Sent to chat");
   });
-  if (atGate) wireReportActions(s, sec);
+  if (atGate) {
+    wireReportActions(s, sec);
+    showSources(s, $(".sources", sec), () => refresh(s));
+  }
   loadReport(s, $("#report-body", sec), $("#report-check", sec));
 }
 
@@ -417,7 +418,7 @@ function reportActions() {
       <button class="btn" type="button" data-report="extend"><i data-icon="scan-search"></i>Extend</button>
       <button class="btn" type="button" data-report="revise-open"><i data-icon="pencil"></i>Revise…</button>
       <button class="btn btn-danger" type="button" data-report="cancel">Cancel run…</button></div>
-    <p class="hint">Deliver finishes the run. Extend researches more (pending /append sources included). Revise rewrites from your notes; “make it a table”, “add a column for the price” or “no table” change the table on top.</p>
+    <p class="hint">Deliver finishes the run. Extend researches more, and reads what you added under Sources. Revise rewrites from your notes; “make it a table”, “add a column for the price” or “no table” change the table on top.</p>
     <div class="field revise-box" hidden><label for="revise-feedback">What should change in the report?</label>
       <textarea class="input" id="revise-feedback"></textarea>
       <div class="btn-row"><button class="btn btn-a" type="button" data-report="revise">Revise the report</button></div></div></div>`;
@@ -425,7 +426,7 @@ function reportActions() {
 
 function wireReportActions(s, sec) {
   const run = async (button, body, title) => {
-    const r = await act(button, s.notice, () => post.report(s.id, body));
+    const r = await goOn(s, button, () => post.report(s.id, body));
     if (r) { toast(r.message || `${title}: ${r.outcome}.`, "cost", title); await refresh(s); }
   };
   const deliver = $('[data-report="send"]', sec);
@@ -568,7 +569,7 @@ function placeCite(p, cite) {
   if (r.bottom > innerHeight - 8) p.style.top = `${Math.max(8, innerHeight - 8 - r.height)}px`;
 }
 
-document.addEventListener("click", (e) => {        // plan-source links open through Telegram
-  const a = e.target.closest("#gate a[data-ext]");
+document.addEventListener("click", (e) => {        // the links of the plan and of the sources open through Telegram
+  const a = e.target.closest("#gate a[data-ext], .sources a[data-ext]");
   if (a) { e.preventDefault(); openLink(a.href); }
 });

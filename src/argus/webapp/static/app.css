@@ -35,6 +35,28 @@
 .gate-actions .hint{margin:0;font-size:12.4px;color:var(--ink-faint)}
 .edit-box,.revise-box{max-width:var(--measure)}
 
+/* the sources at both approval steps (views/sources.js) */
+.sources{margin:0 0 var(--s5)}
+.sources h3,.src-h{font-size:15px;margin:0 0 var(--s2)}
+.src-h{margin-top:var(--s4)}
+.sources .hint{margin:0 0 var(--s3);font-size:12.4px;color:var(--ink-faint)}
+.sources .problem p,.src-said{white-space:pre-line}
+.src-list{list-style:none;margin:var(--s2) 0 var(--s3);padding:0;border-top:1px solid var(--line-soft)}
+.src{display:flex;align-items:flex-start;gap:6px;border-bottom:1px solid var(--line-soft)}
+.src > .src-t{flex:1 1 auto;padding:10px 0 12px}
+.src-l{flex:1 1 auto;min-width:0;display:flex;align-items:flex-start;gap:12px;padding:11px 0;cursor:pointer}
+.src-l input{flex:none;width:18px;height:18px;margin:2px 0 0}
+.src-l input:not(:checked) + .src-t .src-title{color:var(--ink-faint)}
+.src-t{min-width:0;display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere}
+.src-title{font-size:14.5px;line-height:1.45}
+.src small{font-size:12.4px;line-height:1.5;color:var(--ink-faint)}
+.src-about{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+.src-why{margin:4px 0 8px;font-size:13.5px;line-height:1.5}
+.src-open{flex:none;display:grid;place-items:center;width:40px;height:44px;margin-right:-8px;color:var(--ink-faint)}
+.src-add{display:flex;flex-direction:column;gap:var(--s3);margin:var(--s4) 0 0;max-width:var(--measure)}
+.src-add .hint,.src-said{margin:0}
+.src-said{font-size:13.5px;overflow-wrap:anywhere}
+
 /* report reader + tap-to-verify */
 .send-panel{margin:0 0 var(--s4)}
 .report{margin-top:var(--s5);overflow-wrap:anywhere}

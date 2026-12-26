@@ -181,7 +181,9 @@ def scout_node(state, runtime: Runtime | None = None) -> dict:
     # cap below.
     # A pinned (appended) copy wins the dedupe over an unpinned one (spec §2.8);
     # a source whose URL canonical_url rejects is dropped with an errors line.
-    from .research import _is_pinned          # lazy: research imports this module
+    # One the reader unticked takes no slot; it stays at the end, to be ticked again.
+    from .choice import key as source_key     # lazy: both import this module
+    from .research import _is_pinned
     seeded = sorted(state.get("sources") or [], key=lambda s: not _is_pinned(s))
     seen: set[str] = set()
     final: list[dict] = []
@@ -194,9 +196,11 @@ def scout_node(state, runtime: Runtime | None = None) -> dict:
         if key and key not in seen:
             final.append(dict(s))
             seen.add(key)
-    final = final[:SCOUT_SOURCE_CAP]
+    left = set(state.get("left_out") or [])
+    unticked = [s for s in final if source_key(s) in left]
+    final = [s for s in final if source_key(s) not in left][:SCOUT_SOURCE_CAP]
     # the user's own links serve every sub-question: their notes count for each one's coverage
-    for s in final:
+    for s in [*final, *unticked]:
         if s.get("source") == ANCHOR_SOURCE:
             s["sub_qs"] = list(range(len(brief.sub_questions)))
 
@@ -205,7 +209,7 @@ def scout_node(state, runtime: Runtime | None = None) -> dict:
                "queries — awaiting your approval.")
     _emit(runtime, "stage", {"status": "end", "summary": message})
     return {
-        "sources": final,
+        "sources": [*final, *unticked],
         "queries": queries,
         "plan": plan,
         "errors": errors,
