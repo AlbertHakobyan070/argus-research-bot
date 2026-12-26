@@ -32,7 +32,7 @@ import test_content
 import test_outline
 from helpers import fake_llm, make_run_config
 from test_compose_reuse import (BRIEF, FETCHED, NOTES, OUTLINE, PRIOR_FINDINGS, PRIOR_SECTIONS, WORDS, _later, _llm,
-                                _note, _writes)
+                                _writes)
 from test_glance_report import ORDER, SPEED, _content, _entry
 from test_research_depth import _fake_fetch, _node_state
 

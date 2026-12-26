@@ -225,8 +225,9 @@ words; "only the README" or "just this page" keeps it on the link.
 
 The **Argus** menu button next to the chat's text field opens the console:
 the runs list, a run's live progress, its plan gate (with the same knobs as
-the chat card), its sources at both gates (untick them, add your own), the report with **tap-to-verify** citations (tap `[n]` to see
-the source and its quotes) and **Send to chat**, a new-research form, and
+the chat card), its sources at both gates (untick them, add your own), the
+report with **tap-to-verify** citations (tap `[n]` to see the source and its
+quotes) and **Send to chat**, a new-research form, and
 the engines settings. **Appearance** picks a light and a dark theme and
 whether to follow Telegram's light/dark or always use one, and a **Style**:
 Classic (crisp and still) or Cozy (rounder and softer, with small
