@@ -44,8 +44,10 @@ look only supplies checked values. Names are escaped wherever they show.
 - A look belongs in the place its theme is made for. That makes the pair that follows Telegram's switch. Tapping one for
   the other place also pins the console there, because a tap has to show something; the toast says so and Undo takes both
   back.
-- `GET /api/me` carries the looks in use. The page also keeps the last answer in `localStorage`, to open in it before the
+- `GET /api/me` carries the looks in use. The page also keeps a copy of them in `localStorage`, to open in them before the
   bot has answered.
+- A tap counts at once. `looks/change.js` works out what the bot will make of it (one test holds the two together), and
+  the answer confirms it. When the bot refuses, its last answer shows again and the page says why.
 
 ## How it gets on the page
 `looks/colour.js` works out every colour token from the few choices, `look.js` sets them on `<html>` and the parts as data

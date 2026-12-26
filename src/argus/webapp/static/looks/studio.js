@@ -30,7 +30,10 @@ const card = (look, note, data) => `<button class="st-card" type="button" ${data
   <span class="st-note">${esc(note)}</span><span class="st-on" hidden></span></button>`;
 const dress = (el, looks) => $$(".mini", el).forEach((m, i) => { wear(m, looks[i], 0.5); lay(m, looks[i]); });
 
+let line = Promise.resolve();              // what is on its way to the bot, also from an earlier visit to this page
+
 export async function render(root) {
+  await line.catch(() => {});              // what the bot keeps is asked for after that; a failure was told where it was
   const [me, all] = await Promise.all([get.me(), api("/api/looks")]);
   let { appearance: a } = me;
   let { mine } = all;
@@ -57,7 +60,6 @@ export async function render(root) {
 
   // ---- a tap counts at once; the bot is told of one after the other ------------------------------------------------
   let answered = a;                                    // what the bot keeps, by its last answer
-  let line = Promise.resolve();
   let turns = 0;
   let told = null;
   let gone = false;                                    // the page was left; an answer may still be on its way
@@ -266,9 +268,11 @@ export async function render(root) {
       text.value = "";
       found.innerHTML = "";
       paintMine();
+      kept.focus();
       tell(`${looks(count)} added`, "In the list above.");
       return;
     }
+    const held = found.contains(document.activeElement);
     seen = given;
     found.innerHTML = `<div class="st-grid">${r.found.map((f) => `<div>${card(f.look, "", "disabled")}
         <p class="hint"><b>${esc(f.look.name)}</b>: ${STATES[f.state]}${f.as === null ? ", left out" : f.as !== f.look.name ? `, added as “${esc(f.as)}”` : ""}</p></div>`).join("")}</div>
@@ -276,6 +280,7 @@ export async function render(root) {
       ${r.problem ? `<p class="err">${esc(r.problem)}</p>` : ""}
       <div class="btn-row"><button class="btn btn-a" type="button" data-add="${clash}"${count && !r.problem ? "" : " disabled"}>Add ${looks(count)}</button></div>`;
     dress(found, r.found.map((f) => f.look));
+    if (held) $("[name=clash]:checked", found)?.focus();
   };
   $("#st-read", own).addEventListener("click", () => bring("both", false));
   text.addEventListener("input", () => { found.innerHTML = ""; });
@@ -298,8 +303,10 @@ export async function render(root) {
     if (!hit) return;
     if (hit.dataset.mine) use(mine[hit.dataset.mine]);
     else if (hit.dataset.more) more(mine[hit.dataset.more]);
-    else if (hit.dataset.add) bring(hit.dataset.add, true);
-    else share(mine, "All your looks", hit);
+    else if (hit.dataset.add) {
+      hit.disabled = true;                             // a second tap would find them all there already
+      bring(hit.dataset.add, true).finally(() => { hit.disabled = false; });
+    } else share(mine, "All your looks", hit);
   });
 
   // ---- the state of it all -------------------------------------------------------------------------------------------
