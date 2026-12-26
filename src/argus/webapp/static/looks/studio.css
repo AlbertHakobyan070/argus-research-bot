@@ -125,7 +125,7 @@ body:has(.st-bar:not([hidden])) :is(.toasts,.to-top){bottom:calc(76px + env(safe
 /* a finger needs 44 px, and Safari zooms into a field with smaller type than 16 px */
 @media (pointer:coarse),(max-width:620px){
   .studio :is(.btn,.tsw,.seg > label > span,[role="tab"],.input):not(.st-stage *,.mini *,.st-s *){min-height:44px}
-  .studio .seg > label > span{display:grid;place-items:center;padding-inline:12px}
+  .studio .seg > label > span{display:grid;place-items:center;min-width:44px;padding-inline:12px}
   .studio .ib:not(.st-stage *){width:44px;height:44px}
   .studio .input{font-size:16px}
   .studio textarea.input{font-size:16px}
