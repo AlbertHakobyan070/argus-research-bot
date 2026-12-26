@@ -1,0 +1,147 @@
+/* The studio on #/look, loaded with it (views/look.js). Token variables only: a miniature, the preview and the samples
+   get theirs from look.js and from look.css's rules for [data-look]. */
+.studio{padding-top:var(--s4)!important}
+.studio .tabs{margin:var(--s3) 0 0}
+.studio h2{font-size:calc(16px*var(--tx,1));margin:0 0 var(--s3)}
+.studio .hint,.studio .err{font-size:calc(12.6px*var(--tx,1));line-height:1.5;margin:0}
+.studio .hint{color:var(--ink-dim)}
+.studio .err{color:var(--trap)}
+.st-now{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;align-items:center;padding:12px}
+.st-now .seg{grid-column:1/-1;justify-self:start}
+.st-now p{margin:0;font-size:calc(13px*var(--tx,1));line-height:1.5;color:var(--ink-dim)}
+.st-now b{font-weight:600;color:var(--ink)}
+.st-shelf{margin:var(--s5) 0 0}
+.st-plain{margin-top:var(--s5)}
+.studio .tsw{position:relative;cursor:pointer}
+.studio .tsw:has(:checked){background:var(--accent-soft);border-color:var(--accent);color:var(--ink);font-weight:600}
+.studio :is(.tsw,.st-tile):has(:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.studio :is(.tsw,.st-tile) > input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+
+/* ==== a look in miniature: a page at half its size ==== */
+.st-grid{margin:0 -6px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(152px,100%),1fr));gap:var(--s3)}
+.st-card{display:flex;flex-direction:column;gap:7px;width:100%;min-width:0;padding:5px 5px 8px;text-align:left;color:var(--ink-dim);background:none;border:1px solid transparent;
+  border-radius:calc(min(var(--r),14px) + 4px);font:400 calc(12.4px*var(--tx,1))/1.4 var(--body);cursor:pointer}
+.st-card[hidden]{display:none}
+.st-card:disabled{cursor:default}
+.st-card:hover:not(:disabled){border-color:var(--line)}
+.st-card[aria-pressed="true"]{border-color:var(--accent);background:var(--panel);box-shadow:inset 0 0 0 1px var(--accent)}
+.st-note,.st-on{padding:0 4px}
+.st-on{font-weight:600;color:var(--accent)}
+.st-note:empty{display:none}
+.mini{position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;gap:calc(6px*var(--dn,1));height:146px;padding:0 10px 11px;color:var(--ink);background:var(--ground);
+  border:1px solid var(--line);border-radius:min(calc(var(--r)*1.4 + 2px),14px);font:500 7.5px/1.3 var(--body)}
+.mini > .bd,.st-stage > .bd,.st-s > .bd{position:absolute}
+/* closer than on the page: rings this small would say nothing */
+.mini > [data-bd="eyes"] > i{inset:-70% -45% -6%}
+.st-s > [data-bd="eyes"] > i{inset:-190% -90% -12%}
+.mini-top{display:flex;align-items:center;justify-content:space-between;margin:0 -10px;padding:5px 10px;background:color-mix(in srgb,var(--panel) 60%,transparent);border-bottom:1px solid var(--line)}
+.mini-top b{font:600 9px/1 var(--serif)}
+.mini-top i{width:17px;height:2px;background:var(--accent)}
+.mini .mini-h{font-size:calc(16px*var(--tx,1));line-height:1.12;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-bottom:1px;flex:none}
+.mini-p{display:grid;gap:4px}
+.mini-p i,.mini-c i{display:block;height:3px;border-radius:2px;background:var(--ink-dim);opacity:.62}
+.mini-p i + i{width:64%}
+.mini-c{display:flex;align-items:center;gap:5px;padding:calc(7px*var(--dn,1)) 7px;border:1px solid var(--line);border-radius:var(--r)}
+.mini-c i{flex:1}
+.mini-r{display:flex;gap:6px;margin-top:auto}
+/* a miniature follows its own look: the page's text size and larger marks, which are set by name, stop here */
+:root .studio :is(.mini,.st-s) .btn{padding:5px 8px;font-size:7.5px}
+:root .studio :is(.mini,.st-s) .status::before{width:8px;height:8px}
+.st-found{min-width:0}
+.st-own{position:relative;min-width:0}
+.st-own .ib{position:absolute;top:auto;right:6px;bottom:6px}
+.st-own .st-card{min-height:206px;justify-content:flex-start}
+.st-own .st-on{padding-right:46px}
+#st-kept{margin-bottom:var(--s5)}
+#st-kept:focus{outline:none}
+#st-kept .btn-row{margin-top:var(--s3)}
+#st-found:not(:empty){display:flex;flex-direction:column;gap:var(--s3);margin-top:var(--s2)}
+.st-file{position:relative;overflow:hidden}
+.st-file input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0}
+.st-file:has(:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.st-share{display:flex;flex-direction:column;gap:var(--s4)}
+.st-share .btn{align-self:flex-start}
+.st-menu{display:flex;flex-direction:column;gap:2px;padding-inline:12px}
+.studio .st-menu .btn{justify-content:flex-start;font-size:calc(14px*var(--tx,1))}
+.st-menu .st-drop{color:var(--trap)}
+
+/* ==== the editor ==== */
+.st-desk{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s4)}
+.st-side{position:sticky;top:calc(var(--st-top,52px) + 6px);z-index:12}
+.st-stage{position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px 12px;padding:12px;background:var(--ground);
+  border:1px solid var(--edge,var(--line));border-radius:min(calc(var(--r) + 3px),18px);box-shadow:0 12px 22px -16px rgb(0 0 0/.55)}
+.st-stage-a{display:flex;flex-direction:column;gap:8px;min-width:0}
+.st-stage .mini-h{font-size:calc(19px*var(--tx,1));line-height:1.15}
+.st-stage p{margin:0;font-size:calc(13px*var(--tx,1));line-height:1.4}
+.st-stage .row{gap:5px 9px}
+.st-stage .tw{margin:0 0 8px}
+.st-stage .tw :is(th,td){padding:5px 9px}
+.st-stage pre{margin:0;padding:5px 9px}
+.st-stage .btn-row{grid-column:1/-1;gap:7px}
+.st-parts{min-width:0}
+.st-start{margin-bottom:var(--s3)}
+.st-parts .acc > summary{grid-template-columns:auto minmax(0,1fr) auto;align-items:center;min-height:48px;padding-block:8px}
+.st-parts .acc > summary small{text-align:right;overflow-wrap:anywhere}
+.st-parts .acc-b{padding-bottom:var(--s4)}
+.st-parts .acc-b > * + *{margin-top:var(--s3)}
+.st-parts .acc-b > .set-l{display:block}
+.st-parts [data-for] > * + *{margin-top:var(--s3)}
+.st-parts [data-for][hidden]{display:none}
+.st-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px}
+.st-row .set-l{flex:1 1 15em;min-width:0}
+.st-row > .input{flex:1 1 13em}
+label.st-row{min-height:44px;flex-wrap:nowrap;cursor:pointer}
+.studio .set-l b{display:block;font:500 calc(13.5px*var(--tx,1))/1.35 var(--body);color:var(--ink)}
+.studio .set-l small{display:block;font-size:calc(12.4px*var(--tx,1));line-height:1.5;color:var(--ink-dim)}
+.st-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(96px,100%),1fr));gap:8px}
+.st-tile{position:relative;display:flex;flex-direction:column;gap:7px;min-width:0;padding:6px 6px 8px;border:1px solid var(--line);border-radius:min(var(--r),14px);cursor:pointer;
+  font:500 calc(12.2px*var(--tx,1))/1.25 var(--body);color:var(--ink-dim);text-align:center}
+.st-tile:has(:checked){border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);color:var(--ink);font-weight:600}
+.st-s{position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:center;justify-content:center;gap:5px;height:58px;background:var(--ground);border-radius:min(calc(var(--r)*.6),8px)}
+:root .studio .st-s .btn{padding:6px 7px}
+.st-s .mini-h{font-size:24px}
+.st-s-panel{background:linear-gradient(120deg,var(--accent-soft),transparent 70%),var(--ground)}
+.st-s-panel .mini-c{width:70%;padding:11px 9px}
+.st-slider{display:grid;grid-template-columns:1fr auto;align-items:baseline;font:500 calc(13.5px*var(--tx,1))/1.35 var(--body);color:var(--ink)}
+.st-slider output{font:500 calc(12.4px*var(--tx,1))/1 var(--mono);color:var(--ink-dim)}
+.st-slider input{grid-column:1/-1;width:100%;height:44px;margin:0;cursor:pointer}
+.st-colours{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:6px var(--s4)}
+.st-colour{display:grid;grid-template-columns:44px minmax(0,1fr) 7.6em 44px;gap:10px;align-items:center;font:500 calc(13.5px*var(--tx,1))/1.3 var(--body);color:var(--ink)}
+.st-colour[hidden]{display:none}
+.studio input[type="color"]{appearance:none;width:44px;height:44px;padding:0;background:none;border:1px solid var(--edge,var(--line));border-radius:min(var(--r),14px);cursor:pointer;overflow:hidden}
+.studio input[type="color"]::-webkit-color-swatch-wrapper{padding:0}
+.studio input[type="color"]::-webkit-color-swatch{border:0}
+.studio input[type="color"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.st-colour .ib:disabled{visibility:hidden}
+.st-seed{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.st-reads{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:4px var(--s4);font-size:calc(13px*var(--tx,1))}
+.st-reads li{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:9px;align-items:center;color:var(--ink)}
+.st-reads small{color:var(--ink-dim);font-size:inherit}
+.st-reads [data-ok="false"] :is(.icon,small){color:var(--trap)}
+.st-reads .icon{color:var(--cost)}
+.st-bar{position:sticky;bottom:0;z-index:20;display:flex;align-items:center;gap:8px;margin:var(--s4) -8px 0;padding:9px 12px calc(9px + env(safe-area-inset-bottom));background:var(--panel);
+  border:1px solid var(--edge,var(--line));border-radius:min(var(--r),16px) min(var(--r),16px) 0 0;box-shadow:0 -10px 24px -18px rgb(0 0 0/.5)}
+.st-bar b{margin-right:auto;font:500 calc(13px*var(--tx,1))/1.3 var(--body);color:var(--ink)}
+body:has(.st-bar:not([hidden])) :is(.toasts,.to-top){bottom:calc(76px + env(safe-area-inset-bottom))}
+
+/* a finger needs 44 px, and Safari zooms into a field with smaller type than 16 px */
+@media (pointer:coarse),(max-width:620px){
+  .studio :is(.btn,.tsw,.seg > label > span,[role="tab"],.input):not(.st-stage *,.mini *,.st-s *){min-height:44px}
+  .studio .seg > label > span{display:grid;place-items:center;min-width:44px;padding-inline:12px}
+  .studio .ib:not(.st-stage *){width:44px;height:44px}
+  .studio .input{font-size:16px}
+  .studio textarea.input{font-size:16px}
+  .st-share textarea.input{line-height:1.35}
+}
+/* the preview stays in sight while there is room under it, and what gets the focus stays clear of it and of the bar */
+:root:has(#st-adjust:not([hidden])){scroll-padding-block:310px 96px}
+@media (max-height:560px){.st-side{position:static}:root:has(#st-adjust:not([hidden])){scroll-padding-top:70px}}
+@media (max-width:620px){
+  .st-now .seg{justify-self:stretch;display:flex}
+  .st-now .seg > label{flex:1 1 auto}
+}
+@media (min-width:1000px){
+  .st-desk{grid-template-columns:minmax(0,1fr) minmax(0,400px);gap:var(--s5)}
+  .st-side{grid-column:2;grid-row:1;align-self:start}
+  :root:has(#st-adjust:not([hidden])){scroll-padding-top:70px}
+}
