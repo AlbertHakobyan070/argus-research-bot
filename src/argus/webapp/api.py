@@ -34,7 +34,7 @@ from aiohttp import web
 from pydantic import ValidationError
 from telegram.error import TelegramError
 
-from .. import __version__, updates
+from .. import __version__, run_defaults, updates
 from .. import report_formats as formats
 from ..engines import fetchers, registry
 from ..engines.registry import EngineConfigError
@@ -623,9 +623,11 @@ async def delete_format(request: web.Request) -> web.Response:
 
 
 async def presets(request: web.Request) -> web.Response:
-    exa = registry.current_config().pricing.exa
+    exa, lib = registry.current_config().pricing.exa, _deps(request).library
+    defaults, lost = await run_defaults.load(lib)
     return _ok({"presets": PRESETS, "default_depth": {n: RunConfig.default_depth(n) for n in VALID_LENGTHS},
-                "formats": formats.listed(await formats.kept(_deps(request).library)),
+                "formats": formats.listed(await formats.kept(lib)),
+                "defaults": dataclasses.asdict(defaults), "defaults_lost": lost,        # what the form starts with
                 "exa_prices": exa.model_dump(mode="json") if exa is not None else None})
 
 

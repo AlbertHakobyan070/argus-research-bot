@@ -25,7 +25,7 @@ from telegram import MenuButtonWebApp, WebAppInfo
 from telegram.error import TelegramError
 
 from ..config import get_settings
-from . import api, looks_api, media_api, tunnel
+from . import api, looks_api, media_api, recipes_api, tunnel
 
 logger = logging.getLogger("argus.webapp")
 
@@ -65,6 +65,7 @@ def build_app(deps: api.Deps, *, static_dir: Path = STATIC_DIR) -> web.Applicati
     api.setup(app)
     media_api.setup(app)
     looks_api.setup(app)
+    recipes_api.setup(app)
     return app
 
 
