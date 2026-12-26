@@ -61,6 +61,12 @@ def test_an_empty_list_says_what_that_means(gate, said):
     assert said in html and "checkbox" not in html
 
 
+def test_with_nothing_found_what_the_reader_added_is_still_read():
+    used, refused = _html("m.listHtml(v, false)", *(_view(added=[_entry(1, state=state, why="", moves=[])])
+                                                     for state in ("checking", "refused")))
+    assert "Only what you added is read" in used and "Approving would read nothing" in refused
+
+
 def test_what_the_reader_added_shows_its_state_the_reason_and_the_moves():
     added = [_entry(1, own=True, ref="https://a1.example/x", state="checking", why="", moves=["remove"], fit=None, trust=None),
              _entry(2, own=True, ref="asset:4", url="", domain="", state="refused", why="It is <i>not</i> about the question.",
@@ -106,7 +112,7 @@ def _files(*files) -> dict:
 
 
 def test_a_note_is_read_as_the_chat_reads_it():
-    text = "Größe: 5 µm\r\nпример — 例\n"
+    text = "Größe: 5 µm\r\nпример — 例\n" * 20
     data = [text.encode(), b"\xef\xbb\xbf" + text.encode(), b"\xff\xfe" + text.encode("utf-16-le"), b"\xfe\xff" + text.encode("utf-16-be")]
     got = _files(*((f"note {i}.MD", d) for i, d in enumerate(data)))
     assert got["why"] == [] and [i["name"] for i in got["items"]] == [f"note {i}.MD" for i in range(4)]

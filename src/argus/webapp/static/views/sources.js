@@ -83,8 +83,8 @@ export async function notesOf(files) {
   let room = ROOM;
   const read = async (file) => {
     if (!NOTE.test(file.name)) return { item: { name: file.name, text: "" } };
+    if (file.size > room) return { why: "it is too much at once. A note may have at most 1 MB: add it on its own, or only the part that matters." };
     room -= file.size;
-    if (room < 0) return { why: "it is too much at once. A note may have at most 1 MB: add it on its own, or only the part that matters." };
     try {
       return { item: { name: file.name, text: decode(new Uint8Array(await file.arrayBuffer())) } };
     } catch (e) {
@@ -215,6 +215,7 @@ async function save(s, src) {
     if (!(e instanceof ApiError)) throw e;
     said.textContent = "Not saved";
     if (!here(s, src)) { toast(e.message, "trap", "Sources not saved"); return false; }
+    $("details", src.slot)?.setAttribute("open", "");
     showProblem(at(src, "notice"), e);
     if (e.code === "refused") await load(s, src);       // the list or the run is another one now
     return false;
