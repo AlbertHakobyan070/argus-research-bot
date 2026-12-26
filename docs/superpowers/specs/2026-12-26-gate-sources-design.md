@@ -130,4 +130,5 @@ the report step it may read the list. It gives links or texts, never a library i
 | `POST /api/runs/{id}/sources/{source}` | one move of one source |
 | `POST /api/runs/{id}/report` with `apply` | the console only |
 
-Every change answers with the list as it is then. No answer holds a path of the machine Argus runs on.
+Every change answers with the list as it is then. None of these answers holds a path of the machine Argus runs on. The
+run's `evidence.json` does: it names a note by its file, as it always did for a file of the library.
