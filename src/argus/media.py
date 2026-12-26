@@ -292,7 +292,7 @@ _ERROR_HINTS: list[tuple[str, str]] = [
 def explain_error(stderr: str) -> str:
     """Append an actionable hint to a raw downloader error, when we
     recognise it. The original stderr is always preserved."""
-    low = (stderr or "").lower()
+    low = (stderr or "").lower().replace("\u2019", "'")          # YouTube writes "you’re"
     for needle, hint in _ERROR_HINTS:
         if needle in low:
             return f"{stderr.strip()}\n\n💡 {hint}"
@@ -790,8 +790,10 @@ async def probe_url(url: str, *, timeout_s: int = 90) -> dict[str, Any]:
     try:
         info = json.loads(out.decode("utf-8", "replace"))
     except ValueError:
+        info = None
+    if not isinstance(info, dict):              # nothing, or the ``null`` it writes when a site refuses
         stderr = err.decode("utf-8", "replace").strip()
-        raise RuntimeError(explain_error(stderr or f"yt-dlp exited {proc.returncode} without metadata")[-800:]) from None
+        raise RuntimeError(explain_error(stderr or f"yt-dlp exited {proc.returncode} without metadata")[-800:])
     fmts = info.get("formats") or []
     vids = [f for f in fmts if f.get("vcodec") not in (None, "none") and f.get("width") and f.get("height")]
     heights = sorted({min(f["width"], f["height"]) for f in vids})

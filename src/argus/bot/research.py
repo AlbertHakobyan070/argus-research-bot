@@ -14,6 +14,7 @@ from telegram.constants import ParseMode
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 from .. import report_formats as formats
+from .. import run_defaults
 from ..config import get_settings
 from ..graph import choice as source_choice
 from ..graph.anchors import SOURCE as ANCHOR_SOURCE
@@ -77,8 +78,8 @@ async def research_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         )
         return
     # ``/research /free /length <m> /format <f> <topic>``: each optional, once, in any
-    # order, before the topic. An empty /length is ignored (DEFAULT_LENGTH); no web
-    # flag is Exa, the default.
+    # order, before the topic. An empty /length is ignored; what is not said comes
+    # from the user's defaults.
     args, web, length, choice = list(ctx.args), None, "", None
     while args:
         if web is None and _parse_web(args)[0]:
@@ -100,10 +101,8 @@ async def research_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         )
         return
     chat_id = update.effective_chat.id
-    await _relay(ctx, chat_id, await runs.start_run(chat_id=chat_id, user_id=update.effective_user.id,
-                                                    topic=topic, length=length or DEFAULT_LENGTH,
-                                                    web=web or "exa",
-                                                    overrides=choice.overrides() if choice else {}))
+    options = await run_defaults.start_options(_get_library(ctx), length=length, web=web, choice=choice)
+    await _relay(ctx, chat_id, await runs.start_run(chat_id=chat_id, user_id=update.effective_user.id, topic=topic, **options))
 
 
 _USAGE = ("Keep one of your own:\n/formats save <name> <format> by <criterion>, <criterion> sections <title>; <title>\n"

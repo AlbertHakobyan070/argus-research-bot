@@ -52,6 +52,9 @@ export const get = {
   engines: () => api("/api/engines"),
   models: (provider) => api(`/api/engines/providers/${enc(provider)}/models`),
   presets: () => api("/api/config/presets"),
+  recipes: () => api("/api/recipes"),
+  recipe: (choice) => api(`/api/recipes/config?${new URLSearchParams(Object.entries(choice).filter(([, v]) => v))}`),
+  runConfig: (id) => api(`/api/runs/${enc(id)}/config`),
 };
 export const post = {
   start: (body) => api("/api/runs", { method: "POST", body }),
@@ -69,6 +72,8 @@ export const sources = {
 };
 export const putEngines = (body) => api("/api/engines", { method: "PUT", body });
 export const continueRun = (id) => api(`/api/runs/${enc(id)}/continue`, { method: "POST" });
+/** What a new run starts with, in place of what was kept; {}: Argus's own. */
+export const saveDefaults = (body) => api("/api/settings/runs", { method: "PUT", body });
 export const saveAppearance = (body) => api("/api/appearance", { method: "PUT", body });
 /** The report formats of the user's own (both answer with the whole list, as presets().formats). */
 export const ownFormats = {

@@ -419,6 +419,7 @@ async def entry_env(monkeypatch, tmp_path):
                                               "topic": "t", "length": "short"})
     lib.set_run_status = AsyncMock()
     lib.pending_sources = AsyncMock(return_value=[])
+    lib.get_json = AsyncMock(return_value={})        # nothing set for new runs
     bot_common._inflight.clear()
     yield lib
     await settle_runs()

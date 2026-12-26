@@ -9,7 +9,7 @@ import re
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from argus.webapp import api, server
+from argus.webapp import looks, server
 from webapp_fakes import FakeRuns, auth, make_app
 
 STATIC = server.STATIC_DIR
@@ -43,4 +43,4 @@ async def test_the_api_accepts_imported_themes_by_mode(client):
     saved = (await r.json())["appearance"]
     assert r.status == 200 and (saved["light"], saved["dark"]) == (light, dark)
     assert (await client.put("/api/appearance", json={"light": dark}, headers=auth())).status == 400
-    assert light in api.LIGHT_THEMES and dark in api.DARK_THEMES
+    assert light in looks.LIGHT_THEMES and dark in looks.DARK_THEMES

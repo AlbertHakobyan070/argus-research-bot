@@ -10,6 +10,16 @@ const tgAtLeast = (v) => Boolean(tg()?.isVersionAtLeast?.(v));
 export const LENGTHS = { tldr: "TL;DR", short: "Short", medium: "Medium", long: "Long", lecture: "Lecture" };
 export const RECENCY = { "": "Auto (the brief decides)", d: "Past day", w: "Past week", m: "Past month", y: "Past year", any: "Any date" };
 
+/** A segmented choice of one: `options` are [value, label] pairs. */
+export const radios = (name, label, options, picked) => `<div class="seg seg-s" role="radiogroup" aria-label="${esc(label)}">${options.map(([v, text]) =>
+  `<label><input type="radio" name="${esc(name)}" value="${esc(v)}"${v === picked ? " checked" : ""}><span>${esc(text)}</span></label>`).join("")}</div>`;
+export const WEBS = [["exa", "Exa"], ["free", "Free web"]];
+/** The options of a depth select; the first is Auto. */
+export const depthOptions = (depths, picked) => ['<option value="">Auto</option>', ...depths.map((d) =>
+  `<option value="${esc(d)}"${d === picked ? " selected" : ""}>${esc(d)}</option>`)].join("");
+export const recencyOptions = (picked) => Object.entries(RECENCY).map(([v, label]) =>
+  `<option value="${v}"${v === picked && v ? " selected" : ""}>${esc(label)}</option>`).join("");
+
 const isBase = (f) => f.name === "auto" || f.name === "plain";
 const FORMAT_GROUPS = [["", (f) => !f.own && isBase(f)], ["With a table or lists", (f) => !f.own && !isBase(f) && f.block],
   ["Prose with sections", (f) => !f.own && !isBase(f) && !f.block], ["Yours", (f) => f.own]];
@@ -70,6 +80,7 @@ const PROBLEMS = {
   already_running: ["Already running", "This run is being driven right now"],
   refused: ["Refused", "The bot refused this action"],
   not_found: ["Not found", "Nothing here"],
+  taken: ["Name in use", "You have a look of this name"],
   engine_config: ["Engines", "The engines configuration refused this"],
   bad_request: ["Request", "The console sent something the server refused"],
   send_failed: ["Send to chat", "Sending to the chat failed"],

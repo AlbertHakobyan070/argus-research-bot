@@ -37,16 +37,15 @@ from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes
 
-from .. import llm
+from .. import llm, run_defaults
 from ..config import get_settings
 from ..engines import fetchers, registry
 from ..formulas import autoformat
 from ..graph import anchors
 from ..graph.run_config import FREE_FETCH_CHAIN, FetchConfig
-from ..graph.state import DEFAULT_LENGTH
 from ..media import detect_platform, extract_urls
 from . import rich, runs, tgx
-from .common import _allowed, _safe_send, _send_md_doc
+from .common import _allowed, _get_library, _safe_send, _send_md_doc
 
 logger = logging.getLogger("argus.bot")
 
@@ -257,7 +256,7 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE, action
         ctx.application.create_task(read_request(bot, chat_id, request, browser=action == "brw"), update=update)
     elif action == "res":
         out = await runs.start_run(chat_id=chat_id, user_id=update.effective_user.id, topic=request,
-                                   length=DEFAULT_LENGTH)
+                                   **await run_defaults.start_options(_get_library(ctx)))
         if out.text:
             await _safe_send(bot, chat_id, out.text)
     else:

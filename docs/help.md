@@ -78,6 +78,8 @@ live progress card (stage, counts, last event) follows the run while it works.
    - **❌ Cancel** — drop the report.
 
 Pre-pin the length without the keyboard: `/research /length long <topic>`.
+What a run starts with when you say nothing is yours to set: **Settings → New
+runs** in the console.
 
 **Your choice of sources.** At both gates a run shows its sources: in the chat
 under **📚 Sources**, in the console on the run's page.
@@ -229,13 +231,42 @@ the runs list, a run's live progress, its plan gate (with the same knobs as
 the chat card), its sources at both gates (untick them, add your own), the
 report with **tap-to-verify** citations (tap `[n]` to see the source and its
 quotes) and **Send to chat**, a new-research form, and
-the engines settings. **Appearance** picks a light and a dark theme and
-whether to follow Telegram's light/dark or always use one, and a **Style**:
-Classic (crisp and still) or Cozy (rounder and softer, with small
-animations); any style goes with any theme. On a phone, swipe sideways on
+the engines settings. On a phone, swipe sideways on
 the page to move to the next or previous tab — the Media tabs, or the
 console's sections on a page without tabs. A session that
 is too old shows "Session expired — reopen from the menu button".
+
+**Recipes** shows what a run can give you and which settings make it: the
+report templates (your own included), the lengths, the depths, and the reports
+you already have.
+- **Search** by any word: a name, a section, a criterion, a topic. A setting is
+  found by its name or by what it does.
+- **Open one** to see a sample, the parts of the report in their order, and every
+  setting behind it for the length, depth and web mode you pick. What differs
+  from the usual stands first.
+- **Use it** opens New research filled in. Nothing starts until you press Start.
+- A run's own page has the same list under **Configuration**; **Use these
+  settings** takes them over for a new question. (A run from before Argus kept
+  them says so.)
+
+**Settings** holds what is set once:
+- **Look** — see below.
+- **New runs** — the length, depth, format, web mode and recency a run starts
+  with, in the chat and in the form. What a command or the form says wins. `/ask`
+  and the runs other programs start do not follow it. **Reset** brings back
+  Argus's own.
+- **Media** — the same as Media → Settings.
+- **Backend** — the packages that break when sites change, with **Update**.
+
+**Look** changes how the console looks. **Looks** has ready-made ones to tap;
+**Adjust** changes the colours, background, buttons, panels, text size and
+motion of the one you wear, and warns when something would be hard to read;
+**Mine** keeps your own, which you can rename, copy as text, send to the chat as
+a file, or bring in from either. A light and a dark look can follow Telegram's
+switch, and every change can be undone. **Colours only** has the plain themes
+and the two styles, Classic (crisp and still) and Cozy (rounder, with small
+animations). Backgrounds that move stop when nobody looks, and stay still when
+your device asks for less motion.
 
 The console is optional: if it is down, research and media in chat keep
 working, and `/status` says why. With the default quick tunnel the console's

@@ -176,8 +176,22 @@ Each run carries a `RunConfig` (`graph/run_config.py`): length, depth preset
 (`quick` / `standard` / `deep` / `exhaustive`), recency, the research /
 search / fetch / compose / panel knobs, and the engines snapshot. The
 presets are the table in `PRESETS`; the console accepts dotted overrides.
+What a run starts with when nothing else is said comes from `run_defaults.py`
+(a library setting; the chat and the console's form read it, the API does not).
+The console's Recipes pages (`webapp/recipes.py`) are worked out from
+`RunConfig.from_preset` and the formats' own templates, so they show what a run
+would do; a setting without its line of explanation fails a test.
 Pre-v4 checkpoints resume with their length's legacy preset, recorded in the
 run's errors and notes.
+
+## The console's look
+
+A look is a small checked record: a theme, up to five colours, a background, and
+choices such as the kind of buttons, always from fixed lists or ranges
+(`webapp/looks.py`, with the ready-made ones in `static/looks/looks.json`). An
+import can therefore carry no styles and no addresses. `static/look.js` turns the
+record into variables on the page, and moves a colour just far enough that text
+stays readable on it. Without a look the pages are as they were.
 
 ## Project layout
 
