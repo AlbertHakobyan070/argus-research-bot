@@ -4,6 +4,7 @@ import { ApiError, get } from "./api.js";
 import { takeLaunchParams } from "./auth.js";
 import { $, $$, backButton, clearMainButton, esc, problemHtml, tg } from "./views/common.js";
 import * as engines from "./views/engines.js";
+import * as look from "./views/look.js";
 import * as media from "./views/media.js";
 import * as mediaItem from "./views/media_item.js";
 import * as newRun from "./views/new.js";
@@ -21,6 +22,7 @@ const ROUTES = [
   [/^\/media(?:\/(library|get|review|repos|jobs|settings))?$/, media, "media"],
   [/^\/media\/item\/(\d+)$/, mediaItem, "media"],
   [/^\/settings$/, settings, "settings"],
+  [/^\/look$/, look, "settings"],
 ];
 const view = $("#view");
 let cleanup = null;

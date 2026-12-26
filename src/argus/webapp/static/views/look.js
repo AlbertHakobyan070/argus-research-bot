@@ -1,5 +1,5 @@
-// Settings → Look: the style (classic or cozy), follow Telegram's light/dark or pin one, and which light and which
-// dark theme (the kit's themes). Saved on the bot (PUT /api/appearance); ../look.js puts it on the page.
+// #/look (opened from Settings): the style (classic or cozy), follow Telegram's light/dark or pin one, and which
+// light and which dark theme (the kit's themes). Saved on the bot (PUT /api/appearance); ../look.js puts it on the page.
 import { get, saveAppearance } from "../api.js";
 import { applyLook } from "../look.js";
 import { $, $$, act, esc } from "./common.js";
@@ -19,14 +19,18 @@ const noetrix = fetch("/static/themes-noetrix.json").then((r) => {
   for (const t of list) (t.mode === "light" ? LIGHT : DARK).push([t.id, t.name, "Noetrix"]);
 });
 
-/** Fill ``el`` (a .set-sec section) with the look's controls. */
-export async function renderLook(el) {
+export async function render(root, _params, ctx) {
+  ctx.crumbs([["#/settings", "Settings"], ["", "Look"]]);
   await noetrix;
   let { appearance: a } = await get.me();
   const swatches = (key, label, themes) => `<div class="set-row stack"><span class="set-l"><b>${esc(label)}</b>
       <small id="${key}-name"></small></span>
       <div class="themes" role="radiogroup" aria-label="${esc(label)}">${themes.map(([id, name]) => `<button class="tsw" type="button" role="radio" data-key="${key}" data-theme-id="${id}" aria-label="${esc(name)}" data-tip="${esc(name)}"><i></i><span>${esc(name)}</span></button>`).join("")}</div></div>`;
-  el.innerHTML = `<div class="set-intro"><h2>Look</h2><p>The style sets shapes and motion, the themes set the colours; any style goes with any theme.
+  root.innerHTML = `<div class="page-head"><div><span class="kicker">Settings</span><h1>Look</h1>
+      <p>The look is saved on the bot, so every device you open the console from looks the same.</p></div></div>
+    <section class="sec set-sec" data-kicker="Look" id="look"></section>`;
+  const el = $("#look", root);
+  el.innerHTML = `<div class="set-intro"><h2>Style and colours</h2><p>The style sets shapes and motion, the themes set the colours; any style goes with any theme.
     Follow Telegram switches between your light and dark theme with the app; or pin one.</p>
     <div class="sec-notice" hidden></div></div>
   <div class="set-panel">

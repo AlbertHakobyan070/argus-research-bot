@@ -1,21 +1,22 @@
-// #/settings — the look (look.js) and the backend: the site-dependent packages (updates.py), their versions and an
-// Update button each.
+// #/settings — the way to the look (#/look) and the backend: the site-dependent packages (updates.py), their versions
+// and an Update button each.
 import { updates } from "../api.js";
 import { $, $$, act, esc, toast } from "./common.js";
-import { renderLook } from "./look.js";
 
 export async function render(el, _params, ctx) {
   ctx.crumbs([["", "Settings"]]);
-  el.innerHTML = `<div class="page-head"><div><span class="kicker">Settings</span><h1>Look and backend</h1>
-      <p>The look is saved on the bot, so every device you open the console from looks the same.</p></div></div>
-    <section class="sec set-sec" data-kicker="Look" id="look"></section>
+  el.innerHTML = `<div class="page-head"><div><span class="kicker">Settings</span><h1>Look and backend</h1></div></div>
+    <section class="sec set-sec" data-kicker="Look">
+      <div class="set-intro"><h2>Look</h2><p>Saved on the bot, so every device you open the console from looks the same.</p></div>
+      <div class="set-panel"><div class="set-row"><span class="set-l"><b>Themes and style</b><small>Colours, shapes and motion, light and dark.</small></span>
+        <a class="btn btn-s" href="#/look">Open</a></div></div>
+    </section>
     <section class="sec set-sec" data-kicker="Backend">
       <div class="set-intro"><h2>Backend</h2><p>The packages that break when sites change. Update installs the latest release into the bot's own environment.</p>
         <div class="sec-notice" id="upd-notice" hidden></div></div>
       <div class="set-panel" id="upd"><p class="meta">Checking versions…</p></div>
     </section>`;
-  await renderLook($("#look", el));
-  backend(el);
+  await backend(el);
 }
 
 function componentRow(c) {
