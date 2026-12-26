@@ -38,7 +38,7 @@ export async function render(root) {
   const side = (look) => theme[look.theme].mode;
   const now = () => (darkNow() ? "dark" : "light");
   const isOn = (look) => same(look, a.looks?.[side(look)]);
-  const called = (look) => (!look.name ? "a look without a name" : [...all.ready.map((r) => r.look), ...mine].some((l) => same(l, look)) ? look.name : `${look.name}, changed`);
+  const called = (look) => (!look.name ? "a look without a name" : [...all.ready.map((r) => r.look), ...mine].some((l) => same(l, look)) ? look.name : `${look.name}, not saved`);
 
   root.innerHTML = `<div class="page-head"><div><span class="kicker">Settings</span><h1>Look</h1>
       <p>Kept on the bot, so every device looks the same.</p></div></div>
@@ -264,8 +264,14 @@ export async function render(root) {
     const [file] = e.target.files;
     if (!file) return;
     if (file.size > MAX_FILE) { refused([`${file.name} is too big for an export of looks`]); return; }
-    text.value = await file.text();
-    e.target.value = "";                               // the same file can be picked again
+    try {
+      text.value = await file.text();
+    } catch {                                          // moved since, or still in the cloud
+      refused([`${file.name} could not be read`]);
+      return;
+    } finally {
+      e.target.value = "";                             // the same file can be picked again
+    }
     bring("both", false);
   });
   own.addEventListener("click", (e) => {

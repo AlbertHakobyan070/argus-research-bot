@@ -22,8 +22,8 @@ const MOODS = [
 export function surprise(plain, random = Math.random) {
   const pick = (list) => list[Math.floor(random() * list.length)];
   const dark = random() < 0.5;
-  const turn = random() * 320;
-  const hue = turn < 270 ? turn : turn + 40;           // every hue but violet, which every generated page has
+  const turn = random() * 290;
+  const hue = turn < 270 ? turn : turn + 70;           // every hue but violet and neon pink, which every generated page has
   const chroma = 0.08 + random() * 0.1;
   const accent = fromLch([dark ? 0.8 : 0.48, chroma, hue]);
   const palette = fromSeed(accent, dark);

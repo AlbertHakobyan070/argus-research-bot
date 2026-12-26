@@ -50,7 +50,7 @@
 .st-found{min-width:0}
 .st-own{position:relative;min-width:0}
 .st-own .ib{position:absolute;top:auto;right:6px;bottom:6px}
-.st-own .st-card{min-height:190px;justify-content:flex-start}
+.st-own .st-card{min-height:206px;justify-content:flex-start}
 .st-own .st-on{padding-right:46px}
 #st-kept{margin-bottom:var(--s5)}
 #st-kept:focus{outline:none}
