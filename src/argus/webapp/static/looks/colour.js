@@ -109,7 +109,9 @@ export function dress(look, theme) {
   t.edge = firm(t.line, on, 3.1);                      // the outline of a field, a switch, an outlined button
 
   const accent = own.accent || theme.accent;
-  t.accent = settle(accent, [...on, mix(t.ground, accent, 0.12), mix(t.panel, accent, 0.12)], 4.52);
+  const tinted = (c) => [...on, mix(t.ground, c, 0.12), mix(t.panel, c, 0.12)];
+  t.accent = settle(accent, tinted(accent), 4.52);
+  t.accent = settle(t.accent, tinted(t.accent), 4.52);  // pulled far, it leaves another tint under itself
   if (t.accent !== theme.accent) {
     Object.assign(t, { "accent-soft": clear(t.accent, 0.11), "accent-line": clear(t.accent, 0.42), sel: clear(t.accent, 0.18), mark: clear(t.accent, 0.3) });
   }
@@ -158,8 +160,8 @@ export function repair(look, theme) {
   if (own.ground) own.ground = firm(own.ground, [end], 11);
   if (own.panel && isLight(own.panel) === side) own.panel = firm(own.panel, [end], 11); else delete own.panel;
   if (own.ink) {
-    const t = dress({ ...look, colors: own }, theme);
-    own.ink = firm(own.ink, [t.ground, t.panel, t["panel-2"]], 8);
+    const t = dress({ ...look, colors: { ...own, ink: end } }, theme);   // the text tints the inset panel: this is the most
+    own.ink = firm(own.ink, [t.ground, t.panel, t["panel-2"]], 7.1);
   }
   return { ...look, colors: own };
 }
