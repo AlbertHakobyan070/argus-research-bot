@@ -17,6 +17,7 @@ from ..graph import choice
 from ..graph.research import _is_pinned, _source_key
 from ..library import Library
 from ..media import extract_urls
+from ..webapp import server as webapp_server
 from . import runs
 from .common import (
     HELP_TEXT, MEDIA_HELP, _HELP_MD_PATH, _STATUS_GLYPHS, _allowed, _bot_data_get,
@@ -389,6 +390,7 @@ async def help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Unauthorized.")
         return
     if s.media_only:
+        await webapp_server.menu_button(ctx.application)
         await _safe_send(ctx.application.bot, update.effective_chat.id, MEDIA_HELP, parse_mode=ParseMode.MARKDOWN)
         return
     full = bool(ctx.args) and ctx.args[0].lower() in ("full", "guide", "all")
