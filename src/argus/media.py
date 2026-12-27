@@ -259,9 +259,9 @@ _ERROR_HINTS: list[tuple[str, str]] = [
      "Age-restricted video — set ARGUS_YTDLP_COOKIES_BROWSER=chrome "
      "(or firefox/edge/safari) so yt-dlp can use your login."),
     ("sign in to confirm you're not a bot",
-     "The platform is rate-limiting this IP. Set "
-     "ARGUS_YTDLP_COOKIES_BROWSER=chrome (or firefox/edge/safari), or "
-     "retry in a few minutes."),
+     "The site does not trust this machine's address, as it often does "
+     "with servers. A helper on a home connection can fetch the link "
+     "(ARGUS_HELPERS, see docs/help.md), or retry later."),
     ("login required", "Login-walled post — set "
                        "ARGUS_YTDLP_COOKIES_BROWSER=chrome (or firefox/"
                        "edge/safari)."),
@@ -312,6 +312,7 @@ class MediaResult(BaseModel):
     duration_s: float | None = None
     error: str | None = None
     elapsed_s: float = 0.0
+    by: str = ""             # tool@place, from places.download_media
 
 
 # mp3 quality: "320" is mp3's ceiling (CBR), "v0" the best VBR (~245 kbit/s).

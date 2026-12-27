@@ -22,11 +22,11 @@ from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandl
 from .. import media_service as ms, swiss_sync
 from ..config import get_settings
 from ..media import (
-    detect_platform, download_media, extract_urls, probe_url, quality_format,
-    reddit_search, resolve_ffmpeg,
+    detect_platform, extract_urls, quality_format, reddit_search, resolve_ffmpeg,
 )
 from ..engines.registry import EngineConfigError
 from ..engines.transcribers import asr_label
+from ..places import download_media, probe_url, youtube_video_transcript
 from ..transcribe import engines_config, transcribe_url
 from . import cards, repos, sources_card, tgx
 from .common import (
@@ -621,7 +621,7 @@ async def _fetch_one_media(app, chat_id: int, url: str, *, card: cards.Card | No
     if lib is not None:
         meta: dict[str, Any] = ({"via": "telegram", "format": "mp3", "mp3_quality": audio} if audio
                                 else {"quality": quality})
-        meta["info_json"] = r.info_json_path
+        meta.update(info_json=r.info_json_path, by=r.by)
         if r.thumb_path:
             meta["thumb"] = r.thumb_path
         try:
@@ -657,7 +657,7 @@ async def _fetch_one_media(app, chat_id: int, url: str, *, card: cards.Card | No
         return
 
     if r.size_bytes > _TG_UPLOAD_CAP_BYTES and asset is not None and _public(app):
-        # Too big for a bot upload: a private link from this PC instead of a dead end.
+        # Too big for a bot upload: a private link from this machine instead of a dead end.
         try:
             await ms.send_to_chat(bot, chat_id, asset, bot_token=s.telegram_bot_token, public_url=_public(app),
                                   hours=(await ms.load_settings(lib))["link_hours"])
@@ -1140,8 +1140,6 @@ async def transcript_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         )
 
     await ctx.application.bot.send_chat_action(chat_id, ChatAction.TYPING)
-
-    from ..tools import youtube_video_transcript
 
     delivered = 0
     for idx, v in picked:

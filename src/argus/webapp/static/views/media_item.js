@@ -36,7 +36,7 @@ function draw(st, { item: it, parts, text, present, facets, bookmarked }, settin
           <button class="btn btn-a btn-s" type="submit"><i data-icon="check"></i>Save</button>
           <button class="btn btn-s" type="button" id="rename-cancel">Cancel</button>
           <p class="hint">Downloads and files sent to the chat take this name${it.derived_from || it.media_asset_id ? "" : "; so do the item's parts"}. The vault file keeps <code>${esc(it.vault_name)}</code>.</p></form>
-        <p class="meta">${esc([facts(it), it.quality && `quality ${it.quality}`, it.backend, it.language, `saved ${when(it.created_at)}`].filter(Boolean).join(" · "))}</p>
+        <p class="meta">${esc([facts(it), it.quality && `quality ${it.quality}`, it.by && it.by.replace("@", " at ").replace(/ at here$/, " at the bot's machine"), it.backend, it.language, `saved ${when(it.created_at)}`].filter(Boolean).join(" · "))}</p>
         ${it.tags.length || it.group ? `<p class="chips media-item-tags">${it.group ? `<span class="tag">${esc(it.group)}</span>` : ""}${tagChips(it.tags)}</p>` : ""}</div>
       <div class="btn-row"><button class="btn btn-s" type="button" id="rename"><i data-icon="file-text"></i>Rename</button>
         ${it.source_url ? '<button class="btn btn-s" type="button" id="source"><i data-icon="external-link"></i>Source</button>' : ""}</div>

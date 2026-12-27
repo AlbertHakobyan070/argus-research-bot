@@ -34,7 +34,8 @@ from .engines import registry
 from .engines.registry import EngineConfigError
 from .engines.schema import EnginesConfig
 from .engines.transcribers import TranscribeError, asr_engine
-from .media import detect_platform, download_media
+from .media import detect_platform
+from .places import download_media, youtube_video_transcript
 
 logger = logging.getLogger("argus.transcribe")
 
@@ -93,7 +94,6 @@ async def transcribe_url(
     failed: list[tuple[str, str]] = []          # (step label, why) of the steps that failed
     for step in (cfg.transcriber.youtube if platform == "youtube" else ["asr"]):
         if step == "captions":
-            from .tools import youtube_video_transcript
             r = await asyncio.to_thread(
                 youtube_video_transcript, url, timeout=90, out_dir=out_dir)
             if r.ok:
@@ -162,7 +162,7 @@ async def _asr(url: str, platform: str, out_dir: Path, cfg: EnginesConfig,
                     kind="media", platform=platform, source_url=url,
                     media_id=dl.media_id, title=title or url, path=dl.path,
                     size_bytes=dl.size_bytes, duration_s=dl.duration_s,
-                    meta={"via": "transcribe"})
+                    meta={"via": "transcribe", "by": dl.by})
             except Exception:
                 logger.exception("media asset registration failed")
 

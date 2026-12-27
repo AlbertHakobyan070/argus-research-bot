@@ -278,6 +278,12 @@ async def test_post_init_survives_a_broken_engines_file(monkeypatch, tmp_path, n
     assert any("engines:" in r.getMessage() and "invalid JSON" in r.getMessage() for r in caplog.records)
 
 
+async def test_post_init_reads_who_fetches_links(monkeypatch, tmp_path, no_network):
+    monkeypatch.setenv("ARGUS_HELPERS", "home")
+    with pytest.raises(ValueError, match="ARGUS_HELPERS"):
+        await _post_init(monkeypatch, tmp_path, json.dumps(CFG))
+
+
 @pytest.mark.parametrize("encoding", ["cp1252", "utf-16"])
 async def test_post_init_survives_a_local_engines_file_that_is_not_utf8(
         monkeypatch, tmp_path, no_network, caplog, encoding):

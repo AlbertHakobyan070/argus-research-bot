@@ -113,7 +113,7 @@
 [data-text] :is(.hint,.err,.set-l small),[data-text] #providers :is(td.url,tr.prov-note td){font-size:calc(12.4px*var(--tx))}
 [data-text] :is(.btn:not(.btn-s,.btn-l),.seg:not(.seg-s) > button,.seg:not(.seg-s) > label > span,.tw td.n,.tw caption,.repo-quote,.repo-skipped,.tsw){font-size:calc(12.5px*var(--tx))}
 [data-text] :is(.field > label,.track a,.tablist [role="tab"],.pop,.menu button,.menu a,.plan-anchor-pages,.transcript,.probe-desc,.set-intro p,.card p){font-size:calc(13.1px*var(--tx))}
-[data-text] :is(.input,.check,.set-l b,.action-row > b,.tw table,.report table,.review-links,.repo-about,.toast){font-size:calc(13.5px*var(--tx))}
+[data-text] :is(.input,.check,.set-l b,.dl-now,.action-row > b,.tw table,.report table,.review-links,.repo-about,.toast){font-size:calc(13.5px*var(--tx))}
 [data-text] :is(.callout p,.callout ul,.callout ol,.acc-b p,.dlg-b,.plan-grid ol,.plan-grid ul,.plan-anchors ul,.gist,.pending-sources,.report-toc ol,.btn-l){font-size:calc(14px*var(--tx))}
 [data-text] :is(.sec-head p,.page-head p,.repo-name){font-size:calc(14.5px*var(--tx))}
 [data-text] :is(.card h4,.acc-t,.plan-grid h3,.plan-anchors h3,.probe h3,.run-t,.callout h4 i){font-size:calc(15px*var(--tx))}

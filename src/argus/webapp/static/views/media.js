@@ -17,7 +17,7 @@ export async function render(el, [tab = "library"], ctx) {
   ctx.crumbs([["#/media", "Media"], ...(tab === "library" ? [] : [["", TABS.find(([k]) => k === tab)[1]]])]);
   const { facets } = await media.list({ limit: 1 });
   el.innerHTML = `<div class="page-head"><div><span class="kicker">Media</span><h1>Your saved videos and audio</h1>
-      <p>Files live on your PC; links to them are private and expire. Argus suggests tags — you confirm them.</p></div></div>
+      <p>Files live on the bot's machine; links to them are private and expire. Argus suggests tags — you confirm them.</p></div></div>
     <nav class="tablist media-tabs" role="tablist" aria-label="Media">${TABS.map(([k, label]) => `<a role="tab" href="#/media/${k}" aria-selected="${k === tab}">${esc(label)}${k === "review" && facets.pending ? ` <span class="count">${facets.pending}</span>` : ""}</a>`).join("")}</nav>
     <div id="notice" hidden></div><div id="tab"></div>`;
   const ctxT = { el, notice: $("#notice", el), root: $("#tab", el), facets, cleanups: [] };
@@ -365,7 +365,7 @@ async function jobs(t) {
   let stopped = false;
   t.cleanups.push(() => { stopped = true; clearTimeout(timer); });
   t.root.innerHTML = `<section class="sec"><div class="sec-head"><span class="kicker">Jobs</span><h2>Downloads, conversions, transcripts, tags, investigations</h2>
-      <p>Jobs run on the PC whether this console is open or not; this list is lost when the bot restarts (the files are not).</p></div>
+      <p>Jobs run whether this console is open or not; this list is lost when the bot restarts (the files are not).</p></div>
       <div id="job-list"></div></section>`;
   const list = $("#job-list", t.root);
   const paint = async () => {

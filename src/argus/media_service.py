@@ -41,7 +41,7 @@ from typing import Any, Awaitable, Callable
 from urllib.parse import quote
 
 from . import investigate as finder
-from . import media, media_tags, swiss_sync
+from . import media, media_tags, places, swiss_sync
 from .engines.registry import EngineConfigError
 from .library import AUDIO_EXTS
 from .llm import EngineError
@@ -251,14 +251,17 @@ async def fetch(lib, s, url: str, job: Job, *, mode: str = "video", quality: str
     quality = quality or cfg["video_quality"]
     job.pct, job.message = 0.0, "starting the download"
 
-    def on_progress(pct: float, eta: str) -> None:
-        job.pct, job.message = pct, f"{pct:.0f}% · ETA {eta}"
+    def on_status(st: dict) -> None:
+        if st["pct"] is not None:
+            what = "copying to Argus · " if st["stage"] == "transfer" else ""
+            left = f" · ETA {st['eta']}" if st["eta"] else ""
+            job.pct, job.message = st["pct"], f"{what}{st['pct']:.0f}%{left}"
 
-    r = await media.download_media(url, dest_root=s.media_root, quality=quality, on_progress=on_progress,
-                                   audio=audio, any_url=True)
+    r = await places.download_media(url, dest_root=s.media_root, quality=quality, audio=audio, any_url=True,
+                                    on_status=on_status)
     if not r.ok:
         raise MediaError(r.error or "the download failed")
-    meta: dict[str, Any] = {"via": via, "info_json": r.info_json_path}
+    meta: dict[str, Any] = {"via": via, "by": r.by, "info_json": r.info_json_path}
     meta.update({"format": "mp3", "mp3_quality": audio} if audio else {"quality": quality})
     if r.thumb_path:
         meta["thumb"] = r.thumb_path
@@ -727,5 +730,5 @@ async def send_to_chat(bot, chat_id: int, asset: dict, *, bot_token: str, public
         [InlineKeyboardButton("📱 Open in Argus", web_app=WebAppInfo(item_url(public_url, asset["asset_id"])))]])
     await bot.send_message(chat_id=chat_id, reply_markup=kb, text=(
         f"📁 {title}\n{size / 1048576:.0f} MB — over Telegram's 50 MB bot upload cap, so here is a private "
-        f"download link from your PC (valid {hours} h, or until the bot restarts)."))
+        f"download link (valid {hours} h, or until the bot restarts)."))
     return "link"

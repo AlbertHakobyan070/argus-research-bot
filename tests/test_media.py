@@ -653,7 +653,7 @@ async def test_probe_url_says_why_a_site_refused(tmp_path, monkeypatch):
     ("ERROR: Sign in to confirm your age", "cookies"),
     ("ERROR: Requested format is not available", "/quality auto"),
     ("download stalled — no progress for 300s", "resume"),
-    ("ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot. Use --cookies", "this IP"),
+    ("ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot. Use --cookies", "ARGUS_HELPERS"),
 ])
 def test_explain_error_adds_an_actionable_hint(raw, needle):
     out = explain_error(raw)

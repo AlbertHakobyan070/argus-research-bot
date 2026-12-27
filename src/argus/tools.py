@@ -37,7 +37,7 @@ from urllib.parse import quote
 
 from pydantic import BaseModel, Field
 
-from . import diagram
+from . import diagram, media
 from .formulas import PLACEHOLDER, SIGNS, Formula, autoformat, mask, unmask
 
 logger = logging.getLogger("argus.tools")
@@ -1207,7 +1207,7 @@ def _run_yt_dlp(args: list[str], *, timeout: int = 60) -> tuple[int, str, str]:
     """
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
-    cmd = [str(PYTHON_BIN), "-m", "yt_dlp", *args]
+    cmd = [*media._YTDLP_PREFIX, *args]
     logger.debug("exec: %s", " ".join(cmd))
     try:
         proc = subprocess.run(
@@ -1472,6 +1472,7 @@ def youtube_video_transcript(
             "--skip-download",
             "--write-auto-subs",
             "--write-info-json",
+            "--ignore-errors",      # a translated track is often refused (429): go on to the info file
             f"--sub-langs={langs}",
             "--no-warnings",
             "-o", out_tmpl,

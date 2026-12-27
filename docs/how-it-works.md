@@ -220,6 +220,7 @@ argus/
 │   ├── library.py              (run + asset registry, aiosqlite)
 │   ├── tools.py                (intel-stack wrappers, search, PDF and YouTube helpers)
 │   ├── media.py, transcribe.py (media downloads, transcription into the vault)
+│   ├── places.py, helper.py    (which machine fetches a link; the program on the other one)
 │   └── quarantine.py, citations.py, sources_block.py, cache_cleanup.py
 ├── bench/                      (runner, deterministic metrics, compare, queries)
 ├── scripts/

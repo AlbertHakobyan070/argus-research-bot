@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -184,6 +185,11 @@ def test_the_progress_and_end_phases_render():
     assert "&lt;403&gt;" in cards.render_text(c) and _datas(cards.keyboard(c)) == ["vc:retry:_"]
     c.phase = "x"
     assert "Cancelled" in cards.render_text(c) and cards.keyboard(c) is None
+
+
+def test_every_stage_has_words_on_the_card_and_in_the_widget():
+    said = re.search(r"\bST=\{(.*?)\}", cards._WIDGET_HTML.read_text(encoding="utf-8"))[1]
+    assert set(re.findall(r"(\w+):'", said)) == set(cards._STAGES) and "transfer" in cards._STAGES
 
 
 def test_the_widget_state_fits_1024_bytes_with_a_long_cyrillic_title():

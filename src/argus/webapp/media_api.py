@@ -5,6 +5,9 @@ rest of ``/api``; the actions themselves are ``media_service`` (shared with
 the chat). Long actions (fetch, convert, transcribe, tag, investigate) answer
 at once with a job the Jobs tab polls.
 
+``/api/media/places``: the machines that fetch links and each site's order
+(``argus.places``); ``PUT {"site", "order"}`` sets one, null for the usual one.
+
 Investigate (spec 2026-11-27): ``POST /api/media/{id}/investigate`` starts
 one; ``PUT /api/media/{id}/repos`` attaches what was picked; bookmarks are
 ``/api/bookmarks`` (list, ``PUT`` the note, ``DELETE``, ``POST …/about`` to
@@ -33,7 +36,7 @@ from urllib.parse import quote
 from aiohttp import web
 from telegram.error import TelegramError
 
-from .. import media, media_service as ms, swiss_sync
+from .. import media, media_service as ms, places, swiss_sync
 from .api import DEPS, ApiError, _bad, _body, _int_query, _ok, _opt
 
 logger = logging.getLogger("argus.webapp")
@@ -87,7 +90,7 @@ def _links(d, a: dict, hours: int) -> dict:
 async def _item(d, a: dict, hours: int) -> dict:
     meta = a.get("meta") or {}
     return {"id": a["asset_id"], "kind": a["kind"], "type": ms.media_type(a), "title": a.get("title") or Path(a["path"]).name,
-            "platform": a.get("platform"), "source_url": a.get("source_url"), "bytes": a.get("bytes") or 0,
+            "platform": a.get("platform"), "source_url": a.get("source_url"), "by": meta.get("by"), "bytes": a.get("bytes") or 0,
             "duration_s": a.get("duration_s"), "created_at": a.get("created_at"), "file_name": ms.download_name(a),
             "vault_name": Path(a["path"]).name,
             "format": meta.get("format"), "quality": meta.get("quality") or meta.get("mp3_quality"),
@@ -171,7 +174,7 @@ async def probe(request: web.Request) -> web.Response:
     if not isinstance(url, str) or not url.strip().lower().startswith(("http://", "https://")):
         raise _bad("url must be an http(s) link")
     try:
-        return _ok({"probe": await media.probe_url(url.strip())})
+        return _ok({"probe": await places.probe_url(url.strip())})
     except RuntimeError as e:
         raise ApiError(422, "probe_failed", str(e)) from None
 
@@ -373,6 +376,26 @@ async def swiss_sync_all(request: web.Request) -> web.Response:
         raise ApiError(502, "swiss_sync", str(e)) from None
     return _ok({"result": out, "swiss": await swiss_sync.status(lib),
                 "message": swiss_sync.summary(out)})
+
+
+def _sites() -> list[dict]:
+    return [{"id": key, "name": s.name, "order": places.order(key), "usual": places.usual(key)} for key, s in places.SITES.items()]
+
+
+async def get_places(_request: web.Request) -> web.Response:
+    return _ok({"machines": await places.machines(), "choices": places.choices(), "sites": _sites()})
+
+
+async def put_places(request: web.Request) -> web.Response:
+    _, lib, _ = _ctx(request)
+    body = await _body(request)
+    if "order" not in body:
+        raise _bad("order is missing (null: the usual one)")
+    try:
+        await places.save(lib, body.get("site"), body["order"])
+    except ValueError as e:
+        raise _bad(str(e)) from None
+    return _ok({"sites": _sites()})
 
 
 async def put_settings(request: web.Request) -> web.Response:
@@ -597,6 +620,8 @@ def setup(app: web.Application) -> None:
     r.add_get("/api/media/jobs", jobs)
     r.add_get("/api/media/settings", get_settings)
     r.add_put("/api/media/settings", put_settings)
+    r.add_get("/api/media/places", get_places)
+    r.add_put("/api/media/places", put_places)
     r.add_post("/api/media/swiss-sync", swiss_sync_all)
     r.add_post("/api/media/probe", probe)
     r.add_post("/api/media/fetch", fetch)
