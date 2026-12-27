@@ -723,7 +723,7 @@ async def send_to_chat(bot, chat_id: int, asset: dict, *, bot_token: str, public
         return "sent"
     if not public_url:
         raise MediaError(f"the file is {size / 1048576:.0f} MB, over Telegram's bot upload cap, and the console "
-                         "has no public URL for a download link (is the tunnel up? see /status)")
+                         "has no public URL for a download link right now (the tunnel may be starting: try again in a minute)")
     token = sign_link(bot_token, asset["asset_id"], "d", hours)
     kb = InlineKeyboardMarkup([
         [InlineKeyboardButton("⬇️ Download", url=link_url(public_url, token, name))],

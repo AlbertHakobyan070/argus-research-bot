@@ -399,9 +399,12 @@ async def put_places(request: web.Request) -> web.Response:
 
 
 async def put_settings(request: web.Request) -> web.Response:
-    _, lib, _ = _ctx(request)
+    d, lib, _ = _ctx(request)
+    body = await _body(request)
+    if d.media_only and (off := {"auto_tag", "swiss_sync"} & set(body)):
+        raise _bad(f"not in this bot: {', '.join(sorted(off))}")
     try:
-        return _ok({"settings": await ms.save_settings(lib, await _body(request))})
+        return _ok({"settings": await ms.save_settings(lib, body)})
     except ValueError as e:
         raise _bad(str(e)) from None
 
@@ -622,10 +625,8 @@ def setup(app: web.Application) -> None:
     r.add_put("/api/media/settings", put_settings)
     r.add_get("/api/media/places", get_places)
     r.add_put("/api/media/places", put_places)
-    r.add_post("/api/media/swiss-sync", swiss_sync_all)
     r.add_post("/api/media/probe", probe)
     r.add_post("/api/media/fetch", fetch)
-    r.add_post("/api/media/tag-untagged", tag_untagged)
     r.add_post("/api/media/uploads", upload_open)
     r.add_put("/api/media/uploads/{uid}", upload_chunk)
     r.add_post("/api/media/uploads/{uid}/finish", upload_finish)
@@ -634,9 +635,15 @@ def setup(app: web.Application) -> None:
     r.add_delete("/api/media/{id}", delete_item)
     r.add_post("/api/media/{id}/convert", convert)
     r.add_post("/api/media/{id}/transcribe", transcribe)
-    r.add_post("/api/media/{id}/tag", suggest_tags)
     r.add_put("/api/media/{id}/tags", put_tags)
     r.add_put("/api/media/{id}/title", put_title)
+    r.add_post("/api/media/{id}/send", send)
+    r.add_get("/files/{token}/{name}", serve_file)
+    if app[DEPS].media_only:
+        return
+    # what asks a model, or belongs to research
+    r.add_post("/api/media/tag-untagged", tag_untagged)
+    r.add_post("/api/media/{id}/tag", suggest_tags)
     r.add_post("/api/media/{id}/investigate", investigate)
     r.add_put("/api/media/{id}/repos", put_repos)
     r.add_post("/api/media/{id}/bookmark", bookmark_item)
@@ -644,6 +651,5 @@ def setup(app: web.Application) -> None:
     r.add_put("/api/bookmarks/{id}", put_bookmark)
     r.add_delete("/api/bookmarks/{id}", delete_bookmark)
     r.add_post("/api/bookmarks/{id}/about", bookmark_about)
-    r.add_post("/api/media/{id}/send", send)
     r.add_post("/api/media/{id}/attach", attach)
-    r.add_get("/files/{token}/{name}", serve_file)
+    r.add_post("/api/media/swiss-sync", swiss_sync_all)

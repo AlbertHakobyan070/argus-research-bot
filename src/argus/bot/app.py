@@ -17,10 +17,10 @@ from telegram import Update
 from telegram.constants import ParseMode
 from telegram.error import BadRequest
 from telegram.ext import (
-    Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters,
+    Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters,
 )
 
-from .. import places
+from .. import media_service, places
 from ..cache_cleanup import cleanup_argus_ytt_cache
 from ..config import _PROJECT_ROOT, _bool_env, get_settings
 from ..engines import registry
@@ -66,12 +66,16 @@ POST_SHUTDOWN_HOOKS.append(webapp_server.stop)
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Free-text router. Order: (1) a pending HITL reply (plan-edit /
     revise feedback), (2) pasted media links → action keyboard, (3) other
-    pasted links → Read / Research buttons, else ignore."""
+    pasted links → Read / Research buttons, else ignore. With
+    ``media_only`` just (2), for a link of any site."""
     s = get_settings()
     if not _allowed(s, update.effective_user.id):
         return  # silently ignore strangers
     text = (update.message.text or "") if update.message else ""
     chat_id = update.effective_chat.id
+    if s.media_only:
+        await media.handle_text(update, ctx, chat_id, text)
+        return
     if await research.handle_pending_reply(update, ctx, chat_id, text):
         return
     await media.handle_text(update, ctx, chat_id, text)
@@ -102,6 +106,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text("(stale button — start a new /research)")
         return
     ns, action, run_id = parts
+    if s.media_only and ns not in ("m", "vc", "qs", "del", "t") and (ns, action) not in (("mx", "mp3"), ("mx", "tr")):
+        return                                   # no button here sends that: an altered Telegram app did
 
     # Media buttons (m:dl:<i> / m:tr:<i> / m:both:<i>) act on the
     # per-chat result pool, not on a run — handle before run lookup.
@@ -195,7 +201,10 @@ async def _post_init(app: Application) -> None:
     app.bot_data["graph"] = build_graph(checkpointer=saver)
     app.bot_data["quick_graph"] = quick_answer_graph(checkpointer=saver)
     app.bot_data["library"] = lib
-    await places.load(lib)
+    await places.load(lib, public_only=s.media_only)
+    if s.media_only:
+        # a tag suggestion needs a model; the sync goes to its owner's collection
+        await media_service.save_settings(lib, {"auto_tag": False, "swiss_sync": False})
     ffmpeg = resolve_ffmpeg()
     if ffmpeg:
         logger.info("ffmpeg: %s", ffmpeg)
@@ -233,7 +242,7 @@ async def _post_init(app: Application) -> None:
         problems = [str(e)]
     for problem in problems:
         logger.warning("engines: %s", problem)
-    if problems and s.telegram_allowed_user_id:
+    if problems and s.telegram_allowed_user_id and not s.media_only:
         await _safe_send(app.bot, s.telegram_allowed_user_id,
                          "⚠️ Engines configuration problems (research runs are refused "
                          "until fixed; /engines shows the state):\n"
@@ -396,8 +405,10 @@ def build_application() -> Application:
         .post_shutdown(_post_shutdown)
         .build()
     )
-    for mod in HANDLER_MODULES:
+    for mod in (media, delete) if s.media_only else HANDLER_MODULES:
         mod.register(app)
+    if s.media_only:
+        app.add_handler(CommandHandler(["start", "help"], history.help_cmd))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     app.add_error_handler(_on_error)
@@ -410,9 +421,9 @@ _BOT_TOKEN_URL = re.compile(r"bot\d{5,}:[A-Za-z0-9_-]{30,}")
 
 
 class _RedactingFormatter(logging.Formatter):
-    """The usual line with the bot token scrubbed from all of it: the message
-    and any traceback or stack text, since httpx logs every request URL at INFO
-    and exception texts carry URLs too."""
+    """The usual line with the bot token and the user's Telegram id scrubbed
+    from all of it: the message and any traceback or stack text, since httpx
+    logs every request URL at INFO and exception texts carry URLs too."""
 
     def format(self, record: logging.LogRecord) -> str:
         text = _BOT_TOKEN_URL.sub("bot<redacted>", super().format(record))
@@ -420,7 +431,13 @@ class _RedactingFormatter(logging.Formatter):
         # InvalidToken message has it). Read per line, and never "": an empty
         # string would make str.replace insert the marker between every character.
         token = os.environ.get("TELEGRAM_BOT_TOKEN")
-        return text.replace(token, "<redacted>") if token else text
+        text = text.replace(token, "<redacted>") if token else text
+        try:
+            user = int(os.environ.get("TELEGRAM_ALLOWED_USER_ID") or 0)      # as Settings.load reads it
+        except ValueError:                       # which refuses this one
+            return text
+        # as a whole number, and only a real id: 0 (unset) would hit every count
+        return re.sub(rf"(?<!\d){user}(?!\d)", "<user>", text) if user > 9999 else text
 
 
 def _log_uncaught(exc_type: type[BaseException], exc: BaseException, tb: TracebackType | None) -> None:

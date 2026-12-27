@@ -209,7 +209,8 @@ class FakeBot:
 def make_app(fake: FakeRuns, *, reports_root: Path, library: FakeLibrary | None = None,
              bot: FakeBot | None = None, bot_data: dict | None = None, max_age_s: float = 3600,
              static_dir: Path = server.STATIC_DIR, settings=None, service_token: str = "",
-             service_hosts: tuple[str, ...] = (SERVICE_HOST,), service_origin: str = "api") -> web.Application:
+             service_hosts: tuple[str, ...] = (SERVICE_HOST,), service_origin: str = "api",
+             media_only: bool = False) -> web.Application:
     """The real console app on the fakes; ``app[api.DEPS]`` holds them.
     ``settings``: the vault roots for the media routes (``media_settings``);
     ``service_token`` "" leaves the service token off."""
@@ -217,7 +218,7 @@ def make_app(fake: FakeRuns, *, reports_root: Path, library: FakeLibrary | None 
                     bot_data=bot_data if bot_data is not None else {"webapp_ok": True},
                     bot_token=TOKEN, allowed_user_id=USER_ID, max_age_s=max_age_s,
                     reports_root=Path(reports_root), settings=settings, service_token=service_token,
-                    service_hosts=frozenset(service_hosts), service_origin=service_origin)
+                    service_hosts=frozenset(service_hosts), service_origin=service_origin, media_only=media_only)
     return server.build_app(deps, static_dir=static_dir)
 
 
@@ -225,7 +226,7 @@ def media_settings(root: Path):
     """The ``Settings`` fields the media routes read, every root under ``root``."""
     from types import SimpleNamespace
     return SimpleNamespace(media_root=root / "media", transcripts_root=root / "transcripts",
-                           history_root=root / "history", reports_root=root / "reports")
+                           history_root=root / "history", reports_root=root / "reports", media_only=False)
 
 
 def seed_run(fake: FakeRuns, app: web.Application, run_id: str, *, status: str = "running",

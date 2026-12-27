@@ -600,6 +600,56 @@ touched.
 
 ---
 
+## A bot for media only
+`ARGUS_MEDIA_ONLY=true` makes a bot that saves and converts media and does
+nothing else: no research, no templates, no engines, and nothing that asks a
+model (tag suggestions, Investigate), so it needs no model key. Its console has
+two pages, Media and Settings, and its `/help` lists what is left. A pasted link
+of any site gets the download buttons.
+
+It is meant for a second person. A bot answers one person
+(`TELEGRAM_ALLOWED_USER_ID`) and has one library, so theirs runs beside yours,
+from the same code, with its own:
+
+- bot from @BotFather (`TELEGRAM_BOT_TOKEN`) and that person's numeric id;
+- folders: `ARGUS_VAULT_ROOT`, `ARGUS_LIBRARY_DB`, `ARGUS_CHECKPOINT_DB`;
+- port: `ARGUS_WEBAPP_PORT`;
+- settings: with `PYTHON_DOTENV_DISABLED=true` in its environment it does not
+  read the `.env` beside the code, which has your keys, logins and addresses.
+
+Start both as services, or with `python -m argus.bot`. `scripts/run.sh` and
+`scripts/run_mac.sh` first stop every Argus bot on the machine, so the other one
+as well.
+
+A link that leads into the bot's own network is refused. What a site does next
+(a redirect, an address in its page) is not seen here, so on a machine with
+other services run this bot as a system user of its own and let the firewall
+keep that user out of them. With nftables, for a user `argus-media`, the port
+8788 and a helper at 100.64.0.2:
+
+```
+table inet argus_media {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid "argus-media" jump media_out
+  }
+  chain media_out {
+    ct state established,related accept
+    ip daddr 127.0.0.1 tcp dport 8788 accept
+    ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept
+    ip daddr 100.64.0.2 tcp dport 8791 accept
+    fib daddr type local reject
+    ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } reject
+    ip6 daddr { fc00::/7, fe80::/10 } reject
+  }
+}
+```
+
+systemd's `IPAddressDeny=` alone does not do it: the console needs
+`IPAddressAllow=` for this machine, and that opens every service on it.
+
+---
+
 ## Notes
 - Reports are written to the vault research-history folder with a
   human-readable `run.md` sidecar, `metadata.json` and `evidence.json`, and

@@ -65,6 +65,7 @@ class Deps:
     service_token: str = ""          # "": no Bearer is accepted
     service_hosts: frozenset[str] = frozenset()   # the Host headers a Bearer is accepted with
     service_origin: str = "api"      # the origin of the service's runs, the only runs it sees
+    media_only: bool = False         # no address of a run, an engine or a model is registered
 
 
 DEPS = web.AppKey("deps", Deps)
@@ -636,6 +637,8 @@ async def presets(request: web.Request) -> web.Response:
 def setup(app: web.Application) -> None:
     r = app.router
     r.add_get("/api/me", me)
+    if app[DEPS].media_only:
+        return
     r.add_get("/api/runs", list_runs)
     r.add_post("/api/runs", start_run)
     r.add_get("/api/runs/{id}", get_run)

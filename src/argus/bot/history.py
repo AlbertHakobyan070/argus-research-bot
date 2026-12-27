@@ -19,7 +19,7 @@ from ..library import Library
 from ..media import extract_urls
 from . import runs
 from .common import (
-    HELP_TEXT, _HELP_MD_PATH, _STATUS_GLYPHS, _allowed, _bot_data_get,
+    HELP_TEXT, MEDIA_HELP, _HELP_MD_PATH, _STATUS_GLYPHS, _allowed, _bot_data_get,
     _fmt_duration, _get_library, _safe_send,
 )
 from .progress import describe
@@ -387,6 +387,9 @@ async def help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     s = get_settings()
     if not _allowed(s, update.effective_user.id):
         await update.message.reply_text("Unauthorized.")
+        return
+    if s.media_only:
+        await _safe_send(ctx.application.bot, update.effective_chat.id, MEDIA_HELP, parse_mode=ParseMode.MARKDOWN)
         return
     full = bool(ctx.args) and ctx.args[0].lower() in ("full", "guide", "all")
     if full and _HELP_MD_PATH.exists():

@@ -85,6 +85,7 @@ _FULL = re.compile(r"no space left|not enough space", re.I)
 _NO_VIDEO = re.compile(r"no video could be found|there is no video in this post|no media found|is not a video", re.I)
 
 _orders: dict[str, list[str]] = {}       # the user's orders, by site
+_public_only = False                     # see load
 _saving = asyncio.Lock()
 
 
@@ -131,8 +132,11 @@ def order(site: str) -> list[str]:
     return [e for e in _orders.get(site, ()) if e in known] or usual(site)
 
 
-async def load(lib) -> None:
-    """At the bot's start: the user's orders; a malformed ``ARGUS_HELPERS`` stops it here, not at the first link."""
+async def load(lib, *, public_only: bool = False) -> None:
+    """At the bot's start: the user's orders; a malformed ``ARGUS_HELPERS`` stops it here, not at the first link.
+    ``public_only`` (somebody else uses the bot): no link may lead into this machine's own network."""
+    global _public_only
+    _public_only = public_only
     helpers()
     kept = await lib.get_json(KEY, {}) or {}
     _orders.clear()
@@ -183,9 +187,15 @@ def _reason(error: str) -> tuple[str, str]:
     return line.removeprefix("ERROR:").strip()[:300], hint.strip()
 
 
+class Refused(RuntimeError):
+    """A link that is not fetched, whatever machine would."""
+
+
 async def _ask[T](url: str, attempt: Callable[[str, str], Awaitable[tuple[T, str | None]]]) -> tuple[T, str | None]:
     """The link's entries, one after the other, until ``attempt(tool, place)`` has no error: its answer and None,
-    or the last answer and why each of them failed."""
+    or the last answer and why each of them failed. ``Refused`` before any of them (see ``_refusal``)."""
+    if (why := await _refusal(url)) is not None:
+        raise Refused(why)
     failed: list[tuple[str, str, str]] = []      # tool, place, why
     for entry in order(site_of(url)):
         tool, _, place = entry.partition("@")
@@ -209,6 +219,19 @@ async def _ask[T](url: str, attempt: Callable[[str, str], Awaitable[tuple[T, str
     return answer, "\n".join(lines) + "".join(f"\n\n💡 {h}" for h in hints)
 
 
+async def _refusal(url: str) -> str | None:
+    """Why a link outside the known sites may not be fetched: its host is this machine or its network. What a site
+    does next (a redirect, an address in its page) is not seen here: that takes a firewall (see docs/help.md)."""
+    if not _public_only or site_of(url) != OTHER:
+        return None
+    from .engines import fetchers                # here: a helper has no use for it
+    try:
+        await asyncio.to_thread(fetchers.check_target, url)
+    except (fetchers._Refused, fetchers._RungError) as e:
+        return str(e)
+    return None
+
+
 async def download_media(url: str, *, dest_root: Path | str, quality: str = "auto", audio: str | None = None,
                          any_url: bool = False, on_status: Callable[[dict], None] | None = None) -> MediaResult:
     """``media.download_media`` through the link's order. ``by`` names the entry that did it (or failed last). A
@@ -227,7 +250,10 @@ async def download_media(url: str, *, dest_root: Path | str, quality: str = "aut
                 r = MediaResult(ok=False, url=url, platform=media.detect_platform(url) or OTHER, error=_why(e))
         return r.model_copy(update={"by": f"{tool}@{place}"}), None if r.ok else r.error or "no reason given"
 
-    r, error = await _ask(url, attempt)
+    try:
+        r, error = await _ask(url, attempt)
+    except Refused as e:
+        return MediaResult(ok=False, url=url, platform=OTHER, error=str(e))
     return r if error is None else r.model_copy(update={"error": error})
 
 
@@ -263,7 +289,10 @@ def youtube_video_transcript(url: str, **kw: Any) -> tools.YouTubeTranscriptResu
                 r = tools.YouTubeTranscriptResult(ok=False, url=url, error=_why(e))
         return r, None if r.ok else r.error or "no reason given"
 
-    r, error = asyncio.run(_ask(url, attempt))
+    try:
+        r, error = asyncio.run(_ask(url, attempt))
+    except Refused as e:
+        return tools.YouTubeTranscriptResult(ok=False, url=url, error=str(e))
     return r if error in (None, r.error) else r.model_copy(update={"error": error})
 
 

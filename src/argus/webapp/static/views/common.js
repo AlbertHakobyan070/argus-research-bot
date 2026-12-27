@@ -5,6 +5,8 @@ export const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 export const tg = () => window.Telegram?.WebApp;
+/** The bot only saves and converts media (ARGUS_MEDIA_ONLY): nothing of research is there, nothing asks a model. */
+export const MEDIA_ONLY = globalThis.document?.documentElement?.dataset.bot === "media";
 const tgAtLeast = (v) => Boolean(tg()?.isVersionAtLeast?.(v));
 
 export const LENGTHS = { tldr: "TL;DR", short: "Short", medium: "Medium", long: "Long", lecture: "Lecture" };

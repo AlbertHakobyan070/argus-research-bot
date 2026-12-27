@@ -3,7 +3,7 @@
 // the address is ctx.query.
 import { ApiError, get } from "./api.js";
 import { takeLaunchParams } from "./auth.js";
-import { $, $$, backButton, clearMainButton, esc, problemHtml, tg } from "./views/common.js";
+import { $, $$, backButton, clearMainButton, esc, MEDIA_ONLY, problemHtml, tg } from "./views/common.js";
 import * as engines from "./views/engines.js";
 import * as look from "./views/look.js";
 import * as media from "./views/media.js";
@@ -27,6 +27,11 @@ const ROUTES = [
   [/^\/settings$/, settings, "settings"],
   [/^\/look$/, look, "settings"],
 ];
+const HOME = MEDIA_ONLY ? "#/media" : "#/runs";
+if (MEDIA_ONLY) {                          // the other pages go, with their tabs
+  $$("#nav [data-research]").forEach((li) => li.remove());
+  $(".mark-word").href = HOME;
+}
 const view = $("#view");
 let cleanup = null;
 let authFailed = false;
@@ -37,7 +42,7 @@ const SKELETON = `<div class="page-head"><div class="skel-head"><span class="ske
   <section class="sec skel-sec">${'<div class="skel-row"><span class="skel w80"></span><span class="skel w40"></span></div>'.repeat(5)}</section>`;
 
 function crumbs(items) {
-  $("#crumbs").innerHTML = [["#/runs", "Argus"], ...items].map(([href, label], i, all) => (i === all.length - 1
+  $("#crumbs").innerHTML = [[HOME, "Argus"], ...items].map(([href, label], i, all) => (i === all.length - 1
     ? `<li><span aria-current="page">${esc(label)}</span></li>`
     : `<li><a href="${esc(href)}">${esc(label)}</a></li>`)).join("");
 }
@@ -60,10 +65,10 @@ function showLoadProblem(e) {
   crumbs([["", "Problem"]]);
   view.innerHTML = `<div class="page-head"><div><span class="kicker">Argus console</span><h1>This view could not load</h1>`
     + "<p>Use the refresh button above to try again.</p></div></div>"
-    + `<section class="sec">${problemHtml(e, { dismiss: false })}<div class="btn-row"><a class="btn" href="#/runs">Back to runs</a></div></section>`;
+    + `<section class="sec">${problemHtml(e, { dismiss: false })}<div class="btn-row"><a class="btn" href="${HOME}">Back to ${MEDIA_ONLY ? "the library" : "runs"}</a></div></section>`;
 }
 
-const goBack = () => { if (history.length > 1) history.back(); else location.hash = "#/runs"; };
+const goBack = () => { if (history.length > 1) history.back(); else location.hash = HOME; };
 
 async function route() {
   if (authFailed) return;
@@ -71,9 +76,9 @@ async function route() {
   const current = () => seq === routeSeq;
   if (cleanup) { cleanup(); cleanup = null; }
   clearMainButton();
-  const [path, query] = (location.hash.replace(/^#/, "") || "/runs").split("?");
-  const hit = ROUTES.map(([re, mod, nav]) => [path.match(re), mod, nav]).find(([m]) => m);
-  if (!hit) { location.replace("#/runs"); return; }
+  const [path, query] = (location.hash || HOME).replace(/^#/, "").split("?");
+  const hit = ROUTES.map(([re, mod, nav]) => [path.match(re), mod, nav]).find(([m, , nav]) => m && $(`#nav [data-route="${nav}"]`));
+  if (!hit) { location.replace(HOME); return; }
   const [m, mod, nav] = hit;
   if (path !== shownPath) { window.scrollTo(0, 0); shownPath = path; }
   $$("#nav a").forEach((a) => {
@@ -81,7 +86,7 @@ async function route() {
     a.classList.toggle("on", on);
     if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
   });
-  backButton(path !== "/runs", goBack);
+  backButton(`#${path}` !== HOME, goBack);
   // Each view paints its own box: one that answers after a newer route paints a detached box nobody sees,
   // and its cleanup (polling, buttons) runs at once.
   const box = document.createElement("div");

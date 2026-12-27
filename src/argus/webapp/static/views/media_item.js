@@ -2,7 +2,7 @@
 // device, Send to chat (a link when Telegram's cap is passed), MP3, Transcribe, the tag review, the repos
 // and tools Investigate found (attach, bookmark), the item's parts (its mp3s and transcripts), Add a transcript to a research run (then Continue it), Delete.
 import { continueRun, get, media } from "../api.js";
-import { $, $$, act, confirmDialog, esc, openLink, toast, when } from "./common.js";
+import { $, $$, act, confirmDialog, esc, MEDIA_ONLY, openLink, toast, when } from "./common.js";
 import { bytes, downloadToDevice, duration, facts, jobToast, reposPanel, reviewPanel, tagChips, typeLabel, waitJob } from "./media_common.js";
 
 const MP3_LABEL = { 320: "320 kbps", v0: "V0 VBR", 192: "192 kbps", 128: "128 kbps" };
@@ -62,16 +62,16 @@ function draw(st, { item: it, parts, text, present, facets, bookmarked }, settin
       </div>` : ""}
     </section>
     <section class="sec"><div class="sec-head"><span class="kicker">Tags</span><h2>${it.review === "pending" ? "Suggested tags — confirm or edit" : "Tags and group"}</h2>
-      <p>What you will search for later. Suggestions come from the title, description and transcript.</p></div><div id="review"></div></section>
-    <section class="sec"><div class="sec-head"><span class="kicker">Repos</span><h2>${it.investigate?.state === "pending" ? "Found in it — tick what fits" : "Repos, tools and sites it mentions"}</h2>
-      <p>Investigate finds them in what the video says and shows; every one is checked before it is listed.</p></div><div id="repos"></div></section>
+      <p>What you will search for later.${MEDIA_ONLY ? "" : " Suggestions come from the title, description and transcript."}</p></div><div id="review"></div></section>
+    ${MEDIA_ONLY ? "" : `<section class="sec"><div class="sec-head"><span class="kicker">Repos</span><h2>${it.investigate?.state === "pending" ? "Found in it — tick what fits" : "Repos, tools and sites it mentions"}</h2>
+      <p>Investigate finds them in what the video says and shows; every one is checked before it is listed.</p></div><div id="repos"></div></section>`}
     ${parts.length ? `<section class="sec"><div class="sec-head"><span class="kicker">Parts</span><h2>Made from this item</h2></div>
       <div class="tw"><table><thead><tr><th>Part</th><th>Size</th><th></th></tr></thead><tbody>${parts.map((p) => `<tr>
         <td><a href="#/media/item/${p.id}">${esc(typeLabel(p))}${p.quality ? ` · ${esc(p.quality)}` : ""}${p.backend ? ` · ${esc(p.backend)}` : ""}</a><span class="meta row-id">${esc(p.vault_name)}</span></td>
         <td>${esc(bytes(p.bytes))}${p.duration_s ? ` · ${esc(duration(p.duration_s))}` : ""}</td>
         <td class="btn-row"><button class="btn btn-s" type="button" data-dl="${p.id}"><i data-icon="download"></i>Download</button>
           <button class="btn btn-s" type="button" data-send="${p.id}">Send</button></td></tr>`).join("")}</tbody></table></div></section>` : ""}
-    ${transcripts.length ? `<section class="sec set-sec"><div class="set-intro"><h2>Use it in research</h2>
+    ${transcripts.length && !MEDIA_ONLY ? `<section class="sec set-sec"><div class="set-intro"><h2>Use it in research</h2>
         <p>Queue ${transcripts.length > 1 ? "a" : "the"} transcript on a research run; Continue ingests it (an append-only pass on a finished run, no new searches).</p></div>
       <form class="set-panel" id="attach-form" novalidate>
         ${transcripts.length > 1 ? `<div class="set-row"><label class="set-l" for="att-t"><b>Transcript</b></label><select class="input" id="att-t" name="transcript">${transcripts.map((p) => `<option value="${p.id}">${esc(p.vault_name)}</option>`).join("")}</select></div>` : `<input type="hidden" name="transcript" value="${transcripts[0].id}">`}
@@ -141,7 +141,7 @@ function draw(st, { item: it, parts, text, present, facets, bookmarked }, settin
     if (r) follow(r.job, "Transcript");
   });
   st.cleanups.push(reviewPanel($("#review", st.el), it, facets, { onSaved: () => repaint() }));
-  st.cleanups.push(reposPanel($("#repos", st.el), it, bookmarked, { onSaved: () => repaint() }));
+  if (!MEDIA_ONLY) st.cleanups.push(reposPanel($("#repos", st.el), it, bookmarked, { onSaved: () => repaint() }));
   const att = $("#attach-form", st.el);
   if (att) attachForm(st, att, notice);
 }

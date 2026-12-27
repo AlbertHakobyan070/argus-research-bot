@@ -209,13 +209,14 @@ async def rearm_auto_gates(app) -> None:
     """POST_INIT hook, after ``init`` (and the orphan reconcile before it,
     which set each gate status from its checkpoint): a run resting at a gate
     its start options pass unattended is attached and gets that gate's auto
-    step again — one refused before the restart, or never run."""
+    step again — one refused before the restart, or never run. Not in a bot
+    for media only, whose library may be a copy with such a run in it."""
     lib = _library()
     if lib is None:
         return
     for row in await lib.list_runs_by_status(("awaiting_plan", "awaiting_report")):
         gate = PLAN if row["status"] == "awaiting_plan" else REPORT
-        if gate not in _auto_gates(_options(row)):
+        if gate not in _auto_gates(_options(row)) or get_settings().media_only:
             continue
         async with _hold(row["run_id"], "re-arm") as h:
             if isinstance(h, Outcome):

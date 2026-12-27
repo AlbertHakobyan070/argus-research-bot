@@ -36,6 +36,8 @@ quotes it cites, and **cuts** what fails. You get Markdown, a PDF and an
   transcription (local faster-whisper or an OpenAI-compatible audio API). When
   the bot runs on a server, a helper on a machine at home can fetch what the
   sites refuse to servers (`docs/help.md`, "Which machine fetches a link").
+  `ARGUS_MEDIA_ONLY=true` makes a bot that does only this, for a second person
+  (`docs/help.md`, "A bot for media only").
 
 ## Quick start
 

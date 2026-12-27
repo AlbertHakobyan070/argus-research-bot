@@ -143,7 +143,7 @@ async def delete_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     _delete_sessions.pop(update.effective_chat.id, None)
     kb = InlineKeyboardMarkup([[
         InlineKeyboardButton(lbl, callback_data=f"del:cat:{cat}")
-        for cat, lbl in _DEL_CATEGORY_LABELS.items()
+        for cat, lbl in _DEL_CATEGORY_LABELS.items() if cat != "runs" or not s.media_only
     ]])
     await update.message.reply_text(
         "🗑 What do you want to clean up?", reply_markup=kb)

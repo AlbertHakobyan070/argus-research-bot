@@ -225,7 +225,7 @@ def test_a_default_that_is_gone_is_named():
 def test_every_tab_of_the_rail_has_a_route():
     page = (server.STATIC_DIR / "index.html").read_text(encoding="utf-8")
     router = (server.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-    tabs = re.findall(r'<li><a href="#/([a-z]+)" data-route="([a-z]+)">', page)
+    tabs = re.findall(r'<li(?: data-research)?><a href="#/([a-z]+)" data-route="([a-z]+)">', page)
     assert [name for name, _ in tabs] == ["runs", "new", "recipes", "media", "engines", "settings"]
     for name, route in tabs:
         assert name == route and re.search(rf"^  \[/\^\\/{name}.*, \"{name}\"\],$", router, re.M), name

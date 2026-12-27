@@ -3,21 +3,22 @@
 // bookmarked repos, tools and sites Investigate found), Jobs (downloads, conversions, transcripts, tagging,
 // investigations — polled while any runs) and Settings.
 import { ApiError, bookmarks, media } from "../api.js";
-import { $, $$, act, confirmDialog, esc, openLink, showProblem, toast, when } from "./common.js";
+import { $, $$, act, confirmDialog, esc, MEDIA_ONLY, openLink, showProblem, toast, when } from "./common.js";
 import { bytes, card, duration, jobToast, reviewPanel, stars, TYPES } from "./media_common.js";
 
-const TABS = [["library", "Library"], ["get", "Get"], ["review", "Review"], ["repos", "Repos"], ["jobs", "Jobs"],
-  ["settings", "Settings"]];
+const TABS = [["library", "Library"], ["get", "Get"], ...(MEDIA_ONLY ? [] : [["review", "Review"], ["repos", "Repos"]]),
+  ["jobs", "Jobs"], ["settings", "Settings"]];
 const PAGE = 30;
 const TAG_PEEK = 8;                                // tags shown before "Show all"
 const JOB_POLL_MS = 2000;
 const MP3_LABEL = { 320: "320 kbps (mp3's maximum)", v0: "V0 VBR (~245 kbps, transparent)", 192: "192 kbps", 128: "128 kbps" };
 
 export async function render(el, [tab = "library"], ctx) {
+  if (!TABS.some(([k]) => k === tab)) { location.replace("#/media"); return null; }
   ctx.crumbs([["#/media", "Media"], ...(tab === "library" ? [] : [["", TABS.find(([k]) => k === tab)[1]]])]);
   const { facets } = await media.list({ limit: 1 });
   el.innerHTML = `<div class="page-head"><div><span class="kicker">Media</span><h1>Your saved videos and audio</h1>
-      <p>Files live on the bot's machine; links to them are private and expire. Argus suggests tags — you confirm them.</p></div></div>
+      <p>Files live on the bot's machine; links to them are private and expire.${MEDIA_ONLY ? "" : " Argus suggests tags — you confirm them."}</p></div></div>
     <nav class="tablist media-tabs" role="tablist" aria-label="Media">${TABS.map(([k, label]) => `<a role="tab" href="#/media/${k}" aria-selected="${k === tab}">${esc(label)}${k === "review" && facets.pending ? ` <span class="count">${facets.pending}</span>` : ""}</a>`).join("")}</nav>
     <div id="notice" hidden></div><div id="tab"></div>`;
   const ctxT = { el, notice: $("#notice", el), root: $("#tab", el), facets, cleanups: [] };
@@ -119,7 +120,7 @@ async function getTab(t) {
       </form>
     </section>
     <section class="sec set-sec">
-      <div class="set-intro"><h2>From this device</h2><p>A video, an audio file, or a transcript (.txt .md .srt .vtt) to add to a research run.
+      <div class="set-intro"><h2>From this device</h2><p>A video, an audio file, or a transcript (.txt .md .srt .vtt)${MEDIA_ONLY ? "" : " to add to a research run"}.
         Up to ${s.upload_max_mb} MB, sent in pieces — keep the console open until it finishes.</p></div>
       <form class="set-panel" id="upload-form" novalidate>
         <div class="fields"><div class="field"><label for="file">File</label>
@@ -364,7 +365,7 @@ async function jobs(t) {
   let timer = null;
   let stopped = false;
   t.cleanups.push(() => { stopped = true; clearTimeout(timer); });
-  t.root.innerHTML = `<section class="sec"><div class="sec-head"><span class="kicker">Jobs</span><h2>Downloads, conversions, transcripts, tags, investigations</h2>
+  t.root.innerHTML = `<section class="sec"><div class="sec-head"><span class="kicker">Jobs</span><h2>Downloads, conversions, transcripts${MEDIA_ONLY ? "" : ", tags, investigations"}</h2>
       <p>Jobs run whether this console is open or not; this list is lost when the bot restarts (the files are not).</p></div>
       <div id="job-list"></div></section>`;
   const list = $("#job-list", t.root);
@@ -391,7 +392,7 @@ export async function settings(t) {
   const s = await media.settings();
   const c = s.settings;
   t.root.innerHTML = `<section class="sec set-sec">
-      <div class="set-intro"><h2>Media defaults</h2><p>Used by the Get tab, uploads and the chat. The speech-to-text engine itself is set on the <a href="#/engines">Engines</a> page.</p></div>
+      <div class="set-intro"><h2>Media defaults</h2><p>Used by the Get tab, uploads and the chat.${MEDIA_ONLY ? "" : ' The speech-to-text engine itself is set on the <a href="#/engines">Engines</a> page.'}</p></div>
       <form class="set-panel" id="media-settings" novalidate>
         <div class="set-row"><label class="set-l" for="vq"><b>Video quality</b><small>Also the chat's /quality.</small></label>
           <select class="input" id="vq" name="video_quality">${qualityOptions(null, c.video_quality)}</select></div>
@@ -401,14 +402,14 @@ export async function settings(t) {
           <input class="input" id="lang" name="language" type="text" maxlength="3" value="${esc(c.language)}" placeholder="auto"></div>
         <div class="set-row"><span class="set-l"><b>Timestamps</b><small>[m:ss] on each transcript line.</small></span>
           <input class="switch" type="checkbox" name="timestamps" aria-label="Timestamps"${c.timestamps ? " checked" : ""}></div>
-        <div class="set-row"><span class="set-l"><b>Suggest tags automatically</b><small>After each download, upload and transcript (uses the cheap model tier).</small></span>
+        ${MEDIA_ONLY ? "" : `<div class="set-row"><span class="set-l"><b>Suggest tags automatically</b><small>After each download, upload and transcript (uses the cheap model tier).</small></span>
           <input class="switch" type="checkbox" name="auto_tag" aria-label="Suggest tags automatically"${c.auto_tag ? " checked" : ""}></div>
         <div class="set-row"><span class="set-l"><b>Sync to Swiss knife</b><small id="swiss-hint">${swissHint(s.swiss)}</small></span>
-          <input class="switch" type="checkbox" name="swiss_sync" aria-label="Sync to Swiss knife"${c.swiss_sync ? " checked" : ""}${s.swiss && s.swiss.configured ? "" : " disabled"}></div>
+          <input class="switch" type="checkbox" name="swiss_sync" aria-label="Sync to Swiss knife"${c.swiss_sync ? " checked" : ""}${s.swiss && s.swiss.configured ? "" : " disabled"}></div>`}
         <div class="set-row"><label class="set-l" for="hours"><b>Link lifetime</b><small>Hours a download or player link works (1–168).</small></label>
           <input class="input" id="hours" name="link_hours" type="number" min="1" max="168" value="${c.link_hours}"></div>
         <div class="set-panel-f"><span class="hint">ffmpeg: ${s.ffmpeg ? "available" : "missing"} · uploads up to ${s.upload_max_mb} MB</span>
-          ${s.swiss && s.swiss.configured ? `<button class="btn" type="button" id="swiss-all"><i data-icon="upload"></i>Sync all now</button>` : ""}
+          ${!MEDIA_ONLY && s.swiss && s.swiss.configured ? `<button class="btn" type="button" id="swiss-all"><i data-icon="upload"></i>Sync all now</button>` : ""}
           <button class="btn btn-a" type="submit"><i data-icon="check"></i>Save</button></div>
       </form></section>`;
   const form = $("#media-settings", t.root);
@@ -417,8 +418,8 @@ export async function settings(t) {
     e.preventDefault();
     const body = { video_quality: form.video_quality.value, mp3_quality: form.mp3_quality.value,
                    language: form.language.value.trim().toLowerCase(), timestamps: form.timestamps.checked,
-                   auto_tag: form.auto_tag.checked, link_hours: Number(form.link_hours.value),
-                   swiss_sync: form.swiss_sync.checked };
+                   link_hours: Number(form.link_hours.value),
+                   ...(MEDIA_ONLY ? {} : { auto_tag: form.auto_tag.checked, swiss_sync: form.swiss_sync.checked }) };
     const r = await act(submit, t.notice, () => media.saveSettings(body));
     if (r) toast("Media settings saved.", "cost", "Settings");
   });

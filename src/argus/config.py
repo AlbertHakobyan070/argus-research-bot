@@ -82,6 +82,7 @@ class Settings:
     # are read by the engines registry only (registry.default_paths).
     webapp_enabled: bool = True
     webapp_port: int = 8787
+    media_only: bool = False                # ARGUS_MEDIA_ONLY: save and convert media, no research at all
     cancel_drain_timeout_s: float = 300.0   # cancel: wait this long for the drain, then task.cancel()
     shutdown_drain_s: float = 120.0         # shutdown: bound on draining every live run
 
@@ -144,6 +145,7 @@ class Settings:
             history_root=history_root,
             ffmpeg_path=os.environ.get("ARGUS_FFMPEG") or None,
             webapp_enabled=_bool_env("ARGUS_WEBAPP_ENABLED", cls.webapp_enabled),
+            media_only=_bool_env("ARGUS_MEDIA_ONLY", cls.media_only),
             webapp_port=int(os.environ.get("ARGUS_WEBAPP_PORT") or cls.webapp_port),
             cancel_drain_timeout_s=float(os.environ.get("ARGUS_CANCEL_DRAIN_TIMEOUT_S")
                                          or cls.cancel_drain_timeout_s),
