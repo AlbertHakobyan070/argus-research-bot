@@ -226,7 +226,7 @@ def media_settings(root: Path):
     """The ``Settings`` fields the media routes read, every root under ``root``."""
     from types import SimpleNamespace
     return SimpleNamespace(media_root=root / "media", transcripts_root=root / "transcripts",
-                           history_root=root / "history", reports_root=root / "reports")
+                           history_root=root / "history", reports_root=root / "reports", media_only=False)
 
 
 def seed_run(fake: FakeRuns, app: web.Application, run_id: str, *, status: str = "running",
