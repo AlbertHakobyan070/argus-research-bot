@@ -9,8 +9,9 @@ most 1024 UTF-8 bytes, any key may be missing::
     t   title                              m   meta line ("Fireship · 12:34 · youtube")
     f   v|a (video or mp3)                 vq  video heights ["2160", …, "360"]
     aq  mp3 options ["320", "v0", …]       q   chosen height   a  chosen mp3 option
+    o   what a post without a video holds ("3 photos"): nothing to choose
     sz  size estimate ("≈ 84 MB")          p   percent 0-100 (dl)
-    st  video|audio|download|merging|converting|finishing|queued|starting
+    st  video|audio|download|photos|merging|converting|finishing|queued|starting
     g   "35.2 / 84.0 MB"   e  ETA "0:31"   r   done summary    err  error text
 
 The widget sends only "f:v", "f:a", "q:<height>", "a:<option>", "ok", "x",
@@ -28,7 +29,7 @@ from pathlib import Path
 import pytest
 
 WIDGET = Path(__file__).resolve().parents[1] / "src" / "argus" / "assets" / "widgets" / "media_card.html"
-SCHEMA = {"v", "n", "ph", "t", "m", "f", "vq", "aq", "q", "a", "sz", "p", "st", "g", "e", "r", "err"}
+SCHEMA = {"v", "n", "ph", "t", "m", "f", "vq", "aq", "q", "a", "o", "sz", "p", "st", "g", "e", "r", "err"}
 REQUESTS = {"f:v", "f:a", "ok", "x", "retry"}
 OPTION_REQUEST = re.compile(r"^(q|a):\w+$")
 TITLE = ("Разбор архитектуры трансформера и механизма внимания " * 3)[:90]
@@ -55,6 +56,7 @@ def _samples() -> dict[str, dict]:
         "read": {"v": 1, "ph": "read"},
         "pick": {**base, "ph": "pick", "f": "v", "vq": vq, "aq": aq, "q": "1080", "a": "320", "sz": "≈ 84 MB"},
         "pick_a": {**base, "ph": "pick", "f": "a", "vq": vq, "aq": aq, "q": "1080", "a": "320", "sz": "≈ 9.6 MB"},
+        "photos": {**base, "ph": "pick", "f": "v", "o": "3 photos"},
         "queue": {**base, "ph": "queue", "f": "v", "q": "1080", "st": "queued"},
         "dl": {**base, "ph": "dl", "f": "v", "q": "1080", "st": "video", "p": 42, "g": "35.2 / 84.0 MB", "e": "0:31"},
         "done": {**base, "ph": "done", "f": "v", "r": "1080p MP4 · 84.1 MB"},
@@ -216,6 +218,7 @@ def test_script_renders_every_phase_and_fallback(tmp_path):
     assert "1080p" in ph["pick"]["a"] and "≈ 84 MB" in ph["pick"]["a"] and not ph["pick"]["bar"]
     assert ph["pick_a"]["taps"] == ["f:v", "a:v0", "a:192", "a:128", "ok", "x"]
     assert "V0" in ph["pick_a"]["a"] and "kbps" in ph["pick_a"]["a"]
+    assert ph["photos"]["taps"] == ["ok", "x"] and "3 photos" in ph["photos"]["a"] and "Quality" not in ph["photos"]["a"]
     assert ph["queue"]["bar"] and ph["queue"]["width"] == "0%" and ph["queue"]["taps"] == ["x"]
     assert ph["dl"]["bar"] and ph["dl"]["width"] == "42%" and "42%" in ph["dl"]["a"]
     assert "35.2 / 84.0 MB" in ph["dl"]["g"] and "ETA 0:31" in ph["dl"]["g"] and ph["dl"]["taps"] == ["x"]

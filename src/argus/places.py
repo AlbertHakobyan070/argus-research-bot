@@ -7,9 +7,12 @@ a server's address away and let a home connection in, YouTube above all. So each
 (console Settings → Downloads) that counts from the next link on, without a restart. The helpers' addresses
 are not: only the bot's own environment names them, so nobody who reaches the console can point it elsewhere.
 
+There are two tools: yt-dlp for videos and sound, and gallery-dl for the photos of a post (``gallery``; it
+counts once it is installed on this machine), usually asked when yt-dlp has found no video.
+
 ``download_media``, ``probe_url`` and ``youtube_video_transcript`` stand in front of the functions of those
-names in ``media`` and ``tools`` and take the same arguments. Whichever machine fetched a file, it ends up in
-the same folder. Without a helper everything runs here.
+names in ``media``, ``gallery`` and ``tools`` and take the same arguments. Whichever machine fetched a file, it
+ends up in the same folder. Without a helper everything runs here.
 """
 from __future__ import annotations
 
@@ -29,7 +32,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from pydantic import BaseModel, NonNegativeInt
 
-from . import media, tools
+from . import gallery, media, tools
 from .media import MediaResult
 from .updates import installed
 
@@ -37,52 +40,58 @@ logger = logging.getLogger("argus.media")
 
 KEY = "media.orders"         # library setting: {site: [entry, ...]}
 HERE = "here"
-TOOLS = ("yt-dlp",)
+TOOLS = {"yt-dlp": media, "gallery-dl": gallery}
 CONNECT_S = 6.0              # a machine that is off does not answer at all
 SILENCE_S = 45.0             # a helper at work says something every helper.HEARTBEAT_S
 
 _HERE, _HELPER = "yt-dlp@here", "yt-dlp@helper"      # @helper: every helper, in the order ARGUS_HELPERS names them
+_PHOTOS_HERE, _PHOTOS_HELPER = "gallery-dl@here", "gallery-dl@helper"
 
 
 class Site(NamedTuple):
     name: str
     hosts: tuple[str, ...]   # and every name below them
-    order: tuple[str, ...]   # unless the user set another
+    order: tuple[str, ...]   # unless the user set another; a helper takes only what this names for it
 
 
 # Measured in December 2026 with public links, from a data centre and from a home line: YouTube and Bilibili let
-# only the home line in, Tumblr only the data centre, VK and LinkedIn the home line more often. The others treat
-# both alike; their second entry is for the day one of them blocks the first address.
+# only the home line in, Tumblr only the data centre, VK and LinkedIn the home line more often. Facebook shows its
+# photos to the home line only. The others treat both alike; their second entry is for the day one of them blocks
+# the first address. Bluesky and Tumblr have none: there a post can name any address for its files, and a helper
+# would follow it into its own network.
 # ponytail: share links that only redirect (b23.tv, fb.watch, …/share/…) are followed here, not by a helper.
 SITES: dict[str, Site] = {
     "youtube": Site("YouTube", ("youtube.com", "youtu.be", "youtube-nocookie.com"), (_HELPER,)),
-    **{key: Site(name, hosts, (_HERE, _HELPER)) for key, name, hosts in (
+    **{key: Site(name, hosts, (_HERE, _HELPER, *photos)) for key, name, hosts, *photos in (
         ("instagram", "Instagram", ("instagram.com",)),
-        ("x", "X", ("x.com", "twitter.com")),
+        ("x", "X", ("x.com", "twitter.com"), _PHOTOS_HERE, _PHOTOS_HELPER),
         ("tiktok", "TikTok", ("tiktok.com",)),
-        ("facebook", "Facebook", ("facebook.com", "fb.watch")),
+        ("facebook", "Facebook", ("facebook.com", "fb.watch"), _PHOTOS_HELPER),
         ("reddit", "Reddit", ("reddit.com", "redd.it")),
         ("vimeo", "Vimeo", ("vimeo.com",)),
         ("linkedin", "LinkedIn", ("linkedin.com",)),
         ("vk", "VK", ("vk.com", "vk.ru", "vkvideo.ru")),
         ("twitch", "Twitch", ("twitch.tv",)),
         ("soundcloud", "SoundCloud", ("soundcloud.com",)),
-        ("pinterest", "Pinterest", ("pinterest.com", "pin.it")),
-        ("bluesky", "Bluesky", ("bsky.app",)),
+        ("pinterest", "Pinterest", ("pinterest.com", "pin.it"), _PHOTOS_HERE, _PHOTOS_HELPER),
         ("dailymotion", "Dailymotion", ("dailymotion.com", "dai.ly")),
     )},
-    "tumblr": Site("Tumblr", ("tumblr.com",), (_HERE,)),
+    "bluesky": Site("Bluesky", ("bsky.app",), (_HERE, _PHOTOS_HERE)),
+    "tumblr": Site("Tumblr", ("tumblr.com",), (_HERE, _PHOTOS_HERE)),
     "bilibili": Site("Bilibili", ("bilibili.com", "b23.tv"), (_HELPER, _HERE)),
 }
 OTHER = "other"              # any other link: here, since a helper takes the sites above and nothing else
 
 _SPEC = re.compile(r"([a-z][a-z0-9-]{0,19})=(https?://(?:\[[0-9a-fA-F:]+\]|[\w.-]+):\d{1,5})/?")
 _UNSAVED = "it was fetched, but could not be saved on the bot's machine"
-# What another machine would meet too: the post is gone, the time is up, the file has no room here.
-_FINAL = re.compile(r"private video|has been (?:removed|deleted)|no longer available|http error 404|\ds ceiling|"
+# What another machine would meet too: the post is gone, the time is up, the file has no room here. A 404 is no such
+# word: Facebook gives it to a server for posts that a home line can open.
+_FINAL = re.compile(r"private video|has been (?:removed|deleted)|no longer available|could not be found|\ds ceiling|"
                     + re.escape(_UNSAVED), re.I)
 _FULL = re.compile(r"no space left|not enough space", re.I)
-_NO_VIDEO = re.compile(r"no video could be found|there is no video in this post|no media found|is not a video", re.I)
+# There is nothing for this tool, wherever the post is read; the other tool may still have something.
+_NOTHING = re.compile(r"no video could be found|there is no video in this post|no media found|is not a video|"
+                      r"\[pinterest\].*no video formats found|no photos in this post", re.I)
 
 _orders: dict[str, list[str]] = {}       # the user's orders, by site
 _public_only = False                     # see load
@@ -113,22 +122,23 @@ def site_of(url: str) -> str:
     return next((key for key, s in SITES.items() if any(host == h or host.endswith("." + h) for h in s.hosts)), OTHER)
 
 
-def choices() -> list[str]:
-    """Every entry an order can hold now."""
-    return [f"{tool}@{place}" for place in (HERE, *helpers()) for tool in TOOLS]
-
-
 def usual(site: str) -> list[str]:
     """The order a site has as long as the user set no other."""
-    names, out = list(helpers()), []
+    names, photos, out = list(helpers()), installed("gallery-dl"), []
     for entry in SITES[site].order if site in SITES else (_HERE,):
         tool, _, place = entry.partition("@")
-        out += [f"{tool}@{n}" for n in names] if place == "helper" else [entry]
+        if tool == "yt-dlp" or photos:
+            out += [f"{tool}@{n}" for n in names] if place == "helper" else [entry]
     return out or [_HERE]
 
 
+def choices(site: str) -> list[str]:
+    """Every entry the order of a site can hold now."""
+    return [_HERE, *(e for e in usual(site) if e != _HERE)]
+
+
 def order(site: str) -> list[str]:
-    known = choices()                            # a helper taken out of the environment leaves the orders too
+    known = choices(site)                        # a helper taken out of the environment leaves the orders too
     return [e for e in _orders.get(site, ()) if e in known] or usual(site)
 
 
@@ -147,7 +157,7 @@ async def save(lib, site: str, entries: list[str] | None) -> None:
     """Keep the user's order for a site; None: the usual one again."""
     if not isinstance(site, str) or site not in SITES:
         raise ValueError(f"unknown site {site!r}")
-    known = choices()
+    known = choices(site)
     if entries is not None and not (isinstance(entries, list) and entries and all(e in known for e in entries)
                                     and len(set(entries)) == len(entries)):
         raise ValueError(f"an order is a list of different entries out of: {', '.join(known)}")
@@ -191,16 +201,19 @@ class Refused(RuntimeError):
     """A link that is not fetched, whatever machine would."""
 
 
-async def _ask[T](url: str, attempt: Callable[[str, str], Awaitable[tuple[T, str | None]]]) -> tuple[T, str | None]:
+async def _ask[T](url: str, attempt: Callable[[str, str], Awaitable[tuple[T, str | None]]], *,
+                  photos: bool = False) -> tuple[T, str | None]:
     """The link's entries, one after the other, until ``attempt(tool, place)`` has no error: its answer and None,
-    or the last answer and why each of them failed. ``Refused`` before any of them (see ``_refusal``)."""
+    or the last answer and why each of them failed. ``Refused`` before any of them (see ``_refusal``). gallery-dl
+    is left out without ``photos``, and for a link that names no single post."""
     if (why := await _refusal(url)) is not None:
         raise Refused(why)
+    photos = photos and gallery.takes(url)
     failed: list[tuple[str, str, str]] = []      # tool, place, why
-    for entry in order(site_of(url)):
+    for entry in [e for e in order(site_of(url)) if photos or not e.startswith("gallery-dl@")] or [_HERE]:
         tool, _, place = entry.partition("@")
-        if any(t == tool and _NO_VIDEO.search(why) for t, _, why in failed):
-            continue                             # the post has no video, wherever it is read
+        if any(t == tool and _NOTHING.search(why) for t, _, why in failed):
+            continue
         answer, error = await attempt(tool, place)
         if error is None:
             return answer, None
@@ -211,10 +224,11 @@ async def _ask[T](url: str, attempt: Callable[[str, str], Awaitable[tuple[T, str
     if len(failed) == 1 and failed[0][1] == HERE:
         return answer, failed[0][2]
     lines, hints = [], []
-    for _, place, why in failed:
+    both = len({tool for tool, _, _ in failed}) > 1
+    for tool, place, why in failed:
         line, hint = _reason(why)
-        lines.append(("The bot's machine" if place == HERE else place) + f": {line}")
-        if hint and hint not in hints:
+        lines.append(("The bot's machine" if place == HERE else place) + (f" ({tool})" if both else "") + f": {line}")
+        if hint and hint not in hints and not (both and _NOTHING.search(why)):
             hints.append(hint)
     return answer, "\n".join(lines) + "".join(f"\n\n💡 {h}" for h in hints)
 
@@ -232,38 +246,47 @@ async def _refusal(url: str) -> str | None:
     return None
 
 
+def run(tool: str, url: str, *, dest_root: Path | str, quality: str, audio: str | None, any_url: bool,
+        on_status: Callable[[dict], None] | None) -> Awaitable[MediaResult]:
+    """One download by one tool, on this machine."""
+    if tool == "gallery-dl":
+        return gallery.download_media(url, dest_root=dest_root, on_status=on_status)
+    return media.download_media(url, dest_root=dest_root, quality=quality, audio=audio, any_url=any_url, on_status=on_status)
+
+
 async def download_media(url: str, *, dest_root: Path | str, quality: str = "auto", audio: str | None = None,
-                         any_url: bool = False, on_status: Callable[[dict], None] | None = None) -> MediaResult:
+                         any_url: bool = False, photos: bool = False,
+                         on_status: Callable[[dict], None] | None = None) -> MediaResult:
     """``media.download_media`` through the link's order. ``by`` names the entry that did it (or failed last). A
-    helper adds one stage, ``transfer``: the file on its way from there."""
+    helper adds one stage, ``transfer``: the file on its way from there. ``photos``: a post without a video may
+    bring its photos instead (never for an mp3); who asks for sound only leaves it out."""
     if not any_url and media.detect_platform(url) is None:
         return await media.download_media(url, dest_root=dest_root)       # says which links it takes
 
     async def attempt(tool: str, place: str) -> tuple[MediaResult, str | None]:
         if place == HERE:
-            r = await media.download_media(url, dest_root=dest_root, quality=quality, audio=audio, any_url=any_url,
-                                           on_status=on_status)
+            r = await run(tool, url, dest_root=dest_root, quality=quality, audio=audio, any_url=any_url, on_status=on_status)
         else:
             try:
-                r = await _fetch(place, url, dest_root=dest_root, quality=quality, audio=audio, on_status=on_status)
+                r = await _fetch(place, url, tool=tool, dest_root=dest_root, quality=quality, audio=audio, on_status=on_status)
             except (RuntimeError, OSError) as e:
                 r = MediaResult(ok=False, url=url, platform=media.detect_platform(url) or OTHER, error=_why(e))
         return r.model_copy(update={"by": f"{tool}@{place}"}), None if r.ok else r.error or "no reason given"
 
     try:
-        r, error = await _ask(url, attempt)
+        r, error = await _ask(url, attempt, photos=photos and not audio)
     except Refused as e:
         return MediaResult(ok=False, url=url, platform=OTHER, error=str(e))
     return r if error is None else r.model_copy(update={"error": error})
 
 
 async def probe_url(url: str, *, timeout_s: int = 90) -> dict[str, Any]:
-    """``media.probe_url`` through the link's order."""
-    async def attempt(_tool: str, place: str) -> tuple[dict | None, str | None]:
+    """``media.probe_url`` through the link's order. ``offer`` in the answer: these are photos, and how many."""
+    async def attempt(tool: str, place: str) -> tuple[dict | None, str | None]:
         try:
             if place == HERE:
-                return await media.probe_url(url, timeout_s=timeout_s), None
-            said = await _json(place, "/probe", {"url": url}, total=timeout_s + 10)
+                return await TOOLS[tool].probe_url(url, timeout_s=timeout_s), None
+            said = await _json(place, "/probe", {"url": url, "tool": tool}, total=timeout_s + 10)
         except RuntimeError as e:
             return None, str(e) or "no reason given"
         if not isinstance(info := said.get("probe"), dict):
@@ -271,7 +294,7 @@ async def probe_url(url: str, *, timeout_s: int = 90) -> dict[str, Any]:
         info["sizes"] = {int(h): n for h, n in (info.get("sizes") or {}).items()}         # JSON made its keys text
         return info, None
 
-    info, error = await _ask(url, attempt)
+    info, error = await _ask(url, attempt, photos=True)
     if error is not None:
         raise RuntimeError(error)
     return info
@@ -360,12 +383,12 @@ async def _captions(place: str, url: str, *, langs: str = "en.*", timeout: int =
 
 
 class _File(BaseModel):
-    field: Literal["path", "info_json_path", "thumb_path"]      # of the MediaResult
+    field: Literal["path", "more", "info_json_path", "thumb_path"]      # of the MediaResult
     name: str
     size: NonNegativeInt
 
 
-async def _fetch(place: str, url: str, *, dest_root: Path | str, quality: str, audio: str | None,
+async def _fetch(place: str, url: str, *, tool: str, dest_root: Path | str, quality: str, audio: str | None,
                  on_status: Callable[[dict], None] | None) -> MediaResult:
     """One download by a helper. Its answer: JSON lines with the downloader's stages as they come, one with the
     result and its files' names and sizes, then the files themselves, one after the other."""
@@ -379,7 +402,7 @@ async def _fetch(place: str, url: str, *, dest_root: Path | str, quality: str, a
         except Exception:
             logger.exception("on_status callback failed")
 
-    async with _call(place, "/fetch", {"url": url, "quality": quality, "audio": audio}) as r:
+    async with _call(place, "/fetch", {"url": url, "tool": tool, "quality": quality, "audio": audio}) as r:
         said: dict[str, Any] = {}
         async for line in r.content:
             try:
@@ -408,7 +431,7 @@ def _plain(name: str) -> str:
 
 
 async def _receive(content: aiohttp.StreamReader, files: list[_File], folder: Path, place: str,
-                   tell: Callable[[dict], None]) -> dict[str, str]:
+                   tell: Callable[[dict], None]) -> dict[str, str | list[str]]:
     """The files as they come in, under their names only once all of them are complete: ``{result field: path}``."""
     # ponytail: a transfer that breaks starts over; resume when long videos over a weak line make that hurt.
     total, done, since = sum(f.size for f in files), 0, time.monotonic()
@@ -434,4 +457,4 @@ async def _receive(content: aiohttp.StreamReader, files: list[_File], folder: Pa
         for _, part in coming:
             part.unlink(missing_ok=True)
         raise
-    return {f.field: str(folder / f.name) for f in files}
+    return {**{f.field: str(folder / f.name) for f in files}, "more": [str(folder / f.name) for f in files if f.field == "more"]}

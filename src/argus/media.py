@@ -299,11 +299,15 @@ def explain_error(stderr: str) -> str:
     return (stderr or "").strip()
 
 
+IMAGE_EXTS: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif")
+
+
 class MediaResult(BaseModel):
     ok: bool
     url: str = ""
     platform: str = ""
     path: str = ""
+    more: list[str] = []     # the further files of a post (its photos)
     info_json_path: str = ""
     thumb_path: str = ""
     title: str = ""
@@ -768,34 +772,38 @@ _DURATION_RE = re.compile(r"Duration:\s*(\d+):(\d\d):(\d\d(?:\.\d+)?)")
 _OUT_TIME_RE = re.compile(r"^out_time_(?:us|ms)=(\d+)$")
 
 
+async def _output(cmd: list[str], *, timeout_s: float) -> tuple[int, str, str]:
+    """Run a program that reads a link: its exit code, what it printed and its
+    stderr. That is often one line of several hundred KB, so this is
+    communicate(), not the line-streaming runner (its readline limit is 64 KB)."""
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    kw: dict[str, Any] = {} if os.name == "nt" else {"start_new_session": True}      # _kill_tree kills its group
+    proc = await asyncio.create_subprocess_exec(
+        *cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env, **kw)
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout_s)
+    except BaseException as e:                  # timeout or cancel: never leave it running
+        _kill_tree(proc.pid)
+        await proc.wait()
+        if isinstance(e, TimeoutError):
+            raise RuntimeError(f"reading the link timed out after {timeout_s}s") from e
+        raise
+    return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace").strip()
+
+
 async def probe_url(url: str, *, timeout_s: int = 90) -> dict[str, Any]:
     """What a link offers, without downloading: title, duration, uploader,
     the video heights on offer (short side, i.e. orientation-free) with their
     approximate download sizes (``sizes``, heights of unknown size left out),
     the best audio bitrate and size, the id and the thumbnail URL. Raises
     ``RuntimeError`` with the downloader's explained error."""
-    # One JSON line of often several hundred KB: communicate(), not the
-    # line-streaming runner (its readline limit is 64 KB).
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    kw: dict[str, Any] = {} if os.name == "nt" else {"start_new_session": True}      # _kill_tree kills its group
-    proc = await asyncio.create_subprocess_exec(
-        *_YTDLP_PREFIX, "-J", "--no-playlist", "--no-warnings", url,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env, **kw)
+    code, out, stderr = await _output([*_YTDLP_PREFIX, "-J", "--no-playlist", "--no-warnings", url], timeout_s=timeout_s)
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout_s)
-    except BaseException as e:                  # timeout or cancel: never leave yt-dlp running
-        _kill_tree(proc.pid)
-        await proc.wait()
-        if isinstance(e, TimeoutError):
-            raise RuntimeError(f"reading the link timed out after {timeout_s}s") from e
-        raise
-    try:
-        info = json.loads(out.decode("utf-8", "replace"))
+        info = json.loads(out)
     except ValueError:
         info = None
     if not isinstance(info, dict):              # nothing, or the ``null`` it writes when a site refuses
-        stderr = err.decode("utf-8", "replace").strip()
-        raise RuntimeError(explain_error(stderr or f"yt-dlp exited {proc.returncode} without metadata")[-800:])
+        raise RuntimeError(explain_error(stderr or f"yt-dlp exited {code} without metadata")[-800:])
     fmts = info.get("formats") or []
     vids = [f for f in fmts if f.get("vcodec") not in (None, "none") and f.get("width") and f.get("height")]
     heights = sorted({min(f["width"], f["height"]) for f in vids})
@@ -835,15 +843,16 @@ async def media_duration(path: Path | str, *, ffmpeg: str | None = None) -> floa
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else None
 
 
-async def make_thumbnail(src: Path | str, dest: Path | str, *, ffmpeg: str | None = None) -> bool:
-    """One frame of ``src`` (3 s in, 480 px wide) as a jpg; False when there
+async def make_thumbnail(src: Path | str, dest: Path | str, *, at_s: int = 3, ffmpeg: str | None = None) -> bool:
+    """One frame of ``src`` (``at_s`` seconds in, 0 for a photo; 480 px wide) as a jpg; False when there
     is no ffmpeg or no video frame (an audio file) — a card shows its glyph."""
     ffmpeg = ffmpeg or resolve_ffmpeg()
     if not ffmpeg:
         return False
     try:
-        await _run_ffmpeg([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss", "3", "-i",
-                           str(src), "-frames:v", "1", "-vf", "scale=480:-2", str(dest)], timeout_s=60)
+        # "-ss 0" is not the same as none: in a still picture ffmpeg 9 then finds nothing.
+        await _run_ffmpeg([ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y", *(("-ss", str(at_s)) if at_s else ()),
+                           "-i", str(src), "-frames:v", "1", "-vf", "scale=480:-2", str(dest)], timeout_s=60)
     except RuntimeError as e:
         logger.info("no thumbnail for %s: %s", src, e)
         return False

@@ -343,7 +343,7 @@ async def test_a_card_shows_the_picture_beside_its_file(client, lib, roots, name
 async def test_the_disk_is_not_asked_for_pictures_on_the_event_loop(client, lib, roots, monkeypatch):
     a = await _add(lib, _file(roots.media_root, "x/talk.mp4"))
     on_loop = []
-    monkeypatch.setattr(ms, "thumb_path", lambda _: on_loop.append(threading.current_thread() is threading.main_thread()))
+    monkeypatch.setattr(ms, "thumb_path", lambda *_: on_loop.append(threading.current_thread() is threading.main_thread()))
     for url in ("/api/media", f"/api/media/{a}"):
         assert (await client.get(url, headers=auth())).status == 200
     assert on_loop == [False, False]

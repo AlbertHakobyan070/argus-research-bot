@@ -85,7 +85,7 @@ async function mediaDefaults(el) {
 
 /** Who fetches links, in which order; `p`: what `GET /api/media/places` says, `site`: the one to change. */
 export function placesHtml(p, site) {
-  const tools = new Set(p.choices.map((c) => c.split("@")[0]));
+  const tools = new Set(p.sites.flatMap((s) => s.choices).map((c) => c.split("@")[0]));
   const words = (entry) => {
     const [tool, name] = entry.split("@"), place = name === "here" ? "the bot's machine" : name;
     return tools.size > 1 ? `${place} (${tool})` : place;
@@ -94,22 +94,22 @@ export function placesHtml(p, site) {
   const machines = p.machines.map((m) => `<div class="set-row"><span class="set-l"><b>${m.name === "here" ? "The bot's machine" : esc(m.name)}
         <span class="status" data-s="${m.ok ? "good" : "critical"}">${m.ok ? "answers" : "does not answer"}</span></b>
       <small>${m.ok ? versions(m) : esc(m.error)}</small></span></div>`).join("");
-  if (p.choices.length < 2) {
-    return `${machines}<div class="set-row stack"><p class="hint">Some sites, YouTube above all, refuse servers. A helper on a machine at home fetches
-      those links for the bot, which finds it by <code>ARGUS_HELPERS</code> (see the help).</p></div>`;
-  }
+  const hint = p.machines.length > 1 ? "" : `<div class="set-row stack"><p class="hint">Some sites, YouTube above all, refuse servers.
+      A helper on a machine at home fetches those links for the bot, which finds it by <code>ARGUS_HELPERS</code> (see the help).</p></div>`;
+  if (!p.sites.some((s) => s.choices.length > 1)) return machines + hint;
   const groups = new Map();
   [...p.sites, { name: "every other link", order: ["yt-dlp@here"] }].forEach((s) => { const who = s.order.map(words).join(", then "); groups.set(who, [...(groups.get(who) || []), s.name]); });
   const now = p.sites.find((s) => s.id === site);
   const option = (value, text, on) => `<option value="${esc(value)}"${on ? " selected" : ""}>${esc(text)}</option>`;
   const step = (_, i) => `<li><select class="input" aria-label="Step ${i + 1}">${i ? option("", "nobody else", !now.order[i]) : ""}${
-    p.choices.map((c) => option(c, words(c), c === now.order[i])).join("")}</select></li>`;
-  return `${machines}
-    <div class="set-row stack"><span class="set-l"><b>Who is asked, in order</b></span>
+    now.choices.map((c) => option(c, words(c), c === now.order[i])).join("")}</select></li>`;
+  return `${machines}${hint}
+    <div class="set-row stack"><span class="set-l"><b>Who is asked, in order</b>${tools.size > 1
+    ? "<small>yt-dlp fetches videos and sound, gallery-dl the photos of a post.</small>" : ""}</span>
       <ul class="dl-now">${[...groups].map(([who, names]) => `<li><b>${esc(who)}</b>: ${esc(names.join(", "))}</li>`).join("")}</ul></div>
     <div class="set-row"><label class="set-l" for="dl-site"><b>Change a site</b><small>It counts from the next link on.</small></label>
       <select class="input" id="dl-site">${p.sites.map((s) => option(s.id, s.name, s.id === site)).join("")}</select></div>
-    <form class="set-row stack" id="dl-order"><ol class="fallbacks">${p.choices.map(step).join("")}</ol>
+    <form class="set-row stack" id="dl-order"><ol class="fallbacks">${now.choices.map(step).join("")}</ol>
       <div class="btn-row"><button class="btn btn-a btn-s" type="submit" data-do="save"><i data-icon="check"></i>Save</button>${
     now.order.join() === now.usual.join() ? "" : '<button class="btn btn-s btn-ghost" type="button" data-do="usual">Usual order</button>'}</div></form>`;
 }
@@ -144,9 +144,9 @@ async function downloads(el) {
   paint();
 }
 
-function componentRow(c) {
+export function componentRow(c) {
   const versions = c.packages.map((p) => `${esc(p.name)} <span class="mono">${esc(p.installed || "not installed")}</span>`).join(" · ");
-  const current = c.packages[0].installed === c.latest;
+  const current = !!c.latest && c.packages[0].installed === c.latest;
   const st = c.restart_pending ? '<span class="status" data-s="serious">restart to apply</span>'
     : c.latest_error ? '<span class="status" data-s="critical">latest unknown</span>'
       : current ? '<span class="status" data-s="good">up to date</span>'
@@ -154,7 +154,7 @@ function componentRow(c) {
   return `<div class="set-row"><span class="set-l"><b>${esc(c.name)} ${st}</b>
       <small>${versions}${c.latest ? ` · latest <span class="mono">${esc(c.latest)}</span>` : ""}</small>
       <small>${esc(c.latest_error ? `PyPI: ${c.latest_error}` : c.note)}</small></span>
-    <button class="btn btn-s" type="button" data-update="${esc(c.name)}"${current ? " disabled" : ""}>${current ? "Up to date" : "Update"}</button></div>`;
+    <button class="btn btn-s" type="button" data-update="${esc(c.name)}"${current ? " disabled" : ""}>${current ? "Up to date" : c.packages[0].installed ? "Update" : "Install"}</button></div>`;
 }
 
 async function backend(el) {

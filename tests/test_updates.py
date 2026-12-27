@@ -8,6 +8,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from argus import updates
+from test_recipes_page import _js
 from webapp_fakes import FakeRuns, auth, make_app
 
 _DRY_DDGS = """Using Python 3.12.13 environment at: venv
@@ -126,6 +127,29 @@ async def test_only_the_owner_can_update(client, uv):
     r = await client.post("/api/updates/ddgs", headers=auth(user_id=7))
     assert r.status == 403 and uv["calls"] == []
     assert (await client.get("/api/updates", headers=auth(user_id=7))).status == 403
+
+
+async def test_a_tool_that_is_missing_is_listed_with_an_install_button(monkeypatch):
+    async def latest(client, package):
+        return "1.32.23"
+    monkeypatch.setattr(updates, "latest", latest)
+    monkeypatch.setattr(updates, "installed", lambda package: None if package == "gallery-dl" else "1.0")
+    row = next(c for c in await updates.status() if c["name"] == "gallery-dl")
+    assert row["packages"] == [{"name": "gallery-dl", "installed": None}] and not row["restart"]
+    html = _js("settings.js", "m.componentRow(v[0])", row)
+    assert ">Install</button>" in html and "not installed" in html and "1.32.23 available" in html
+    row["packages"][0]["installed"] = "1.32.1"
+    assert ">Update</button>" in _js("settings.js", "m.componentRow(v[0])", row)
+    row |= {"latest": None, "latest_error": "ConnectError"}                      # PyPI does not answer: still to be installed
+    row["packages"][0]["installed"] = None
+    assert ">Install</button>" in (html := _js("settings.js", "m.componentRow(v[0])", row)) and "disabled" not in html
+
+
+async def test_an_update_installs_a_tool_that_is_missing(uv):
+    uv["replies"] = ["Would install 1 package\n + gallery-dl==1.32.23\n", "Installed 1 package\n + gallery-dl==1.32.23\n"]
+    out = await updates.upgrade("gallery-dl")
+    assert uv["calls"][-1][-1] == "gallery-dl" and out["restart_needed"] is False
+    assert out["changes"] == [{"op": "install", "package": "gallery-dl", "version": "1.32.23"}]
 
 
 async def test_an_unknown_component_is_404_and_never_reaches_uv(client, uv):

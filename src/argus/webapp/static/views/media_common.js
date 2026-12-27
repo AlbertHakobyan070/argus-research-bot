@@ -4,8 +4,8 @@
 import { media } from "../api.js";
 import { $, $$, act, esc, MEDIA_ONLY, openLink, tg, toast } from "./common.js";
 
-export const TYPES = { "": "All", video: "Video", audio: "Audio", transcript: "Transcripts" };
-const TYPE_LABEL = { video: "Video", audio: "Audio", transcript: "Transcript" };
+export const TYPES = { "": "All", video: "Video", audio: "Audio", photo: "Photos", transcript: "Transcripts" };
+const TYPE_LABEL = { video: "Video", audio: "Audio", photo: "Photo", transcript: "Transcript" };
 
 export function bytes(n) {
   if (!n) return "—";
@@ -27,7 +27,7 @@ export function duration(s) {
 /** A signed link the server returned (relative) as an absolute URL on this console. */
 export const abs = (rel) => new URL(rel, location.origin).href;
 
-export const typeLabel = (it) => (it.format === "mp3" ? "MP3" : TYPE_LABEL[it.type] || it.type);
+export const typeLabel = (it) => (it.format === "mp3" ? "MP3" : it.holds || TYPE_LABEL[it.type] || it.type);
 export const facts = (it) => [it.platform, duration(it.duration_s), bytes(it.bytes)].filter(Boolean).join(" · ");
 export const tagChips = (tags) => tags.map((t) => `<span class="chip">#${esc(t)}</span>`).join("");
 
@@ -217,7 +217,7 @@ export function reposPanel(root, it, bookmarked, { onSaved } = {}) {
   let cancelWait = null;
   root.innerHTML = `<div class="repos-panel">
       ${rows.length ? `<ul class="repo-list">${rows.map((r) => repoRow(r, { tick: chosen.has(r.key), marked: marked.has(r.key), attached: pending && attachedKeys.has(r.key) })).join("")}</ul>`
-        : `<p class="meta">${inv.at ? "Nothing that checks out was found." : "Investigate reads the title, description, the uploader's comments and the transcript (it transcribes first when there is none), then checks every repo on GitHub and every site before it shows it."}</p>`}
+        : `<p class="meta">${inv.at ? "Nothing that checks out was found." : "Investigate reads the title, description, the uploader's comments and the transcript (a video or audio without one is transcribed first), then checks every repo on GitHub and every site before it shows it."}</p>`}
       ${skippedHtml(inv)}
       <div class="btn-row">
         ${rows.length ? `<button class="btn btn-a" type="button" data-act="save"><i data-icon="check"></i>${pending ? "Attach ticked" : "Save"}</button>` : ""}

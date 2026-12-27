@@ -34,7 +34,7 @@ from .engines import registry
 from .engines.registry import EngineConfigError
 from .engines.schema import EnginesConfig
 from .engines.transcribers import TranscribeError, asr_engine
-from .media import detect_platform
+from .media import IMAGE_EXTS, detect_platform
 from .places import download_media, youtube_video_transcript
 
 logger = logging.getLogger("argus.transcribe")
@@ -144,7 +144,7 @@ async def _asr(url: str, platform: str, out_dir: Path, cfg: EnginesConfig,
     if library is not None:
         try:
             existing = await library.get_asset_by_source(url, "media")
-            if existing and Path(existing["path"]).exists():
+            if existing and Path(existing["path"]).suffix.lower() not in IMAGE_EXTS and Path(existing["path"]).exists():
                 media_path = Path(existing["path"])
                 title = existing.get("title") or ""
         except Exception:

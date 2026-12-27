@@ -32,8 +32,10 @@ HERE, HOME = "yt-dlp@here", "yt-dlp@home"
 
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
+    """No helper, no order of the user's, and no gallery-dl, whatever is installed here."""
     monkeypatch.delenv("ARGUS_HELPERS", raising=False)
     monkeypatch.setattr(places, "_orders", {})
+    monkeypatch.setattr(places, "installed", lambda tool: None if tool == "gallery-dl" else "1.0")
 
 
 @pytest.fixture
@@ -179,13 +181,21 @@ async def test_one_entry_alone_says_its_reason_as_it_is(walk, monkeypatch):
     assert (await places.download_media(IG, dest_root="/v")).error == "ERROR: x\n\n💡 Hint."
 
 
-@pytest.mark.parametrize("error", ["ERROR: Private video. Sign in", "ERROR: This video has been removed by the uploader", "HTTP Error 404: Not Found",
+@pytest.mark.parametrize("error", ["ERROR: Private video. Sign in", "ERROR: This video has been removed by the uploader",
                                    "ERROR: unable to write data: [Errno 28] No space left on device", "download hit the 5400s ceiling"])
 async def test_what_no_other_machine_can_mend_ends_it(walk, error):
     answers, asked = walk
     answers["here"] = error
     r = await places.download_media(IG, dest_root="/v")
     assert not r.ok and asked == ["here"] and r.error == error
+
+
+async def test_a_404_may_be_meant_for_this_address_only(walk):
+    """Facebook says it to a server about posts that a home line can open."""
+    answers, asked = walk
+    answers["here"] = "ERROR: [facebook] 1: Unable to download webpage: HTTP Error 404: Not Found"
+    r = await places.download_media(IG, dest_root="/v")
+    assert r.ok and r.by == HOME and asked == ["here", "home"]
 
 
 async def test_a_post_without_a_video_is_not_asked_for_again_with_the_same_tool(walk):
@@ -579,8 +589,7 @@ async def test_the_settings_page_reads_and_sets_the_orders(client, home):
 
     said = await (await client.get("/api/media/places", headers=auth())).json()
     assert [(m["name"], m["ok"]) for m in said["machines"]] == [("here", True), ("home", True)]
-    assert said["choices"] == [HERE, HOME]
-    assert said["sites"][0] == {"id": "youtube", "name": "YouTube", "order": [HOME], "usual": [HOME]}
+    assert said["sites"][0] == {"id": "youtube", "name": "YouTube", "order": [HOME], "usual": [HOME], "choices": [HERE, HOME]}
     assert await put(site="youtube", order=[HOME, HERE]) == 200 and places.order("youtube") == [HOME, HERE]
     assert await put(site="youtube", order=None) == 200 and places.order("youtube") == [HOME]
     for body in ({"site": "x"}, {"site": "x", "order": ["yt-dlp@mars"]}, {"site": ["x"], "order": [HERE]}, {"site": "other", "order": [HERE]}):
@@ -590,11 +599,9 @@ async def test_the_settings_page_reads_and_sets_the_orders(client, home):
 
 SAID = {"machines": [{"name": "here", "ok": True, "tools": {"yt-dlp": "2026.1"}},
                      {"name": "home", "ok": False, "error": "cannot be reached. <b>Is</b> that machine on?"}],
-        "choices": [HERE, HOME],
-        "sites": [{"id": "youtube", "name": "YouTube", "order": [HOME], "usual": [HOME]},
-                  {"id": "x", "name": "X", "order": [HOME, HERE], "usual": [HERE, HOME]},
-                  {"id": "reddit", "name": "Reddit", "order": [HERE, HOME], "usual": [HERE, HOME]},
-                  {"id": "tiktok", "name": "TikTok", "order": [HERE, HOME], "usual": [HERE, HOME]}]}
+        "sites": [{"id": key, "name": name, "order": order, "usual": usual, "choices": [HERE, HOME]} for key, name, order, usual in (
+            ("youtube", "YouTube", [HOME], [HOME]), ("x", "X", [HOME, HERE], [HERE, HOME]),
+            ("reddit", "Reddit", [HERE, HOME], [HERE, HOME]), ("tiktok", "TikTok", [HERE, HOME], [HERE, HOME]))]}
 
 
 def _rows(html: str) -> list[str]:
@@ -617,15 +624,29 @@ def test_the_downloads_section_says_who_answers_and_what_is_asked_first():
 
 def test_every_step_of_a_long_order_is_shown():
     entries = [HERE, *(f"yt-dlp@{n}" for n in ("home", "mac", "attic", "office"))]
-    said = {**SAID, "choices": entries, "sites": [{"id": "x", "name": "X", "order": entries, "usual": entries}]}
+    said = {**SAID, "sites": [{"id": "x", "name": "X", "order": entries, "usual": entries, "choices": entries}]}
     editor = _js("settings.js", "m.placesHtml(v[0], 'x')", said).split('id="dl-order"')[1]
     assert re.findall(r"<option value=\"([^\"]*)\" selected>", editor) == entries
 
 
 def test_without_a_helper_the_downloads_section_says_what_one_is_for():
-    alone = {"machines": SAID["machines"][:1], "choices": [HERE], "sites": [{"id": "x", "name": "X", "order": [HERE], "usual": [HERE]}]}
+    alone = {"machines": SAID["machines"][:1], "sites": [{"id": "x", "name": "X", "order": [HERE], "usual": [HERE], "choices": [HERE]}]}
     html = _js("settings.js", "m.placesHtml(v[0], 'x')", alone)
     assert "ARGUS_HELPERS" in html and "<select" not in html       # one machine, one tool: nothing to choose
+
+
+def test_two_tools_are_told_apart_and_each_site_offers_its_own():
+    photos = "gallery-dl@here"
+    one = {"machines": SAID["machines"][:1], "sites": [
+        {"id": "youtube", "name": "YouTube", "order": [HERE], "usual": [HERE], "choices": [HERE]},
+        {"id": "x", "name": "X", "order": [HERE, photos], "usual": [HERE, photos], "choices": [HERE, photos]}]}
+    html = _js("settings.js", "m.placesHtml(v[0], 'x')", one)
+    rows = _rows(html)
+    assert "ARGUS_HELPERS" in html                                 # still only one machine
+    assert any("the bot's machine (yt-dlp), then the bot's machine (gallery-dl) : X" in r and "gallery-dl the photos of a post" in r for r in rows), rows
+    of = lambda text: re.findall(r"<option value=\"([^\"]*)\"", text.split('id="dl-order"')[1])                    # noqa: E731
+    assert of(html) == [HERE, photos, "", HERE, photos] and of(_js("settings.js", "m.placesHtml(v[0], 'youtube')", one)) == [HERE]
+    assert "gallery-dl" not in _js("settings.js", "m.placesHtml(v[0], 'x')", SAID)
 
 
 @pytest.mark.parametrize("first,then,third,order", [(HOME, HERE, "", [HOME, HERE]), (HERE, "", "", [HERE]), (HERE, "", HOME, [HERE, HOME]),

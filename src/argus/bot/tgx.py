@@ -22,17 +22,21 @@ _noticed: set[tuple[int, str]] = set()
 _sleep = asyncio.sleep   # the RetryAfter wait (tests patch it)
 
 
-async def _call(bot, method: str, params: dict[str, Any]) -> Any:
-    """One raw call. A ``RetryAfter`` (nothing was done) waits its
+async def patiently(send, *args, **kw) -> Any:
+    """One call to Telegram. A ``RetryAfter`` (nothing was done) waits its
     ``retry_after`` and tries once more, as progress.edit_text does; a
     second one propagates."""
-    kw = {k: v for k, v in params.items() if v is not None}
     try:
-        return await bot.do_api_request(method, api_kwargs=kw)
+        return await send(*args, **kw)
     except RetryAfter as e:
         wait = e.retry_after                     # int, or a timedelta under PTB_TIMEDELTA
         await _sleep(wait.total_seconds() if isinstance(wait, timedelta) else wait)
-    return await bot.do_api_request(method, api_kwargs=kw)
+    return await send(*args, **kw)
+
+
+async def _call(bot, method: str, params: dict[str, Any]) -> Any:
+    """One raw call."""
+    return await patiently(bot.do_api_request, method, api_kwargs={k: v for k, v in params.items() if v is not None})
 
 
 async def send_rich(bot, chat_id: int, html: str, *, reply_markup=None) -> int:

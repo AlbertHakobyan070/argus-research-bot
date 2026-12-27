@@ -16,7 +16,7 @@ fill the project's own description).
 ``/files/{token}/{name}`` is outside ``/api``: a ``<video>`` element or a
 phone's download manager cannot send the Authorization header, so the token
 (``media_service.sign_link``: asset, expiry, kind, HMAC) is the credential.
-It serves only the asset's registered file (or its thumbnail), only inside
+It serves only the asset's registered files (or their thumbnails), only inside
 the Argus roots, with Range support (seeking).
 
 Uploads are chunked so no request nears Cloudflare's ~100 MB body cap:
@@ -36,7 +36,7 @@ from urllib.parse import quote
 from aiohttp import web
 from telegram.error import TelegramError
 
-from .. import media, media_service as ms, places, swiss_sync
+from .. import gallery, media, media_service as ms, places, swiss_sync
 from .api import DEPS, ApiError, _bad, _body, _int_query, _ok, _opt
 
 logger = logging.getLogger("argus.webapp")
@@ -77,19 +77,28 @@ async def _require(lib, asset_id: int, kind: str | None = None) -> dict:
         raise _media_error(e) from None
 
 
-def _links(d, a: dict, hours: int) -> dict:
-    """Relative signed links (same origin; the page prefixes its origin when it needs an absolute one)."""
-    name = ms.download_name(a)
-    out = {"file": ms.link_url("", ms.sign_link(d.bot_token, a["asset_id"], "f", hours), name),
-           "download": ms.link_url("", ms.sign_link(d.bot_token, a["asset_id"], "d", hours), name)}
-    if ms.thumb_path(a):
-        out["thumb"] = ms.link_url("", ms.sign_link(d.bot_token, a["asset_id"], "t", hours), "thumb.jpg")
+def _links(d, a: dict, hours: int, n: int = 0) -> dict:
+    """Relative signed links to the item's ``n``-th file (same origin; the page prefixes its origin when it needs an absolute one)."""
+    def link(kind: str, name: str) -> str:
+        return ms.link_url("", ms.sign_link(d.bot_token, a["asset_id"], f"{kind}{n or ''}", hours), name)
+
+    name = ms.download_name(a, n)
+    out = {"file": link("f", name), "download": link("d", name)}
+    if ms.thumb_path(a, n):
+        out["thumb"] = link("t", "thumb.jpg")
     return out
+
+
+def _more(d, a: dict, hours: int) -> list[dict]:
+    """The further files of a post, those that are on disk."""
+    return [{"type": "photo" if f.suffix.lower() in media.IMAGE_EXTS else "video", "file_name": ms.download_name(a, n),
+             "links": _links(d, a, hours, n)} for n, f in enumerate(ms.files_of(a)) if n and f.is_file()]
 
 
 async def _item(d, a: dict, hours: int) -> dict:
     meta = a.get("meta") or {}
     return {"id": a["asset_id"], "kind": a["kind"], "type": ms.media_type(a), "title": a.get("title") or Path(a["path"]).name,
+            "holds": gallery.counted([f.name for f in ms.files_of(a)]) if meta.get("more") else None,
             "platform": a.get("platform"), "source_url": a.get("source_url"), "by": meta.get("by"), "bytes": a.get("bytes") or 0,
             "duration_s": a.get("duration_s"), "created_at": a.get("created_at"), "file_name": ms.download_name(a),
             "vault_name": Path(a["path"]).name,
@@ -117,9 +126,9 @@ def _job(job: ms.Job) -> web.Response:
 async def list_items(request: web.Request) -> web.Response:
     d, lib, _ = _ctx(request)
     q = request.query
-    kind = {"video": ("media", "video"), "audio": ("media", "audio"), "transcript": ("transcript", None)}
+    kind = {**{t: ("media", t) for t in ("video", "audio", "photo")}, "transcript": ("transcript", None)}
     if q.get("type") and q["type"] not in kind:
-        raise _bad("type must be video, audio or transcript")
+        raise _bad("type must be video, audio, photo or transcript")
     k, mt = kind.get(q.get("type") or "", (None, None))
     try:
         rows, total = await lib.search_assets(
@@ -145,7 +154,8 @@ async def get_item(request: web.Request) -> web.Response:
     present = await asyncio.to_thread(Path(a["path"]).is_file)
     keys = [r["key"] for r in a["meta"].get("repos") or []] + \
            [f["key"] for f in (a["meta"].get("investigate") or {}).get("found") or []]
-    return _ok({"item": await _item(d, a, hours), "parts": parts, "text": text, "present": present,
+    return _ok({"item": await _item(d, a, hours), "more": await asyncio.to_thread(_more, d, a, hours),
+                "parts": parts, "text": text, "present": present,
                 "public_url": d.bot_data.get("webapp_public_url") or None,
                 "facets": await lib.asset_facets(), "bookmarked": sorted(await lib.bookmarked_keys(keys))})
 
@@ -206,7 +216,7 @@ async def fetch(request: web.Request) -> web.Response:
             await ms.maybe_autotag(lib, job.asset_id, job.title)
 
     title = _opt(body, "title") or url
-    return _job(ms.start_job("fetch", f"{'MP3' if mode == 'mp3' else 'Video'} · {title}", work, then=then))
+    return _job(ms.start_job("fetch", f"{'MP3' if mode == 'mp3' else 'Download'} · {title}", work, then=then))
 
 
 async def convert(request: web.Request) -> web.Response:
@@ -363,7 +373,9 @@ async def jobs(request: web.Request) -> web.Response:
 async def get_settings(request: web.Request) -> web.Response:
     _, lib, _ = _ctx(request)
     return _ok({"settings": await ms.load_settings(lib), "mp3_qualities": list(media.MP3_QUALITIES),
-                "ffmpeg": bool(media.resolve_ffmpeg()), "upload_max_mb": _max_upload_bytes() // 1048576,
+                "ffmpeg": bool(media.resolve_ffmpeg()),
+                "photos": [s.name for key, s in places.SITES.items() if any(e.startswith("gallery-dl@") for e in places.order(key))],
+                "upload_max_mb": _max_upload_bytes() // 1048576,
                 "swiss": await swiss_sync.status(lib)})
 
 
@@ -379,11 +391,12 @@ async def swiss_sync_all(request: web.Request) -> web.Response:
 
 
 def _sites() -> list[dict]:
-    return [{"id": key, "name": s.name, "order": places.order(key), "usual": places.usual(key)} for key, s in places.SITES.items()]
+    return [{"id": key, "name": s.name, "order": places.order(key), "usual": places.usual(key), "choices": places.choices(key)}
+            for key, s in places.SITES.items()]
 
 
 async def get_places(_request: web.Request) -> web.Response:
-    return _ok({"machines": await places.machines(), "choices": places.choices(), "sites": _sites()})
+    return _ok({"machines": await places.machines(), "sites": _sites()})
 
 
 async def put_places(request: web.Request) -> web.Response:
@@ -542,18 +555,22 @@ async def serve_file(request: web.Request) -> web.StreamResponse:
     if d.library is None or d.settings is None:
         raise web.HTTPServiceUnavailable(text="the media library is not available")
     a = await d.library.get_asset(asset_id)
-    raw = a and (await asyncio.to_thread(ms.thumb_path, a) if kind == "t" else a["path"])
-    if not raw:
+    kind, n = kind[0], int(kind[1:] or 0)
+    if a is None or n >= len(ms.files_of(a)):
         raise web.HTTPNotFound(text="this item no longer exists")
-    path = Path(raw)
+    path = await asyncio.to_thread(ms.thumb_path, a, n) if kind == "t" else ms.files_of(a)[n]
+    if path is None:
+        raise web.HTTPNotFound(text="this item has no picture")
     if not await asyncio.to_thread(lambda: path.is_file() and _inside_roots(path, d.settings)):
         logger.warning("webapp: media %s: its file is missing or outside the Argus roots; refused", asset_id)
         raise web.HTTPNotFound(text="the file is missing on disk")
-    name = "thumb.jpg" if kind == "t" else ms.download_name(a)
+    name = "thumb.jpg" if kind == "t" else ms.download_name(a, n)
     headers = {"Content-Disposition": f"{'attachment' if kind == 'd' else 'inline'}; filename*=UTF-8''{quote(name)}",
                "Cache-Control": "private, max-age=3600"}
     if kind == "d":
         headers["Access-Control-Allow-Origin"] = "https://web.telegram.org"   # WebApp.downloadFile on Telegram Web
+    if path.suffix.lower() == ".webp":
+        headers["Content-Type"] = "image/webp"        # Python 3.12 does not know it, and nosniff keeps a browser from guessing
     return web.FileResponse(path, headers=headers)
 
 

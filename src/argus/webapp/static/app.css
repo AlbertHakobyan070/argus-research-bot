@@ -122,6 +122,11 @@ section.sec[hidden] + section.sec{border-top:0}
 .media-view{display:flex;flex-direction:column;gap:var(--s3)}
 .media-player{width:100%;max-width:100%;max-height:70vh;background:var(--ink);border-radius:var(--r)}
 .media-audio{width:100%;max-width:640px}
+.media-photo{display:block;max-width:100%;max-height:70vh;border-radius:var(--r)}
+.media-strip{display:flex;flex-wrap:wrap;gap:6px}
+.media-strip button{width:72px;height:54px;padding:0;overflow:hidden;font:600 11px/1 var(--disp);color:var(--ink-dim);background:var(--panel-2);border:1px solid var(--line);border-radius:var(--r-sm);cursor:pointer}
+.media-strip button[aria-pressed="true"]{outline:2px solid var(--accent);outline-offset:1px}
+.media-strip img{display:block;width:100%;height:100%;object-fit:cover}
 .transcript{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto;font:13px/1.6 var(--mono);
   background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;margin:0}
 .media-actions{display:flex;flex-direction:column;gap:var(--s3);margin-top:var(--s4)}

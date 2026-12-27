@@ -605,7 +605,7 @@ async def _fetch_one_media(app, chat_id: int, url: str, *, card: cards.Card | No
 
     try:
         r = await download_media(url, dest_root=s.media_root, quality=quality, audio=audio,
-                                 any_url=True, on_status=on_status)       # chosen by whoever opened the card
+                                 any_url=True, photos=True, on_status=on_status)       # chosen by whoever opened the card
     except asyncio.CancelledError:
         card.phase = "x"
         await cards.settle(bot, card)
@@ -625,21 +625,14 @@ async def _fetch_one_media(app, chat_id: int, url: str, *, card: cards.Card | No
 
     asset = None
     if lib is not None:
-        meta: dict[str, Any] = ({"via": "telegram", "format": "mp3", "mp3_quality": audio} if audio
-                                else {"quality": quality})
-        meta.update(info_json=r.info_json_path, by=r.by)
-        if r.thumb_path:
-            meta["thumb"] = r.thumb_path
         try:
-            asset = await lib.get_asset(await lib.add_asset(
-                kind="media", platform=r.platform, source_url=url,
-                media_id=r.media_id, title=r.title or url, path=r.path,
-                size_bytes=r.size_bytes, duration_s=r.duration_s, meta=meta))
+            asset = await lib.get_asset(await ms.keep(lib, r, url, via="telegram", quality=quality, audio=audio))
         except Exception:
             logger.exception("asset registration failed for %s", r.path)
 
+    holds = ms.post_holds(r)                     # "3 photos": a post, fetched whole
     kind = (f"MP3 {cards._alabel(audio)}" if audio
-            else f"{cards._qlabel(quality)} {Path(r.path).suffix.lstrip('.').upper()}")
+            else holds or f"{cards._qlabel(quality)} {Path(r.path).suffix.lstrip('.').upper()}")
     card.title = card.title or r.title or url
     card.summary = " · ".join(x for x in (kind, _fmt_bytes(r.size_bytes), _fmt_duration(r.duration_s),
                                           f"asset:{asset['asset_id']}" if asset else "") if x)
@@ -649,16 +642,20 @@ async def _fetch_one_media(app, chat_id: int, url: str, *, card: cards.Card | No
     if asset is not None:
         await _autotag(app, chat_id, asset["asset_id"], r.title or url)
 
-    if audio and asset is not None:
+    if holds and asset is None:
+        await bot.send_message(chat_id=chat_id, text=f"📁 {holds} saved to the vault, but not in the library: {Path(r.path).parent}")
+        return
+    if (audio or holds) and asset is not None:
+        what = holds or "MP3"
         try:
             await ms.send_to_chat(bot, chat_id, asset, bot_token=s.telegram_bot_token, public_url=_public(app),
                                   hours=(await ms.load_settings(lib))["link_hours"])
         except ms.MediaError as e:
-            await bot.send_message(chat_id=chat_id, text=f"📁 MP3 saved to the vault, but: {e}\n{r.path}")
+            await bot.send_message(chat_id=chat_id, text=f"📁 {what} saved to the vault, but: {e}\n{r.path}")
         except Exception as e:
-            logger.exception("MP3 delivery failed")
+            logger.exception("%s: delivery failed", what)
             await bot.send_message(chat_id=chat_id, text=(
-                f"📁 MP3 saved to the vault, but Telegram delivery failed "
+                f"📁 {what} saved to the vault, but Telegram delivery failed "
                 f"({type(e).__name__}: {str(e)[:200]}).\n{r.path}"))
         return
 

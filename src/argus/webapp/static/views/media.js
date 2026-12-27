@@ -17,7 +17,7 @@ export async function render(el, [tab = "library"], ctx) {
   if (!TABS.some(([k]) => k === tab)) { location.replace("#/media"); return null; }
   ctx.crumbs([["#/media", "Media"], ...(tab === "library" ? [] : [["", TABS.find(([k]) => k === tab)[1]]])]);
   const { facets } = await media.list({ limit: 1 });
-  el.innerHTML = `<div class="page-head"><div><span class="kicker">Media</span><h1>Your saved videos and audio</h1>
+  el.innerHTML = `<div class="page-head"><div><span class="kicker">Media</span><h1>Your saved videos, audio and photos</h1>
       <p>Files live on the bot's machine; links to them are private and expire.${MEDIA_ONLY ? "" : " Argus suggests tags — you confirm them."}</p></div></div>
     <nav class="tablist media-tabs" role="tablist" aria-label="Media">${TABS.map(([k, label]) => `<a role="tab" href="#/media/${k}" aria-selected="${k === tab}">${esc(label)}${k === "review" && facets.pending ? ` <span class="count">${facets.pending}</span>` : ""}</a>`).join("")}</nav>
     <div id="notice" hidden></div><div id="tab"></div>`;
@@ -103,13 +103,13 @@ async function getTab(t) {
       <p>Without ffmpeg there are no mp3s, thumbnails or merged high-resolution video. Set ARGUS_FFMPEG or install imageio-ffmpeg.</p></aside>`}
     <section class="sec set-sec">
       <div class="set-intro"><h2>From a link</h2><p>YouTube, Shorts, X, Reddit, Instagram — and most other video sites yt-dlp reads.
-        Read the link first to see what it offers, or download straight away with your defaults.</p></div>
+        ${s.photos.length ? `A post without a video brings its photos (${s.photos.join(", ")}). ` : ""}Read the link first to see what it offers, or download straight away with your defaults.</p></div>
       <form class="set-panel" id="link-form" novalidate>
         <div class="fields"><div class="field"><label for="url">Link</label>
           <input class="input" id="url" name="url" type="url" inputmode="url" placeholder="https://…" required>
           <p class="err" id="url-err" hidden>Paste an http(s) link first.</p></div></div>
         <div id="probe" hidden></div>
-        <div class="set-row"><span class="set-l"><b>Save as</b><small>The video, or only its audio as mp3.</small></span>
+        <div class="set-row" id="row-mode"><span class="set-l"><b>Save as</b><small>The video, or only its audio as mp3.</small></span>
           <div class="seg seg-s" role="radiogroup" aria-label="Save as"><label><input type="radio" name="mode" value="video" checked><span>Video</span></label><label><input type="radio" name="mode" value="mp3"><span>MP3</span></label></div></div>
         <div class="set-row" id="row-quality"><label class="set-l" for="quality"><b>Video quality</b><small>Caps the short side, so portrait clips keep their resolution.</small></label>
           <select class="input" id="quality" name="quality">${qualityOptions(null, cfg.video_quality)}</select></div>
@@ -134,12 +134,16 @@ async function getTab(t) {
       </form>
     </section>`;
   const form = $("#link-form", t.root);
+  let probed = null;
+  const photos = () => Boolean(probed?.offer) && probed.url === form.url.value.trim();   // nothing to choose for them
   const syncMode = () => {
     const mp3 = form.elements.namedItem("mode").value === "mp3";
-    $("#row-quality", form).hidden = mp3;
-    $("#row-mp3", form).hidden = !mp3;
+    $("#row-mode", form).hidden = photos();
+    $("#row-quality", form).hidden = mp3 || photos();
+    $("#row-mp3", form).hidden = !mp3 || photos();
   };
   form.addEventListener("change", syncMode);
+  form.addEventListener("input", syncMode);
   const url = () => {
     const v = form.url.value.trim();
     const ok = /^https?:\/\//i.test(v);
@@ -148,7 +152,6 @@ async function getTab(t) {
     if (!ok) form.url.focus();
     return ok ? v : null;
   };
-  let probed = null;
   const readBtn = $("#read-link", form);
   readBtn.addEventListener("click", async () => {
     const u = url();
@@ -163,19 +166,20 @@ async function getTab(t) {
     const box = $("#probe", form);
     box.hidden = false;
     box.innerHTML = `<div class="probe"><span class="tag">${esc(p.platform)}</span><h3>${esc(p.title || u)}</h3>
-      <p class="meta">${esc([p.uploader, duration(p.duration_s), p.heights.length ? `up to ${Math.max(...p.heights)}p` : "audio only", p.audio_kbps ? `audio ~${p.audio_kbps} kbps` : ""].filter(Boolean).join(" · "))}</p>
+      <p class="meta">${esc([p.uploader, duration(p.duration_s), p.offer || (p.heights.length ? `up to ${Math.max(...p.heights)}p` : "audio only"), p.audio_kbps ? `audio ~${p.audio_kbps} kbps` : ""].filter(Boolean).join(" · "))}</p>
       ${p.description ? `<p class="probe-desc">${esc(p.description)}</p>` : ""}</div>`;
     $("#quality", form).innerHTML = qualityOptions(p.heights, cfg.video_quality);
     $("#mp3-note", form).textContent = p.audio_kbps
       ? `The source audio is about ${p.audio_kbps} kbps; a higher mp3 bitrate adds size, not quality.`
       : "An mp3 cannot be better than its source audio.";
+    syncMode();
   });
   const submit = $('button[type="submit"]', form);
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const u = url();
     if (!u) return;
-    const mode = form.elements.namedItem("mode").value;
+    const mode = photos() ? "video" : form.elements.namedItem("mode").value;
     const body = { url: u, mode, title: probed?.url === u ? probed.title : undefined };
     if (mode === "mp3") body.mp3_quality = form.mp3.value; else body.quality = form.quality.value;
     const r = await act(submit, t.notice, () => media.fetch(body));
