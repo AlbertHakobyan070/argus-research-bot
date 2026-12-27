@@ -267,6 +267,7 @@ def _settings(monkeypatch):
         transcripts_root=Path("v/t"), history_root=Path("v/h"),
         ffmpeg_path=None)
     monkeypatch.setattr(bot_app, "get_settings", lambda: dummy)
+    monkeypatch.setattr(bot_app.media, "get_settings", lambda: dummy)
 
 
 @pytest.fixture(autouse=True)

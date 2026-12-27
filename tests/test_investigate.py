@@ -515,9 +515,10 @@ def _datas(markup) -> list[str]:
 @pytest.fixture
 def dispatch(monkeypatch, roots):
     from argus.bot import app as bot_app
-    from argus.bot import repos
+    from argus.bot import media as bot_media, repos
     monkeypatch.setattr(bot_app, "_allowed", lambda _s, _uid: True)
     monkeypatch.setattr(bot_app, "get_settings", lambda: roots)
+    monkeypatch.setattr(bot_media, "get_settings", lambda: roots)
     monkeypatch.setattr(repos, "_allowed", lambda _s, _uid: True)
     monkeypatch.setattr(repos, "get_settings", lambda: roots)
     return bot_app.on_callback
