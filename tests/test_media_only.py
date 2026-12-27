@@ -98,6 +98,16 @@ async def test_start_and_help_say_what_it_does_and_nothing_of_research(solo):
     assert ctx.application.bot.send_message.await_args.kwargs["text"] == text
 
 
+async def test_start_brings_the_button_of_the_app(solo, monkeypatch):
+    monkeypatch.setattr(history.webapp_server, "menu_button", button := AsyncMock())
+    stranger, ctx = _update(), _ctx()
+    stranger.effective_user.id = USER_ID + 1
+    await history.help_cmd(stranger, ctx)
+    button.assert_not_awaited()
+    await history.help_cmd(_update(), ctx)
+    button.assert_awaited_once_with(ctx.application)
+
+
 async def test_a_link_of_any_site_gets_the_download_buttons(solo):
     u = _update(f"look: {TIKTOK} and {ARTICLE} and {YOUTUBE}")
     await bot_app.on_text(u, _ctx())

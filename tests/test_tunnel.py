@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 from telegram import MenuButtonWebApp
-from telegram.error import NetworkError
+from telegram.error import BadRequest, NetworkError
 
 from argus.bot import app as bot_app
 from argus.config import Settings
@@ -370,6 +370,26 @@ async def test_menu_button_failure_is_visible(ptb, monkeypatch, error):
         assert ptb.bot_data["webapp_ok"] is False and "menu button" in ptb.bot_data["webapp_error"]
         assert ptb.bot_data["webapp_public_url"] == "https://argus.example.org"   # the console itself is up
         assert len(ptb.bot.messages) == 1
+    finally:
+        await server.stop(ptb)
+
+
+async def test_start_sets_a_button_that_was_refused(ptb, monkeypatch):
+    """Telegram refuses it for a person who has not opened the chat yet; /start opens it."""
+    await server.menu_button(ptb)                           # no console at all
+    monkeypatch.setenv("ARGUS_WEBAPP_PUBLIC_URL", "https://argus.example.org")
+    ptb.bot.fail_menu = BadRequest("Chat not found")
+    await server.start(ptb)
+    try:
+        await server.menu_button(ptb)                       # still refused
+        assert ptb.bot_data["webapp_ok"] is False and ptb.bot.menu_buttons == []
+        ptb.bot.fail_menu = None
+        ptb.bot.messages.clear()
+        for _ in range(2):                                  # there after the first: not once more
+            await server.menu_button(ptb)
+            assert ptb.bot_data["webapp_ok"] is True
+            assert [b["menu_button"].web_app.url for b in ptb.bot.menu_buttons] == ["https://argus.example.org"]
+        assert ptb.bot.messages == []                       # nobody was told that something was down
     finally:
         await server.stop(ptb)
 

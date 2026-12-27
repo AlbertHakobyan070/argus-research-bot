@@ -198,6 +198,15 @@ async def start(app: Any) -> None:
         console.supervisor.start()
 
 
+async def menu_button(app: Any) -> None:
+    """The menu button, if it was refused at the start: Telegram knows no chat with a
+    person who has not pressed Start yet. Nobody was told then, so nobody is now."""
+    console, url = app.bot_data.get(_KEY), app.bot_data.get("webapp_public_url")
+    if console is not None and url and not app.bot_data["webapp_ok"]:
+        console.notified = False
+        await console.public_url(url)
+
+
 async def stop(app: Any) -> None:
     """POST_SHUTDOWN hook: the tunnel and the server closed; idempotent."""
     console = app.bot_data.pop(_KEY, None)
