@@ -777,9 +777,10 @@ async def probe_url(url: str, *, timeout_s: int = 90) -> dict[str, Any]:
     # One JSON line of often several hundred KB: communicate(), not the
     # line-streaming runner (its readline limit is 64 KB).
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    kw: dict[str, Any] = {} if os.name == "nt" else {"start_new_session": True}      # _kill_tree kills its group
     proc = await asyncio.create_subprocess_exec(
         *_YTDLP_PREFIX, "-J", "--no-playlist", "--no-warnings", url,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env)
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env, **kw)
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout_s)
     except BaseException as e:                  # timeout or cancel: never leave yt-dlp running

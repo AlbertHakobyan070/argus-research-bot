@@ -338,10 +338,11 @@ To set one up:
 
 1. On the helper's machine, install Argus as in the README's quick start. It
    needs no `.env` (the helper reads no settings), but YouTube needs a
-   JavaScript runtime: `uv pip install "yt-dlp[default,deno]"`.
+   JavaScript runtime: `VIRTUAL_ENV=venv uv pip install "yt-dlp[default,deno]"`.
 2. Start it there, with its own address and the bot's in a private network that
    both are in (Tailscale, WireGuard, a LAN):
-   `python -m argus.helper --listen 100.64.0.2:8791 --allow 100.64.0.9`
+   `venv/bin/python -m argus.helper --listen 100.64.0.2:8791 --allow 100.64.0.9`
+   (on Windows `venv\Scripts\python`).
 3. Set `ARGUS_HELPERS=home=http://100.64.0.2:8791` where the bot runs (a name,
    then the address; several with commas) and restart the bot.
 

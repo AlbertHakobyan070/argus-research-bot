@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -84,6 +85,7 @@ _FULL = re.compile(r"no space left|not enough space", re.I)
 _NO_VIDEO = re.compile(r"no video could be found|there is no video in this post|no media found|is not a video", re.I)
 
 _orders: dict[str, list[str]] = {}       # the user's orders, by site
+_saving = asyncio.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -145,12 +147,13 @@ async def save(lib, site: str, entries: list[str] | None) -> None:
     if entries is not None and not (isinstance(entries, list) and entries and all(e in known for e in entries)
                                     and len(set(entries)) == len(entries)):
         raise ValueError(f"an order is a list of different entries out of: {', '.join(known)}")
-    new = {k: v for k, v in _orders.items() if k != site}
-    if entries:
-        new[site] = entries
-    await lib.set_json(KEY, new)
-    _orders.clear()
-    _orders.update(new)
+    async with _saving:
+        new = {k: v for k, v in _orders.items() if k != site}
+        if entries:
+            new[site] = entries
+        await lib.set_json(KEY, new)
+        _orders.clear()
+        _orders.update(new)
 
 
 def tool_versions() -> dict[str, str | None]:
@@ -380,7 +383,8 @@ async def _receive(content: aiohttp.StreamReader, files: list[_File], folder: Pa
     """The files as they come in, under their names only once all of them are complete: ``{result field: path}``."""
     # ponytail: a transfer that breaks starts over; resume when long videos over a weak line make that hurt.
     total, done, since = sum(f.size for f in files), 0, time.monotonic()
-    coming = [(f, folder / f"{_plain(f.name)}.from-{place}") for f in files]
+    mine = uuid.uuid4().hex[:8]                  # the same video may be on its way twice, in two qualities
+    coming = [(f, folder / f"{_plain(f.name)}.from-{place}-{mine}") for f in files]
     folder.mkdir(parents=True, exist_ok=True)
     try:
         for f, part in coming:

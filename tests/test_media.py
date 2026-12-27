@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import signal
 import sys
 import textwrap
 import time
@@ -641,6 +643,17 @@ async def test_probe_url_says_why_a_site_refused(tmp_path, monkeypatch):
                   "sys.stderr.buffer.write('ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot.'.encode())\nsys.exit(1)\n")
     with pytest.raises(RuntimeError, match="Sign in to confirm you\u2019re not a bot"):
         await probe_url("https://youtu.be/abc123DEF45")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
+async def test_giving_up_on_a_link_kills_its_reader_and_not_the_bot(tmp_path, monkeypatch):
+    """``_kill_tree`` kills the whole process group of what it is given."""
+    _install_stub(tmp_path, monkeypatch, "import time\ntime.sleep(60)\n")
+    groups = []
+    monkeypatch.setattr(media, "_kill_tree", lambda pid: (groups.append(os.getpgid(pid)), os.kill(pid, signal.SIGKILL)))
+    with pytest.raises(RuntimeError, match="timed out after 1s"):
+        await probe_url("https://youtu.be/abc123DEF45", timeout_s=1)
+    assert groups and groups[0] != os.getpgid(0)
 
 
 # ---------------------------------------------------------------------------

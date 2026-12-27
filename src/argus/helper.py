@@ -93,8 +93,12 @@ async def _captions(request: web.Request) -> web.Response:
     if places.site_of(asked.url) != "youtube":
         raise _bad("captions are read from YouTube only")
     with _folder() as tmp:
-        r = await asyncio.to_thread(tools.youtube_video_transcript, asked.url, langs=asked.langs, timeout=90,
-                                    format=asked.format, out_dir=tmp)
+        work = asyncio.create_task(asyncio.to_thread(tools.youtube_video_transcript, asked.url, langs=asked.langs,
+                                                     timeout=90, format=asked.format, out_dir=tmp))
+        try:
+            r = await asyncio.shield(work)
+        finally:                                 # the bot hung up: a thread cannot be stopped, so its folder waits for it
+            await asyncio.wait({work})
     return web.json_response(r.model_dump(exclude={"transcript_bytes", "transcript_path"}))
 
 

@@ -9,6 +9,7 @@ import re
 import sys
 from html import unescape
 import textwrap
+import threading
 import time
 from pathlib import Path
 
@@ -99,6 +100,12 @@ async def test_an_order_is_kept_and_counts_at_once(lib, monkeypatch):
     monkeypatch.setenv("ARGUS_HELPERS", "home=http://100.64.0.2:8791")
     await places.save(lib, "x", None)
     assert places.order("x") == [HERE, HOME]
+
+
+async def test_two_orders_saved_at_once_are_both_kept(lib, monkeypatch):
+    monkeypatch.setenv("ARGUS_HELPERS", "home=http://100.64.0.2:8791")
+    await asyncio.gather(places.save(lib, "x", [HOME]), places.save(lib, "reddit", [HERE]))
+    assert places._orders == await lib.get_json(places.KEY, {}) == {"x": [HOME], "reddit": [HERE]}
 
 
 @pytest.mark.parametrize("site,entries", [("other", [HERE]), ("nowhere", [HERE]), ("x", []), ("x", ["yt-dlp@mars"]), ("x", ["wget@here"]),
@@ -341,6 +348,45 @@ async def test_captions_at_home_are_kept_here(home, tmp_path, monkeypatch):
     assert not r.ok and r.error == "home: no .vtt"
 
 
+async def test_a_cancel_while_captions_are_read_leaves_nothing_there(home, monkeypatch):
+    begun, go, done = threading.Event(), threading.Event(), threading.Event()
+
+    def fake(url, *, out_dir, **_kw):
+        begun.set()
+        go.wait(10)
+        Path(out_dir).mkdir(parents=True, exist_ok=True)           # as the real one does before it writes
+        (Path(out_dir) / "x.txt").write_text("hi")
+        done.set()
+        return tools.YouTubeTranscriptResult(ok=False, url=url, error="no")
+
+    monkeypatch.setattr(tools, "youtube_video_transcript", fake)
+    task = asyncio.create_task(places._captions("home", YT))
+    assert await asyncio.to_thread(begun.wait, 10)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.3)                                       # the helper has noticed
+    go.set()
+    assert await asyncio.to_thread(done.wait, 10)
+    assert await _until(lambda: not list(home.iterdir()))
+
+
+async def test_two_transfers_of_one_video_do_not_mix(tmp_path):
+    class Slow:                                                    # small pieces, the other one's in between
+        def __init__(self, byte):
+            self.byte = byte
+
+        async def read(self, n):
+            await asyncio.sleep(0)
+            return self.byte * min(n, 1000)
+
+    file = places._File(field="path", name="a.mp4", size=50_000)
+    await asyncio.gather(*(places._receive(Slow(b), [file], tmp_path, "home", lambda _s: None) for b in (b"a", b"b")))
+    data = (tmp_path / "a.mp4").read_bytes()
+    assert len(data) == 50_000 and len(set(data)) == 1
+    assert [p.name for p in tmp_path.iterdir()] == ["a.mp4"]
+
+
 async def test_a_helper_that_is_off_is_said_plainly(monkeypatch, tmp_path):
     monkeypatch.setenv("ARGUS_HELPERS", f"home=http://127.0.0.1:{unused_port()}")
     r = await places.download_media(YT, dest_root=tmp_path)
@@ -567,6 +613,13 @@ def test_the_downloads_section_says_who_answers_and_what_is_asked_first():
     picked = re.findall(r"<option value=\"([^\"]*)\" selected>", editor)
     assert picked == [HOME, HERE] and 'data-do="usual"' in editor
     assert 'data-do="usual"' not in _js("settings.js", "m.placesHtml(v[0], 'youtube')", SAID)      # it is the usual one
+
+
+def test_every_step_of_a_long_order_is_shown():
+    entries = [HERE, *(f"yt-dlp@{n}" for n in ("home", "mac", "attic", "office"))]
+    said = {**SAID, "choices": entries, "sites": [{"id": "x", "name": "X", "order": entries, "usual": entries}]}
+    editor = _js("settings.js", "m.placesHtml(v[0], 'x')", said).split('id="dl-order"')[1]
+    assert re.findall(r"<option value=\"([^\"]*)\" selected>", editor) == entries
 
 
 def test_without_a_helper_the_downloads_section_says_what_one_is_for():
