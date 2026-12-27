@@ -140,6 +140,9 @@ async def test_a_tool_that_is_missing_is_listed_with_an_install_button(monkeypat
     assert ">Install</button>" in html and "not installed" in html and "1.32.23 available" in html
     row["packages"][0]["installed"] = "1.32.1"
     assert ">Update</button>" in _js("settings.js", "m.componentRow(v[0])", row)
+    row |= {"latest": None, "latest_error": "ConnectError"}                      # PyPI does not answer: still to be installed
+    row["packages"][0]["installed"] = None
+    assert ">Install</button>" in (html := _js("settings.js", "m.componentRow(v[0])", row)) and "disabled" not in html
 
 
 async def test_an_update_installs_a_tool_that_is_missing(uv):

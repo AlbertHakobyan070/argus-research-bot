@@ -146,7 +146,7 @@ async function downloads(el) {
 
 export function componentRow(c) {
   const versions = c.packages.map((p) => `${esc(p.name)} <span class="mono">${esc(p.installed || "not installed")}</span>`).join(" · ");
-  const current = c.packages[0].installed === c.latest;
+  const current = !!c.latest && c.packages[0].installed === c.latest;
   const st = c.restart_pending ? '<span class="status" data-s="serious">restart to apply</span>'
     : c.latest_error ? '<span class="status" data-s="critical">latest unknown</span>'
       : current ? '<span class="status" data-s="good">up to date</span>'

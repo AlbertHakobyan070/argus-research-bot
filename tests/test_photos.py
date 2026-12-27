@@ -506,6 +506,13 @@ async def test_deleting_a_post_takes_all_its_files(lib, roots, names, parts):
     assert await lib.get_asset(a["asset_id"]) is None and bool(await lib.get_asset(mp3)) is not parts
 
 
+async def test_an_mp3_that_stays_keeps_the_picture_of_its_video(lib, roots):
+    a = await _post(lib, roots, "p_1.mp4", "p_2.jpg")
+    mp3 = await _add(lib, _file(roots.media_root, "x/p_1.320.mp3"), meta={"derived_from": a["asset_id"], "thumb": a["meta"]["thumb"]})
+    await ms.delete(lib, roots, a["asset_id"], parts=False)
+    assert _files(roots.media_root) == ["x/p_1.320.mp3", "x/p_1.mp4.thumb.jpg"] and ms.thumb_path(await lib.get_asset(mp3))
+
+
 async def test_delete_in_the_chat_takes_all_files_of_a_post(lib, roots, monkeypatch):
     monkeypatch.setattr(bot_delete, "get_settings", lambda: roots)
     a = await _post(lib, roots, "p_1.jpg", "p_2.jpg")
@@ -542,6 +549,10 @@ class _Chat(FakeBot):
 
     async def send_document(self, *, chat_id, document, filename, caption=None):
         self._take("document", [filename], caption)
+
+    async def send_message(self, *, chat_id, text, reply_markup=None):
+        await super().send_message(chat_id=chat_id, text=text)
+        self.buttons = [b for row in reply_markup.inline_keyboard for b in row]
 
     async def send_media_group(self, *, chat_id, media, caption=None):
         self._take(" ".join(m.type for m in media), [m.media.filename for m in media], caption)
@@ -605,6 +616,18 @@ async def test_an_album_stays_under_what_one_message_takes(lib, roots, monkeypat
     assert await _send(bot, a) == "link" and not bot.sent and "download link" in bot.messages[-1]["text"]
     with pytest.raises(ms.MediaError, match="over Telegram's bot upload cap"):
         await _send(bot, a, public_url=None)
+
+
+async def test_only_the_files_over_the_cap_come_as_links(lib, roots, monkeypatch):
+    a, bot = await _post(lib, roots, "p_1.mp4", "p_2.mp4", "p_3.jpg", "p_4.mp4"), _Chat()
+    monkeypatch.setattr("argus.bot.common._TG_UPLOAD_CAP_BYTES", 2500)
+    for n in (0, 3):
+        ms.files_of(a)[n].write_bytes(b"v" * 3000)
+    assert await _send(bot, a) == "link"
+    assert bot.sent == [("video photo", ["Big Two day 1 (2).mp4", "Big Two day 1 (3).jpg"], TITLE)]
+    first, last, _open = bot.buttons
+    assert ["1 of 4" in first.text, "4 of 4" in last.text] == [True, True]
+    assert [ms.verify_link(TOKEN, b.url.split("/files/")[1].split("/")[0])[1] for b in (first, last)] == ["d", "d3"]
 
 
 async def test_what_telegram_takes_as_no_photo_comes_as_a_file(lib, roots, monkeypatch):

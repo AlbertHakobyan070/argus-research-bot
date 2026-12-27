@@ -360,9 +360,9 @@ post and at most 30; its page shows them one by one, and in the chat they arrive
 as an album. Paste an X link in the chat, or any of these in the console's
 **Get** tab.
 
-- **To install it:** `uv pip install -e ".[photos]"`, or **Install** under
-  Settings → Backend. Facebook shows its photos to a connection at home only, so
-  those need gallery-dl in the helper's environment too:
+- **To install it:** `VIRTUAL_ENV=venv uv pip install -e ".[photos]"`, or
+  **Install** under Settings → Backend. Facebook shows its photos to a connection
+  at home only, so those need gallery-dl in the helper's environment too:
   `VIRTUAL_ENV=venv uv pip install gallery-dl`.
 - **A post with a video and photos** brings the video. To get all of it, put
   gallery-dl first for that site under Settings → Downloads.

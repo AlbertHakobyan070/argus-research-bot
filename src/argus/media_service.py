@@ -679,9 +679,10 @@ async def delete(lib, s, asset_id: int, *, parts: bool = True) -> list[str]:
     is_part = a["meta"].get("derived_from") is not None or a["meta"].get("media_asset_id") is not None
     rows = [a] if is_part or not parts else [a, *await lib.related_assets(a)]
     whole = [r for r in rows if r["meta"].get("derived_from") is None]       # what lies beside a made mp3 is its video's
+    shown = {thumb_path(r) for r in ([] if is_part or parts else await lib.related_assets(a))}      # by an mp3 that stays
     files = [str(f) for r in rows for f in (*files_of(r), r["meta"].get("info_json")) if f]
     files += [str(Path(r["path"]).with_suffix(".info.json")) for r in whole]
-    thumbs = [t for r in whole for n in range(len(files_of(r))) if (t := thumb_path(r, n))]
+    thumbs = [t for r in whole for n in range(len(files_of(r))) if (t := thumb_path(r, n)) and t not in shown]
     removed: list[str] = []
     for f in dict.fromkeys([*files, *thumbs]):          # the files first: a thumbnail goes with the last of its name
         fp = Path(f)
@@ -750,7 +751,7 @@ def _sent_as(f: Path) -> str:
 async def _send_post(bot, chat_id: int, asset: dict, title: str, cap: int) -> None:
     """A post's files in as few messages as Telegram allows: albums of up to ten
     photos and videos, ``cap`` bytes together; whatever is neither comes alone.
-    What Telegram refuses as a photo comes as a file."""
+    What Telegram refuses as a photo comes as a file. A file over ``cap`` is left out."""
     from telegram import InputMediaDocument, InputMediaPhoto, InputMediaVideo
     from telegram.error import BadRequest
 
@@ -764,13 +765,15 @@ async def _send_post(bot, chat_id: int, asset: dict, title: str, cap: int) -> No
     room = 0
     for n, f in enumerate(files):
         size, alone = f.stat().st_size, how[n] not in ("photo", "video")
+        if size > cap:
+            continue
         if not messages or alone or size > room or len(messages[-1]) == 10:
             messages.append([])
             room = cap
         messages[-1].append(n)
         room = 0 if alone else room - size
     for ns in messages:
-        first, kw = ns[0], {"chat_id": chat_id, "caption": None if ns[0] else title}
+        first, kw = ns[0], {"chat_id": chat_id, "caption": title if ns is messages[0] else None}
         try:
             if len(ns) > 1:
                 await patiently(bot.send_media_group, **kw, media=[
@@ -789,21 +792,23 @@ async def _send_post(bot, chat_id: int, asset: dict, title: str, cap: int) -> No
 
 async def send_to_chat(bot, chat_id: int, asset: dict, *, bot_token: str, public_url: str | None,
                        hours: int) -> str:
-    """The item's files in the chat when Telegram takes them ("sent"); else a
-    private download link and an Open-in-Argus button ("link"). With no
-    public URL for a link, ``MediaError`` saying so."""
+    """The item's files in the chat when Telegram takes them ("sent"); else, for
+    each one over its cap, a private download link, and an Open-in-Argus button
+    ("link"). With no public URL for a link, ``MediaError`` saying so."""
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
     from .bot.common import _TG_UPLOAD_CAP_BYTES
-    p, *more = files_of(asset)
-    size = max(f.stat().st_size for f in (p, *more))
+    p, *more = files = files_of(asset)
+    big = {n: f"{size / 1048576:.0f} MB" for n, f in enumerate(files) if (size := f.stat().st_size) > _TG_UPLOAD_CAP_BYTES}
     title = (asset.get("title") or p.name)[:1024]
     name = download_name(asset)
     kind = media_type(asset)
-    if size <= _TG_UPLOAD_CAP_BYTES and (more or kind == "photo"):
+    if big and not public_url:
+        raise MediaError(f"the file is {', '.join(big.values())}, over Telegram's bot upload cap, and the console "
+                         "has no public URL for a download link right now (the tunnel may be starting: try again in a minute)")
+    if more or kind == "photo":
         await _send_post(bot, chat_id, asset, title, _TG_UPLOAD_CAP_BYTES)
-        return "sent"
-    if size <= _TG_UPLOAD_CAP_BYTES:
+    elif not big:
         with p.open("rb") as f:
             if kind == "transcript":
                 await bot.send_document(chat_id=chat_id, document=f, filename=name, caption=title)
@@ -818,15 +823,14 @@ async def send_to_chat(bot, chat_id: int, asset: dict, *, bot_token: str, public
                     logger.warning("send_video failed (%s); sending as a document", e)
                     f.seek(0)
                     await bot.send_document(chat_id=chat_id, document=f, filename=name, caption=title)
+    if not big:
         return "sent"
-    if not public_url:
-        raise MediaError(f"the file is {size / 1048576:.0f} MB, over Telegram's bot upload cap, and the console "
-                         "has no public URL for a download link right now (the tunnel may be starting: try again in a minute)")
-    token = sign_link(bot_token, asset["asset_id"], "d", hours)
     kb = InlineKeyboardMarkup([
-        [InlineKeyboardButton("⬇️ Download", url=link_url(public_url, token, name))],
+        *([InlineKeyboardButton("⬇️ Download" + (f" {n + 1} of {len(files)}" if more else ""), url=link_url(
+            public_url, sign_link(bot_token, asset["asset_id"], f"d{n or ''}", hours), download_name(asset, n)))] for n in big),
         [InlineKeyboardButton("📱 Open in Argus", web_app=WebAppInfo(item_url(public_url, asset["asset_id"])))]])
     await bot.send_message(chat_id=chat_id, reply_markup=kb, text=(
-        f"📁 {title}\n{size / 1048576:.0f} MB — over Telegram's 50 MB bot upload cap, so here is a private "
-        f"download link (valid {hours} h, or until the bot restarts)."))
+        f"📁 {title}\n{', '.join(big.values())} — over Telegram's 50 MB bot upload cap, so here "
+        f"{'is a private download link' if len(big) == 1 else 'are private download links'} "
+        f"(valid {hours} h, or until the bot restarts)."))
     return "link"
