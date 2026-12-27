@@ -109,7 +109,7 @@ export function placesHtml(p, site) {
       <ul class="dl-now">${[...groups].map(([who, names]) => `<li><b>${esc(who)}</b>: ${esc(names.join(", "))}</li>`).join("")}</ul></div>
     <div class="set-row"><label class="set-l" for="dl-site"><b>Change a site</b><small>It counts from the next link on.</small></label>
       <select class="input" id="dl-site">${p.sites.map((s) => option(s.id, s.name, s.id === site)).join("")}</select></div>
-    <form class="set-row stack" id="dl-order"><ol class="fallbacks">${p.choices.slice(0, 4).map(step).join("")}</ol>
+    <form class="set-row stack" id="dl-order"><ol class="fallbacks">${p.choices.map(step).join("")}</ol>
       <div class="btn-row"><button class="btn btn-a btn-s" type="submit" data-do="save"><i data-icon="check"></i>Save</button>${
     now.order.join() === now.usual.join() ? "" : '<button class="btn btn-s btn-ghost" type="button" data-do="usual">Usual order</button>'}</div></form>`;
 }
