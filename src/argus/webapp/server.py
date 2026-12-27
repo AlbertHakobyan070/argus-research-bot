@@ -57,6 +57,9 @@ def build_app(deps: api.Deps, *, static_dir: Path = STATIC_DIR) -> web.Applicati
     async def home(request: web.Request) -> web.StreamResponse:
         if not index.is_file():
             raise web.HTTPNotFound(text="the console frontend is not built (webapp/static/index.html)")
+        if deps.media_only:                      # marked, so that nothing of research shows even while it loads
+            return web.Response(text=index.read_text(encoding="utf-8").replace("<html ", '<html data-bot="media" ', 1),
+                                content_type="text/html")
         return web.FileResponse(index)
 
     app.router.add_get("/", home)
@@ -65,8 +68,9 @@ def build_app(deps: api.Deps, *, static_dir: Path = STATIC_DIR) -> web.Applicati
     api.setup(app)
     media_api.setup(app)
     looks_api.setup(app)
-    recipes_api.setup(app)
-    sources_api.setup(app)
+    if not deps.media_only:
+        recipes_api.setup(app)
+        sources_api.setup(app)
     return app
 
 
@@ -103,7 +107,7 @@ class _Console:
                         reports_root=Path(self.settings.reports_root), settings=self.settings,
                         service_token=self.settings.service_token,
                         service_hosts=frozenset(self.settings.service_hosts),
-                        service_origin=self.settings.service_origin)
+                        service_origin=self.settings.service_origin, media_only=self.settings.media_only)
         self.runner = web.AppRunner(build_app(deps), access_log=None)   # no request lines in the log
         await self.runner.setup()
         await web.TCPSite(self.runner, HOST, port).start()

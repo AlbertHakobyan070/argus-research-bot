@@ -19,7 +19,7 @@ from telegram.constants import ChatAction, ParseMode
 from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
-from .. import media_service as ms, swiss_sync
+from .. import media_service as ms, places, swiss_sync
 from ..config import get_settings
 from ..media import (
     detect_platform, extract_urls, quality_format, reddit_search, resolve_ffmpeg,
@@ -179,15 +179,16 @@ def _public(app) -> str | None:
 
 
 def _item_keyboard(app, a: dict) -> InlineKeyboardMarkup:
-    """MP3 (videos) · Transcribe (video, audio) · Tags · Investigate · Open in the console."""
+    """MP3 (videos) · Transcribe (video, audio) · Tags · Investigate (both ask a model) · Open in the console."""
     aid, kind = a["asset_id"], ms.media_type(a)
     first = []
     if kind == "video":
         first.append(InlineKeyboardButton("🎵 MP3", callback_data=f"mx:mp3:{aid}"))
     if kind in ("video", "audio"):
         first.append(InlineKeyboardButton("📝 Transcribe", callback_data=f"mx:tr:{aid}"))
-    second = [InlineKeyboardButton("🏷 Tags", callback_data=f"mx:tag:{aid}"),
-              InlineKeyboardButton("🔎 Investigate", callback_data=f"mx:inv:{aid}")]
+    second = [] if get_settings().media_only else [
+        InlineKeyboardButton("🏷 Tags", callback_data=f"mx:tag:{aid}"),
+        InlineKeyboardButton("🔎 Investigate", callback_data=f"mx:inv:{aid}")]
     url = _public(app)
     if url:
         second.append(InlineKeyboardButton("📱 Open", web_app=WebAppInfo(ms.item_url(url, aid))))
@@ -353,7 +354,8 @@ async def handle_file(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await note.edit_text(f"⚠️ Could not save {name}: {type(e).__name__}: {str(e)[:300]}")
         return
     a = await lib.get_asset(asset_id)
-    extra = (f"\n↪ feed it into research: /append <run-id> asset:{asset_id}" if a["kind"] == "transcript" else "")
+    extra = (f"\n↪ feed it into research: /append <run-id> asset:{asset_id}"
+             if a["kind"] == "transcript" and not s.media_only else "")
     await note.edit_text(f"✅ Saved to the library as asset:{asset_id} — {a.get('title')}"
                          f" ({a.get('bytes', 0) / 1048576:.1f} MB){extra}", reply_markup=_item_keyboard(app, a))
     await _autotag(app, msg.chat_id, asset_id, a.get("title") or name)
@@ -395,22 +397,26 @@ async def media_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⚠️ Library unavailable.")
         return
     _, total = await lib.search_assets(limit=1)
-    _, untagged = await lib.search_assets(review="untagged", limit=1)
     facets = await lib.asset_facets()
     top = " ".join(f"#{t}" for t, _ in facets["tags"][:12])
-    text = (f"🗃 Media library: {total} item(s) · {facets['pending']} tag suggestion(s) to review · {untagged} untagged"
-            + (f"\nTop tags: {top}" if top else "")
+    text = f"🗃 Media library: {total} item(s)"
+    if not s.media_only:
+        _, untagged = await lib.search_assets(review="untagged", limit=1)
+        text += f" · {facets['pending']} tag suggestion(s) to review · {untagged} untagged"
+    text += ((f"\nTop tags: {top}" if top else "")
             + "\n\nSend me a video, audio or transcript file to save it; paste a link to download it."
             + "\nRename one: /rename asset:<N> <new title>")
     url = _public(ctx.application)
     kb = None
     if url:
         base = url.rstrip("/")
-        kb = InlineKeyboardMarkup([[InlineKeyboardButton("📚 Library", web_app=WebAppInfo(f"{base}/#/media")),
-                                    InlineKeyboardButton("🏷 Review", web_app=WebAppInfo(f"{base}/#/media/review"))],
-                                   [InlineKeyboardButton("⬆️ Get / upload", web_app=WebAppInfo(f"{base}/#/media/get"))]])
+        first = [InlineKeyboardButton("📚 Library", web_app=WebAppInfo(f"{base}/#/media"))]
+        if not s.media_only:
+            first.append(InlineKeyboardButton("🏷 Review", web_app=WebAppInfo(f"{base}/#/media/review")))
+        kb = InlineKeyboardMarkup([first, [InlineKeyboardButton("⬆️ Get / upload",
+                                                                web_app=WebAppInfo(f"{base}/#/media/get"))]])
     else:
-        text += "\n(The console is not reachable right now — see /status.)"
+        text += "\n(The console is not reachable right now" + ("" if s.media_only else " — see /status") + ".)"
     await update.message.reply_text(text, reply_markup=kb)
 
 
@@ -599,7 +605,7 @@ async def _fetch_one_media(app, chat_id: int, url: str, *, card: cards.Card | No
 
     try:
         r = await download_media(url, dest_root=s.media_root, quality=quality, audio=audio,
-                                 any_url=audio is not None, on_status=on_status)
+                                 any_url=True, on_status=on_status)       # chosen by whoever opened the card
     except asyncio.CancelledError:
         card.phase = "x"
         await cards.settle(bot, card)
@@ -775,8 +781,8 @@ async def fetch_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "Instagram reels/posts.")
         return
     chat_id = update.effective_chat.id
-    good = [u for u in urls if detect_platform(u)]
-    bad = [u for u in urls if not detect_platform(u)]
+    good = [u for u in urls if s.media_only or detect_platform(u)]
+    bad = [u for u in urls if u not in good]
     if bad:
         await update.message.reply_text(
             "⚠️ Skipping unsupported link(s):\n" + "\n".join(bad[:5]))
@@ -1023,21 +1029,28 @@ async def transcripts_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             row = []
     if row:
         buttons.append(row)
-    lines.append("")
-    lines.append("↪ feed one into research: /append <run-id> asset:<N>")
+    if not s.media_only:
+        lines += ["", "↪ feed one into research: /append <run-id> asset:<N>"]
     await update.message.reply_text(
         "\n".join(lines), reply_markup=InlineKeyboardMarkup(buttons))
 
 
+def _site_label(url: str) -> str:
+    site = places.site_of(url)
+    return "link" if site == places.OTHER else site
+
+
 async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE,
                       chat_id: int, text: str) -> None:
-    """The media branch of ``app.on_text``: pasted media links get an
-    action keyboard; any other text is ignored."""
+    """The media branch of ``app.on_text``: pasted media links (with
+    ``media_only`` links of any site) get an action keyboard; any other
+    text is ignored."""
     # (2) pasted media links
-    urls = [u for u in extract_urls(text) if detect_platform(u)]
+    any_site = get_settings().media_only
+    urls = [u for u in extract_urls(text) if any_site or detect_platform(u)]
     if not urls:
         return
-    results = [{"title": u, "url": u, "platform": detect_platform(u)}
+    results = [{"title": u, "url": u, "platform": detect_platform(u) or _site_label(u)}
                for u in urls]
     _pool_put(f"tg:{chat_id}", results)
     lines = [f"🔗 Detected {len(urls)} media link(s):"]

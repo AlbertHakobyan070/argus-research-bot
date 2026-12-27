@@ -52,6 +52,25 @@ HELP_TEXT = """\
 _Tip: send a file to save it._
 """
 
+# /start and /help of a bot with ARGUS_MEDIA_ONLY.
+MEDIA_HELP = """\
+*Argus* keeps videos and sound from the web in your own library.
+
+*Send me*
+  a link — YouTube, Instagram, X, TikTok and most other sites, then pick video or mp3
+  a video, audio or voice message — to keep it or turn it into mp3
+
+*Commands*
+  /find <words> — search YouTube
+  /quality — the usual video quality
+  /media — your library
+  /transcripts — the texts you made
+  /rename asset:<N> <new title>
+  /delete — free up space
+
+The *Argus* button beside the message field opens all of it as an app.
+"""
+
 # Loaded lazily from docs/help.md (repo) for `/help full`.
 _HELP_MD_PATH = Path(__file__).resolve().parents[3] / "docs" / "help.md"
 

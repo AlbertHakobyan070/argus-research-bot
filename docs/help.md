@@ -599,6 +599,28 @@ touched.
 
 ---
 
+## A bot for media only
+`ARGUS_MEDIA_ONLY=true` makes a bot that saves and converts media and does
+nothing else: no research, no templates, no engines, and nothing that asks a
+model (tag suggestions, Investigate), so it needs no model key. Its console has
+two pages, Media and Settings, and its `/help` lists what is left. A pasted link
+of any site gets the download buttons.
+
+It is meant for a second person. A bot answers one person
+(`TELEGRAM_ALLOWED_USER_ID`) and has one library, so theirs runs beside yours,
+from the same code, with its own:
+
+- bot from @BotFather (`TELEGRAM_BOT_TOKEN`) and that person's numeric id;
+- folders: `ARGUS_VAULT_ROOT`, `ARGUS_LIBRARY_DB`, `ARGUS_CHECKPOINT_DB`;
+- port: `ARGUS_WEBAPP_PORT`.
+
+A link that leads into the bot's own network is refused. A site that redirects
+there is not noticed, so on a machine with other services run this bot as a
+system user of its own and close the private addresses to it (systemd:
+`IPAddressDeny=`, with `IPAddressAllow=` for this machine and the helper).
+
+---
+
 ## Notes
 - Reports are written to the vault research-history folder with a
   human-readable `run.md` sidecar, `metadata.json` and `evidence.json`, and

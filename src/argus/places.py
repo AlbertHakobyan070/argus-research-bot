@@ -84,6 +84,7 @@ _FULL = re.compile(r"no space left|not enough space", re.I)
 _NO_VIDEO = re.compile(r"no video could be found|there is no video in this post|no media found|is not a video", re.I)
 
 _orders: dict[str, list[str]] = {}       # the user's orders, by site
+_public_only = False                     # see load
 
 
 # ---------------------------------------------------------------------------
@@ -129,8 +130,11 @@ def order(site: str) -> list[str]:
     return [e for e in _orders.get(site, ()) if e in known] or usual(site)
 
 
-async def load(lib) -> None:
-    """At the bot's start: the user's orders; a malformed ``ARGUS_HELPERS`` stops it here, not at the first link."""
+async def load(lib, *, public_only: bool = False) -> None:
+    """At the bot's start: the user's orders; a malformed ``ARGUS_HELPERS`` stops it here, not at the first link.
+    ``public_only`` (somebody else uses the bot): no link may lead into this machine's own network."""
+    global _public_only
+    _public_only = public_only
     helpers()
     kept = await lib.get_json(KEY, {}) or {}
     _orders.clear()
@@ -206,12 +210,27 @@ async def _ask[T](url: str, attempt: Callable[[str, str], Awaitable[tuple[T, str
     return answer, "\n".join(lines) + "".join(f"\n\n💡 {h}" for h in hints)
 
 
+async def _refusal(url: str) -> str | None:
+    """Why a link outside the known sites may not be fetched: its host is this machine or its network. A redirect to
+    one is not seen here: that takes a filter around the process (systemd's ``IPAddressDeny``)."""
+    if not _public_only or site_of(url) != OTHER:
+        return None
+    from .engines import fetchers                # here: a helper has no use for it
+    try:
+        await asyncio.to_thread(fetchers.check_target, url)
+    except (fetchers._Refused, fetchers._RungError) as e:
+        return str(e)
+    return None
+
+
 async def download_media(url: str, *, dest_root: Path | str, quality: str = "auto", audio: str | None = None,
                          any_url: bool = False, on_status: Callable[[dict], None] | None = None) -> MediaResult:
     """``media.download_media`` through the link's order. ``by`` names the entry that did it (or failed last). A
     helper adds one stage, ``transfer``: the file on its way from there."""
     if not any_url and media.detect_platform(url) is None:
         return await media.download_media(url, dest_root=dest_root)       # says which links it takes
+    if (why := await _refusal(url)) is not None:
+        return MediaResult(ok=False, url=url, platform=OTHER, error=why)
 
     async def attempt(tool: str, place: str) -> tuple[MediaResult, str | None]:
         if place == HERE:
@@ -242,6 +261,8 @@ async def probe_url(url: str, *, timeout_s: int = 90) -> dict[str, Any]:
         info["sizes"] = {int(h): n for h, n in (info.get("sizes") or {}).items()}         # JSON made its keys text
         return info, None
 
+    if (why := await _refusal(url)) is not None:
+        raise RuntimeError(why)
     info, error = await _ask(url, attempt)
     if error is not None:
         raise RuntimeError(error)

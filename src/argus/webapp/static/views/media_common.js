@@ -2,7 +2,7 @@
 // (suggested tags as toggles, confirmed only on Save), the Investigate panel (repos, tools and sites the item
 // mentions, checked; attached only on Attach), the device download, and waiting on a job.
 import { media } from "../api.js";
-import { $, $$, act, esc, openLink, tg, toast } from "./common.js";
+import { $, $$, act, esc, MEDIA_ONLY, openLink, tg, toast } from "./common.js";
 
 export const TYPES = { "": "All", video: "Video", audio: "Audio", transcript: "Transcripts" };
 const TYPE_LABEL = { video: "Video", audio: "Audio", transcript: "Transcript" };
@@ -96,7 +96,7 @@ export function reviewPanel(root, it, facets, { onSaved, compact = false } = {})
   const links = (sug.links || []).slice(0, compact ? 4 : 12);
   root.innerHTML = `<div class="review">
       ${sug.summary ? `<p class="gist">${esc(sug.summary)}</p>` : ""}
-      ${!sug.tags && !it.tags.length ? '<p class="meta">No suggestion yet — ask for one, or add tags yourself.</p>' : ""}
+      ${!sug.tags && !it.tags.length && !MEDIA_ONLY ? '<p class="meta">No suggestion yet — ask for one, or add tags yourself.</p>' : ""}
       <div class="chips" role="group" aria-label="Tags (tap to keep or drop)"></div>
       <div class="review-add"><input class="input" type="text" list="${vocab}" placeholder="Add a tag" aria-label="Add a tag" maxlength="32">
         <button class="btn btn-s" type="button" data-act="add"><i data-icon="plus"></i>Add</button></div>
@@ -107,7 +107,7 @@ export function reviewPanel(root, it, facets, { onSaved, compact = false } = {})
       ${links.length ? `<ul class="review-links">${links.map((l) => `<li><span class="tag">${l.kind === "repo" ? "Repo" : "Link"}</span>
         <a href="${esc(l.url)}" data-ext>${esc(l.label || l.url)}</a></li>`).join("")}</ul>` : ""}
       <div class="btn-row"><button class="btn btn-a" type="button" data-act="save"><i data-icon="check"></i>${pending ? "Accept tags" : "Save tags"}</button>
-        <button class="btn" type="button" data-act="suggest"><i data-icon="sparkles"></i>${sug.tags ? "Suggest again" : "Suggest tags"}</button></div>
+        ${MEDIA_ONLY ? "" : `<button class="btn" type="button" data-act="suggest"><i data-icon="sparkles"></i>${sug.tags ? "Suggest again" : "Suggest tags"}</button>`}</div>
       <div class="sec-notice" hidden></div>
     </div>`;
   const chips = $(".chips", root);
@@ -142,7 +142,7 @@ export function reviewPanel(root, it, facets, { onSaved, compact = false } = {})
     if (r) { toast(`${r.item.tags.length} tag(s) saved${r.item.group ? ` · ${r.item.group}` : ""}.`, "cost", "Tags"); onSaved?.(r.item); }
   });
   const again = $('[data-act="suggest"]', root);
-  again.addEventListener("click", async () => {
+  again?.addEventListener("click", async () => {
     const r = await act(again, notice, () => media.suggest(it.id));
     if (!r) return;
     again.disabled = true;
