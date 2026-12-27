@@ -1323,7 +1323,8 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("find", find_cmd))
     app.add_handler(CommandHandler("fetch", fetch_cmd))
     app.add_handler(CommandHandler("quality", quality_cmd))
-    app.add_handler(CommandHandler("swiss", swiss_cmd))
+    if not get_settings().media_only:
+        app.add_handler(CommandHandler("swiss", swiss_cmd))
     app.add_handler(CommandHandler("transcript", transcript_cmd))
     app.add_handler(CommandHandler("transcripts", transcripts_cmd))
     app.add_handler(CommandHandler("media", media_cmd))

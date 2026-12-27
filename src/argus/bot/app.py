@@ -106,6 +106,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text("(stale button — start a new /research)")
         return
     ns, action, run_id = parts
+    if s.media_only and ns not in ("m", "vc", "qs", "del", "t") and (ns, action) not in (("mx", "mp3"), ("mx", "tr")):
+        return                                   # no button here sends that: an altered Telegram app did
 
     # Media buttons (m:dl:<i> / m:tr:<i> / m:both:<i>) act on the
     # per-chat result pool, not on a run — handle before run lookup.
@@ -201,7 +203,8 @@ async def _post_init(app: Application) -> None:
     app.bot_data["library"] = lib
     await places.load(lib, public_only=s.media_only)
     if s.media_only:
-        await media_service.save_settings(lib, {"auto_tag": False})      # a tag suggestion needs a model
+        # a tag suggestion needs a model; the sync goes to its owner's collection
+        await media_service.save_settings(lib, {"auto_tag": False, "swiss_sync": False})
     ffmpeg = resolve_ffmpeg()
     if ffmpeg:
         logger.info("ffmpeg: %s", ffmpeg)

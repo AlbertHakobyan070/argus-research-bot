@@ -2,6 +2,7 @@
 addresses in the console are not there at all, a link of any site goes to the download card, nothing asks a model."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import socket
@@ -13,7 +14,7 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 from telegram.ext import CommandHandler
 
-from argus import config, media, media_service as ms, places
+from argus import config, media, media_service as ms, places, tools
 from argus.bot import app as bot_app, common, delete, history, media as bot_media
 from argus.library import Library
 from argus.media import MediaResult
@@ -80,8 +81,8 @@ def _commands(app) -> set[str]:
 
 def test_only_the_media_commands_are_there(solo):
     assert _commands(bot_app.build_application()) == {
-        "start", "help", "delete", "video", "find", "fetch", "quality", "swiss", "transcript", "transcripts", "media",
-        "rename", "widgets"}
+        "start", "help", "delete", "video", "find", "fetch", "quality", "transcript", "transcripts", "media", "rename",
+        "widgets"}
 
 
 async def test_start_and_help_say_what_it_does_and_nothing_of_research(solo):
@@ -153,6 +154,26 @@ async def test_delete_offers_media_and_transcripts(solo):
     assert _buttons(u.message.reply_text.await_args.kwargs["reply_markup"]) == ["del:cat:media", "del:cat:transcript"]
 
 
+@pytest.mark.parametrize("data,there", [
+    ("m:dl:1", True), ("vc:ok:_", True), ("qs:set:720", True), ("mx:mp3:5", True), ("mx:tr:5", True), ("del:cat:media", True),
+    ("t:send:5", True), ("mx:tag:5", False), ("mx:inv:5", False), ("mx:ok:5", False), ("rp:ok:5.1", False), ("bk:pg:0", False),
+    ("rd:res:1", False), ("src:open:abc", False), ("plan:ok:abc", False)])
+async def test_a_made_up_tap_reaches_nothing_that_is_not_there(solo, monkeypatch, data, there):
+    """No button here sends the second kind, but an altered Telegram app can."""
+    reached = []
+
+    async def handler(*_a):
+        reached.append(data)
+    for module, names in ((bot_media, ("handle_callback", "handle_card_callback", "handle_quality_callback", "handle_item_callback")),
+                          *((m, ("handle_callback",)) for m in (delete, bot_app.repos, bot_app.read, bot_app.sources_card, bot_app.research))):
+        for name in names:
+            monkeypatch.setattr(module, name, handler)
+    u = _update()
+    u.callback_query.data, u.callback_query.answer = data, AsyncMock()
+    await bot_app.on_callback(u, _ctx())
+    assert reached == ([data] if there else [])
+
+
 # ---- the start -----------------------------------------------------------------------------------
 
 async def test_the_start_sends_no_word_about_engines_and_asks_no_model(solo, monkeypatch, tmp_path, caplog):
@@ -161,11 +182,16 @@ async def test_the_start_sends_no_word_about_engines_and_asks_no_model(solo, mon
     monkeypatch.setenv("ARGUS_ENGINES_FILE", str(engines))
     monkeypatch.setattr("argus.webapp.server.get_settings", lambda: solo)
     caplog.set_level(logging.WARNING, logger="argus.bot")
+    before = Library(solo.library_db)
+    await before.open()
+    await ms.save_settings(before, {"auto_tag": True, "swiss_sync": True})
+    await before.close()
     app = MagicMock(bot_data={})
     app.bot.send_message = AsyncMock()
     try:
         await bot_app._post_init(app)
-        assert (await ms.load_settings(app.bot_data["library"]))["auto_tag"] is False
+        kept = await ms.load_settings(app.bot_data["library"])
+        assert (kept["auto_tag"], kept["swiss_sync"]) == (False, False)
         assert await ms.maybe_autotag(app.bot_data["library"], 1, "a title") is None
     finally:
         await bot_app._post_shutdown(app)
@@ -213,6 +239,21 @@ async def test_the_page_is_told(tmp_path):
         await lib.close()
 
 
+async def test_the_console_cannot_switch_on_what_is_not_there(tmp_path):
+    lib = Library(tmp_path / "lib.sqlite")
+    await lib.open()
+    try:
+        async with TestClient(TestServer(_console(tmp_path, media_only=True, library=lib))) as c:
+            for key in ("auto_tag", "swiss_sync"):
+                r = await c.put("/api/media/settings", json={key: True, "mp3_quality": "v0"}, headers=auth())
+                assert r.status == 400 and key in (await r.json())["error"]["message"]
+            assert (await ms.load_settings(lib))["mp3_quality"] == "320"
+            assert (await c.put("/api/media/settings", json={"mp3_quality": "v0"}, headers=auth())).status == 200
+            assert (await ms.load_settings(lib))["mp3_quality"] == "v0"
+    finally:
+        await lib.close()
+
+
 # ---- links that lead inside ----------------------------------------------------------------------
 
 @pytest.fixture
@@ -239,6 +280,11 @@ def fetched(monkeypatch):
     async def probe(url, **_kw):
         out.append(url)
         return {"title": "t"}
+
+    def transcript(url, **_kw):
+        out.append(url)
+        return tools.YouTubeTranscriptResult(ok=True, url=url, transcript_text="t")
+    monkeypatch.setattr(tools, "youtube_video_transcript", transcript)
     monkeypatch.setattr(media, "download_media", download)
     monkeypatch.setattr(media, "probe_url", probe)
     monkeypatch.setattr(places, "_public_only", False)           # put back after the test
@@ -253,6 +299,8 @@ async def test_a_link_to_an_inside_address_is_refused(url, dns, fetched, tmp_pat
     with pytest.raises(RuntimeError, match="private address"):
         await places.probe_url(url)
     r = await places.download_media(url, dest_root=tmp_path, any_url=True)
+    assert not r.ok and "private address" in r.error
+    r = await asyncio.to_thread(places.youtube_video_transcript, url)
     assert not r.ok and "private address" in r.error
     assert fetched == []
 

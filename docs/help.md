@@ -613,12 +613,36 @@ from the same code, with its own:
 
 - bot from @BotFather (`TELEGRAM_BOT_TOKEN`) and that person's numeric id;
 - folders: `ARGUS_VAULT_ROOT`, `ARGUS_LIBRARY_DB`, `ARGUS_CHECKPOINT_DB`;
-- port: `ARGUS_WEBAPP_PORT`.
+- port: `ARGUS_WEBAPP_PORT`;
+- settings: with `PYTHON_DOTENV_DISABLED=true` in its environment it does not
+  read the `.env` beside the code, which has your keys, logins and addresses.
 
-A link that leads into the bot's own network is refused. A site that redirects
-there is not noticed, so on a machine with other services run this bot as a
-system user of its own and close the private addresses to it (systemd:
-`IPAddressDeny=`, with `IPAddressAllow=` for this machine and the helper).
+A link that leads into the bot's own network is refused. What a site does next
+(a redirect, an address in its page) is not seen here, so on a machine with
+other services run this bot as a system user of its own and let the firewall
+keep that user out of them. With nftables, for a user `argus-media`, the port
+8788 and a helper at 100.64.0.2:
+
+```
+table inet argus_media {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid "argus-media" jump media_out
+  }
+  chain media_out {
+    ct state established,related accept
+    ip daddr 127.0.0.1 tcp dport 8788 accept
+    ip daddr 127.0.0.53 meta l4proto { tcp, udp } th dport 53 accept
+    ip daddr 100.64.0.2 tcp dport 8791 accept
+    fib daddr type local reject
+    ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } reject
+    ip6 daddr { fc00::/7, fe80::/10 } reject
+  }
+}
+```
+
+systemd's `IPAddressDeny=` alone does not do it: the console needs
+`IPAddressAllow=` for this machine, and that opens every service on it.
 
 ---
 

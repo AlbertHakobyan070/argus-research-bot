@@ -187,9 +187,15 @@ def _reason(error: str) -> tuple[str, str]:
     return line.removeprefix("ERROR:").strip()[:300], hint.strip()
 
 
+class Refused(RuntimeError):
+    """A link that is not fetched, whatever machine would."""
+
+
 async def _ask[T](url: str, attempt: Callable[[str, str], Awaitable[tuple[T, str | None]]]) -> tuple[T, str | None]:
     """The link's entries, one after the other, until ``attempt(tool, place)`` has no error: its answer and None,
-    or the last answer and why each of them failed."""
+    or the last answer and why each of them failed. ``Refused`` before any of them (see ``_refusal``)."""
+    if (why := await _refusal(url)) is not None:
+        raise Refused(why)
     failed: list[tuple[str, str, str]] = []      # tool, place, why
     for entry in order(site_of(url)):
         tool, _, place = entry.partition("@")
@@ -214,8 +220,8 @@ async def _ask[T](url: str, attempt: Callable[[str, str], Awaitable[tuple[T, str
 
 
 async def _refusal(url: str) -> str | None:
-    """Why a link outside the known sites may not be fetched: its host is this machine or its network. A redirect to
-    one is not seen here: that takes a filter around the process (systemd's ``IPAddressDeny``)."""
+    """Why a link outside the known sites may not be fetched: its host is this machine or its network. What a site
+    does next (a redirect, an address in its page) is not seen here: that takes a firewall (see docs/help.md)."""
     if not _public_only or site_of(url) != OTHER:
         return None
     from .engines import fetchers                # here: a helper has no use for it
@@ -232,8 +238,6 @@ async def download_media(url: str, *, dest_root: Path | str, quality: str = "aut
     helper adds one stage, ``transfer``: the file on its way from there."""
     if not any_url and media.detect_platform(url) is None:
         return await media.download_media(url, dest_root=dest_root)       # says which links it takes
-    if (why := await _refusal(url)) is not None:
-        return MediaResult(ok=False, url=url, platform=OTHER, error=why)
 
     async def attempt(tool: str, place: str) -> tuple[MediaResult, str | None]:
         if place == HERE:
@@ -246,7 +250,10 @@ async def download_media(url: str, *, dest_root: Path | str, quality: str = "aut
                 r = MediaResult(ok=False, url=url, platform=media.detect_platform(url) or OTHER, error=_why(e))
         return r.model_copy(update={"by": f"{tool}@{place}"}), None if r.ok else r.error or "no reason given"
 
-    r, error = await _ask(url, attempt)
+    try:
+        r, error = await _ask(url, attempt)
+    except Refused as e:
+        return MediaResult(ok=False, url=url, platform=OTHER, error=str(e))
     return r if error is None else r.model_copy(update={"error": error})
 
 
@@ -264,8 +271,6 @@ async def probe_url(url: str, *, timeout_s: int = 90) -> dict[str, Any]:
         info["sizes"] = {int(h): n for h, n in (info.get("sizes") or {}).items()}         # JSON made its keys text
         return info, None
 
-    if (why := await _refusal(url)) is not None:
-        raise RuntimeError(why)
     info, error = await _ask(url, attempt)
     if error is not None:
         raise RuntimeError(error)
@@ -284,7 +289,10 @@ def youtube_video_transcript(url: str, **kw: Any) -> tools.YouTubeTranscriptResu
                 r = tools.YouTubeTranscriptResult(ok=False, url=url, error=_why(e))
         return r, None if r.ok else r.error or "no reason given"
 
-    r, error = asyncio.run(_ask(url, attempt))
+    try:
+        r, error = asyncio.run(_ask(url, attempt))
+    except Refused as e:
+        return tools.YouTubeTranscriptResult(ok=False, url=url, error=str(e))
     return r if error in (None, r.error) else r.model_copy(update={"error": error})
 
 

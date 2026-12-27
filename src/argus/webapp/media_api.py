@@ -399,9 +399,12 @@ async def put_places(request: web.Request) -> web.Response:
 
 
 async def put_settings(request: web.Request) -> web.Response:
-    _, lib, _ = _ctx(request)
+    d, lib, _ = _ctx(request)
+    body = await _body(request)
+    if d.media_only and (off := {"auto_tag", "swiss_sync"} & set(body)):
+        raise _bad(f"not in this bot: {', '.join(sorted(off))}")
     try:
-        return _ok({"settings": await ms.save_settings(lib, await _body(request))})
+        return _ok({"settings": await ms.save_settings(lib, body)})
     except ValueError as e:
         raise _bad(str(e)) from None
 
