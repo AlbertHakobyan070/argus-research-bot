@@ -451,6 +451,21 @@ def test_vtt_to_text_keeps_distinct_consecutive_lines(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
+def test_a_refused_caption_track_does_not_cost_title_and_date(monkeypatch, tmp_path: Path):
+    """YouTube answers 429 to the translated tracks; yt-dlp then stops before the
+    info file, unless it is told to go on after an error."""
+    def run(args, **kw):
+        folder = Path(args[args.index("-o") + 1]).parent
+        (folder / "jNQXAC9IVRw.en.vtt").write_text(_VTT_FIXTURE, encoding="utf-8")
+        if "--ignore-errors" in args:
+            (folder / "jNQXAC9IVRw.info.json").write_text(
+                json.dumps({"id": "jNQXAC9IVRw", "title": "Me at the zoo", "upload_date": "20050424"}), encoding="utf-8")
+        return 1, "", "ERROR: Unable to download video subtitles for 'en-de': HTTP Error 429"
+    monkeypatch.setattr(tools, "_run_yt_dlp", run)
+    r = tools.youtube_video_transcript("https://www.youtube.com/watch?v=jNQXAC9IVRw", out_dir=tmp_path)
+    assert r.ok and r.suggested_filename == "20050424_jNQXAC9IVRw_Me_at_the_zoo.txt"
+
+
 def test_youtube_video_transcript_persists_into_out_dir(monkeypatch,
                                                         tmp_path: Path):
     info = dict(_INFO_JSON)

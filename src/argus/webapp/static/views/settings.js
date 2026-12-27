@@ -1,7 +1,7 @@
 // #/settings — what is set once: the look (#/look), what new runs start with (run_defaults.py), the media defaults, the
-// ways to the templates and the engines, and the backend: the site-dependent packages (updates.py), their versions and
-// an Update button each.
-import { get, saveDefaults, updates } from "../api.js";
+// machines that fetch links and each site's order (places.py), the ways to the templates and the engines, and the
+// backend: the site-dependent packages (updates.py), their versions and an Update button each.
+import { get, media, saveDefaults, updates } from "../api.js";
 import { $, $$, act, depthOptions, esc, formatOptions, LENGTHS, radios, recencyOptions, showProblem, toast, WEBS } from "./common.js";
 import { settings as mediaSettings } from "./media.js";
 
@@ -19,6 +19,10 @@ export async function render(el, _params, ctx) {
         <div class="sec-notice" id="runs-notice" hidden></div></div>
       <form class="set-panel" id="run-defaults" novalidate><p class="meta">Loading…</p></form></section>
     <div class="sec-notice" id="media-notice" hidden></div><div id="media-set"></div>
+    <section class="sec set-sec"><div class="set-intro"><h2>Downloads</h2>
+        <p>Which machine fetches a site's links. When the site refuses the first, the next one is asked. Every file ends up in the same library.</p>
+        <div class="sec-notice" id="dl-notice" hidden></div></div>
+      <div class="set-panel" id="dl"><p class="meta">Asking the machines…</p></div></section>
     <section class="sec set-sec"><div class="set-intro"><h2>Templates and engines</h2><p>They have pages of their own.</p></div>
       <div class="set-panel">${way("Report templates", "What each gives. One of your own is kept in New research.", "#/recipes")}
         ${way("Engines", "The models behind each role, their providers and fallbacks, speech to text, search and pages.", "#/engines")}</div></section>
@@ -27,7 +31,7 @@ export async function render(el, _params, ctx) {
         <div class="sec-notice" id="upd-notice" hidden></div></div>
       <div class="set-panel" id="upd"><p class="meta">Checking versions…</p></div>
     </section>`;
-  await Promise.all([runDefaults(el), mediaDefaults(el), backend(el)]);
+  await Promise.all([runDefaults(el), mediaDefaults(el), downloads(el), backend(el)]);
 }
 
 /** The defaults for new runs as a form; `p`: what `GET /api/config/presets` says. */
@@ -77,6 +81,67 @@ async function mediaDefaults(el) {
     await mediaSettings({ root, notice });
     window.UI.init(root);
   } catch (e) { showProblem(notice, e); }
+}
+
+/** Who fetches links, in which order; `p`: what `GET /api/media/places` says, `site`: the one to change. */
+export function placesHtml(p, site) {
+  const tools = new Set(p.choices.map((c) => c.split("@")[0]));
+  const words = (entry) => {
+    const [tool, name] = entry.split("@"), place = name === "here" ? "the bot's machine" : name;
+    return tools.size > 1 ? `${place} (${tool})` : place;
+  };
+  const versions = (m) => Object.entries(m.tools).map(([t, v]) => `${esc(t)} <span class="mono">${esc(v || "not installed")}</span>`).join(" · ");
+  const machines = p.machines.map((m) => `<div class="set-row"><span class="set-l"><b>${m.name === "here" ? "The bot's machine" : esc(m.name)}
+        <span class="status" data-s="${m.ok ? "good" : "critical"}">${m.ok ? "answers" : "does not answer"}</span></b>
+      <small>${m.ok ? versions(m) : esc(m.error)}</small></span></div>`).join("");
+  if (p.choices.length < 2) {
+    return `${machines}<div class="set-row stack"><p class="hint">Some sites, YouTube above all, refuse servers. A helper on a machine at home fetches
+      those links for the bot, which finds it by <code>ARGUS_HELPERS</code> (see the help).</p></div>`;
+  }
+  const groups = new Map();
+  [...p.sites, { name: "every other link", order: ["yt-dlp@here"] }].forEach((s) => { const who = s.order.map(words).join(", then "); groups.set(who, [...(groups.get(who) || []), s.name]); });
+  const now = p.sites.find((s) => s.id === site);
+  const option = (value, text, on) => `<option value="${esc(value)}"${on ? " selected" : ""}>${esc(text)}</option>`;
+  const step = (_, i) => `<li><select class="input" aria-label="Step ${i + 1}">${i ? option("", "nobody else", !now.order[i]) : ""}${
+    p.choices.map((c) => option(c, words(c), c === now.order[i])).join("")}</select></li>`;
+  return `${machines}
+    <div class="set-row stack"><span class="set-l"><b>Who is asked, in order</b></span>
+      <ul class="dl-now">${[...groups].map(([who, names]) => `<li><b>${esc(who)}</b>: ${esc(names.join(", "))}</li>`).join("")}</ul></div>
+    <div class="set-row"><label class="set-l" for="dl-site"><b>Change a site</b><small>It counts from the next link on.</small></label>
+      <select class="input" id="dl-site">${p.sites.map((s) => option(s.id, s.name, s.id === site)).join("")}</select></div>
+    <form class="set-row stack" id="dl-order"><ol class="fallbacks">${p.choices.map(step).join("")}</ol>
+      <div class="btn-row"><button class="btn btn-a btn-s" type="submit" data-do="save"><i data-icon="check"></i>Save</button>${
+    now.order.join() === now.usual.join() ? "" : '<button class="btn btn-s btn-ghost" type="button" data-do="usual">Usual order</button>'}</div></form>`;
+}
+
+/** What the steps of the form say, as an order: without the empty ones, each once. */
+export const orderOf = (steps) => [...new Set(steps.filter(Boolean))];
+
+async function downloads(el) {
+  const panel = $("#dl", el), notice = $("#dl-notice", el);
+  const p = await act(null, notice, () => media.places());
+  if (!p) { panel.innerHTML = '<p class="meta">Who fetches links could not be read.</p>'; return; }
+  let site = p.sites[0].id;
+  const paint = () => { panel.innerHTML = placesHtml(p, site); window.UI.init(panel); };
+  const save = async (name, order, said) => {
+    const r = await act($(`[data-do="${name}"]`, panel), notice, () => media.savePlaces(site, order));
+    if (!r) return;
+    p.sites = r.sites;
+    paint();
+    $('[data-do="save"]', panel).focus();                     // the button pressed was drawn anew
+    toast(said, "cost", "Downloads");
+  };
+  panel.addEventListener("change", (e) => {
+    if (e.target.id === "dl-site") { site = e.target.value; paint(); $("#dl-site", panel).focus(); }
+  });
+  panel.addEventListener("submit", (e) => {
+    e.preventDefault();
+    save("save", orderOf($$("#dl-order select", panel).map((s) => s.value)), "The next link is asked for in this order.");
+  });
+  panel.addEventListener("click", (e) => {
+    if (e.target.closest('[data-do="usual"]')) save("usual", null, "The usual order counts again.");
+  });
+  paint();
 }
 
 function componentRow(c) {

@@ -259,9 +259,9 @@ _ERROR_HINTS: list[tuple[str, str]] = [
      "Age-restricted video — set ARGUS_YTDLP_COOKIES_BROWSER=chrome "
      "(or firefox/edge/safari) so yt-dlp can use your login."),
     ("sign in to confirm you're not a bot",
-     "The platform is rate-limiting this IP. Set "
-     "ARGUS_YTDLP_COOKIES_BROWSER=chrome (or firefox/edge/safari), or "
-     "retry in a few minutes."),
+     "The site does not trust this machine's address, as it often does "
+     "with servers. A helper on a home connection can fetch the link "
+     "(ARGUS_HELPERS, see docs/help.md), or retry later."),
     ("login required", "Login-walled post — set "
                        "ARGUS_YTDLP_COOKIES_BROWSER=chrome (or firefox/"
                        "edge/safari)."),
@@ -312,6 +312,7 @@ class MediaResult(BaseModel):
     duration_s: float | None = None
     error: str | None = None
     elapsed_s: float = 0.0
+    by: str = ""             # tool@place, from places.download_media
 
 
 # mp3 quality: "320" is mp3's ceiling (CBR), "v0" the best VBR (~245 kbit/s).
@@ -776,9 +777,10 @@ async def probe_url(url: str, *, timeout_s: int = 90) -> dict[str, Any]:
     # One JSON line of often several hundred KB: communicate(), not the
     # line-streaming runner (its readline limit is 64 KB).
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    kw: dict[str, Any] = {} if os.name == "nt" else {"start_new_session": True}      # _kill_tree kills its group
     proc = await asyncio.create_subprocess_exec(
         *_YTDLP_PREFIX, "-J", "--no-playlist", "--no-warnings", url,
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env)
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env, **kw)
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout_s)
     except BaseException as e:                  # timeout or cancel: never leave yt-dlp running

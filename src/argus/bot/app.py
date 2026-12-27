@@ -20,6 +20,7 @@ from telegram.ext import (
     Application, CallbackQueryHandler, ContextTypes, MessageHandler, filters,
 )
 
+from .. import places
 from ..cache_cleanup import cleanup_argus_ytt_cache
 from ..config import _PROJECT_ROOT, _bool_env, get_settings
 from ..engines import registry
@@ -194,6 +195,7 @@ async def _post_init(app: Application) -> None:
     app.bot_data["graph"] = build_graph(checkpointer=saver)
     app.bot_data["quick_graph"] = quick_answer_graph(checkpointer=saver)
     app.bot_data["library"] = lib
+    await places.load(lib)
     ffmpeg = resolve_ffmpeg()
     if ffmpeg:
         logger.info("ffmpeg: %s", ffmpeg)

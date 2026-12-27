@@ -33,7 +33,9 @@ quotes it cites, and **cuts** what fails. You get Markdown, a PDF and an
   with every setting behind it; **Look** has ready-made themes, an editor, and
   import and export.
 - **Media.** YouTube, X, Reddit and Instagram downloads into your vault, with
-  transcription (local faster-whisper or an OpenAI-compatible audio API).
+  transcription (local faster-whisper or an OpenAI-compatible audio API). When
+  the bot runs on a server, a helper on a machine at home can fetch what the
+  sites refuse to servers (`docs/help.md`, "Which machine fetches a link").
 
 ## Quick start
 

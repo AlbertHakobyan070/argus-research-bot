@@ -312,7 +312,7 @@ status links, Reddit posts / `v.redd.it`, Instagram reels/posts.
 > Instagram (and some X) downloads need login cookies. Public content works out
 > of the box; for the rest, set `ARGUS_YTDLP_COOKIES` (a cookies.txt) or
 > `ARGUS_YTDLP_COOKIES_BROWSER` (e.g. `firefox`). A file over Telegram's bot
-> upload cap (about 50 MB) comes as a private **download link** from your PC
+> upload cap (about 50 MB) comes as a private **download link**
 > instead (it expires; see the media settings), with an **Open** button for
 > the console.
 
@@ -320,6 +320,36 @@ Each saved item gets buttons: **🎵 MP3**, **📝 Transcribe**, **🏷 Tags**,
 **🔎 Investigate** (the repos, tools and sites it mentions — below) and
 **📱 Open** (its page in the console). The pasted-link menu has **🎵** too:
 the link's audio straight to mp3.
+
+### Which machine fetches a link
+Some sites answer a server differently than a connection at home: YouTube, for
+one, asks a server to sign in. So the bot can have **helpers**: a small Argus
+program on another machine, such as a PC at home, that fetches a link over that
+machine's own line and hands the file to the bot. Whoever fetched it, it ends up
+in the same library, and the item's page says who it was.
+
+**Settings → Downloads** in the console shows which machines answer, their
+yt-dlp version, and who is asked for each site, in order. You can change the
+order per site. When the first machine is refused, the next one is asked; a link
+that is private or deleted ends the search. Without a helper, the bot's own
+machine fetches everything.
+
+To set one up:
+
+1. On the helper's machine, install Argus as in the README's quick start. It
+   needs no `.env` (the helper reads no settings), but YouTube needs a
+   JavaScript runtime: `VIRTUAL_ENV=venv uv pip install "yt-dlp[default,deno]"`.
+2. Start it there, with its own address and the bot's in a private network that
+   both are in (Tailscale, WireGuard, a LAN):
+   `venv/bin/python -m argus.helper --listen 100.64.0.2:8791 --allow 100.64.0.9`
+   (on Windows `venv\Scripts\python`).
+3. Set `ARGUS_HELPERS=home=http://100.64.0.2:8791` where the bot runs (a name,
+   then the address; several with commas) and restart the bot.
+
+A helper has no password. It answers only the addresses after `--allow`, takes
+only links of the sites listed under Settings → Downloads, and keeps no files.
+Give it a private address, never a public one. It works while its machine is on;
+when it is off, the card says so.
 
 ### `/quality [auto|min|max|<height>]`
 Global download quality: the default on new video cards and for `/fetch`.

@@ -43,7 +43,7 @@ _WIDGET_HTML = Path(__file__).resolve().parents[1] / "assets" / "widgets" / "med
 
 _STAGES = {"queued": "Waiting for a free slot", "starting": "Starting", "video": "Video stream",
            "audio": "Audio stream", "download": "Downloading", "merging": "Merging video and audio",
-           "converting": "Converting to MP3", "finishing": "Finishing"}
+           "converting": "Converting to MP3", "finishing": "Finishing", "transfer": "Copying to Argus"}
 _MP3_KBPS = {"320": 320, "v0": 245, "192": 192, "128": 128}   # v0 is VBR: its typical rate
 _HEAD = {"read": "🎬", "pick": "🎬", "queue": "⏳", "dl": "⬇️", "done": "✅", "fail": "⚠️", "x": "✖️"}
 
