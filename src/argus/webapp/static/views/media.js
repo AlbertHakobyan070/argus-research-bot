@@ -103,7 +103,7 @@ async function getTab(t) {
       <p>Without ffmpeg there are no mp3s, thumbnails or merged high-resolution video. Set ARGUS_FFMPEG or install imageio-ffmpeg.</p></aside>`}
     <section class="sec set-sec">
       <div class="set-intro"><h2>From a link</h2><p>YouTube, Shorts, X, Reddit, Instagram — and most other video sites yt-dlp reads.
-        ${s.photos ? "A post without a video brings its photos (X, Pinterest, Facebook, Bluesky, Tumblr). " : ""}Read the link first to see what it offers, or download straight away with your defaults.</p></div>
+        ${s.photos.length ? `A post without a video brings its photos (${s.photos.join(", ")}). ` : ""}Read the link first to see what it offers, or download straight away with your defaults.</p></div>
       <form class="set-panel" id="link-form" novalidate>
         <div class="fields"><div class="field"><label for="url">Link</label>
           <input class="input" id="url" name="url" type="url" inputmode="url" placeholder="https://…" required>

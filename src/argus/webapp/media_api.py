@@ -36,7 +36,7 @@ from urllib.parse import quote
 from aiohttp import web
 from telegram.error import TelegramError
 
-from .. import gallery, media, media_service as ms, places, swiss_sync, updates
+from .. import gallery, media, media_service as ms, places, swiss_sync
 from .api import DEPS, ApiError, _bad, _body, _int_query, _ok, _opt
 
 logger = logging.getLogger("argus.webapp")
@@ -373,7 +373,8 @@ async def jobs(request: web.Request) -> web.Response:
 async def get_settings(request: web.Request) -> web.Response:
     _, lib, _ = _ctx(request)
     return _ok({"settings": await ms.load_settings(lib), "mp3_qualities": list(media.MP3_QUALITIES),
-                "ffmpeg": bool(media.resolve_ffmpeg()), "photos": bool(updates.installed("gallery-dl")),
+                "ffmpeg": bool(media.resolve_ffmpeg()),
+                "photos": [s.name for key, s in places.SITES.items() if any(e.startswith("gallery-dl@") for e in places.order(key))],
                 "upload_max_mb": _max_upload_bytes() // 1048576,
                 "swiss": await swiss_sync.status(lib)})
 

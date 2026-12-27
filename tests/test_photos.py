@@ -18,7 +18,7 @@ from telegram import Bot
 from telegram.error import BadRequest, RetryAfter, TimedOut
 from telegram.request import BaseRequest
 
-from argus import gallery, helper, media, places, transcribe, updates
+from argus import gallery, helper, media, places, transcribe
 from argus import media_service as ms
 from argus.bot import cards, tgx
 from argus.bot import delete as bot_delete
@@ -35,7 +35,7 @@ YT_HERE, YT_HOME, GD_HERE, GD_HOME = "yt-dlp@here", "yt-dlp@home", "gallery-dl@h
 _YTDLP = """import sys; print("ERROR: [twitter] 894: No video could be found in this tweet", file=sys.stderr); sys.exit(1)"""
 
 _GALLERY = textwrap.dedent("""\
-    import json, sys, time
+    import json, re, sys, time
     from pathlib import Path
     argv, url = sys.argv[1:], sys.argv[-1]
     post = {"category": "twitter", "subcategory": "tweet", "tweet_id": 894001459754180609, "date": "2017-08-06 01:05:32",
@@ -47,6 +47,13 @@ _GALLERY = textwrap.dedent("""\
         names = [f"894_{i}.jpg" for i in range(1, 31)]
     if "board" in url:
         post = {"category": "pinterest", "subcategory": "board", "id": 7}
+    if "nameless" in url:
+        del post["tweet_id"]
+    folder = post
+    if "fbid=" in url:             # a photo of Facebook: its folder's record knows only the album
+        folder = {"category": "facebook", "subcategory": "photo", "set_id": "a.55", "username": "Jane Doe", "title": "Mobile uploads"}
+        post = {**folder, "id": re.search("fbid=([0-9]+)", url)[1], "date": "2024-10-08 12:45:56", "caption": ""}
+        names = [post["id"] + ".jpg"]
     if "gone" in url:
         if "-J" in argv:
             print(json.dumps([[-1, {"error": "NotFoundError", "message": "Requested tweet could not be found"}]]))
@@ -59,15 +66,23 @@ _GALLERY = textwrap.dedent("""\
         sys.exit()
     dest = Path(argv[argv.index("-D") + 1])
     dest.mkdir(parents=True, exist_ok=True)
-    for n in names:
+    for i, n in enumerate(names, 1):
+        if "long" in url:
+            time.sleep(0.7)
         (dest / n).write_bytes(n.encode() * 100)
+        if "--write-metadata" in argv:
+            (dest / (n + ".json")).write_text("{" if "broken" in url else json.dumps({**post, "num": i}), encoding="utf-8")
         print(dest / n, flush=True)
         if "slow" in url:
             (dest.parent.parent.parent / "started").write_text("1")
             time.sleep(60)
     if names:
         (dest / "894_4.svg").write_text("<svg/>")
-        (dest / "info.json").write_text("{" if "broken" in url else json.dumps(post), encoding="utf-8")
+        if "--write-info-json" in argv:
+            (dest / "info.json").write_text("{" if "broken" in url else json.dumps(folder), encoding="utf-8")
+    if "part" in url:
+        print("[facebook][error] Failed to find photo download URL for https://www.facebook.com/photo/?fbid=2&set=pcb.1. Skipping.",
+              file=sys.stderr)
 """)
 
 
@@ -181,9 +196,31 @@ async def test_a_link_that_names_no_post_stays_with_yt_dlp(tmp_path, home):
     assert "gallery-dl" not in str(e.value)
 
 
-async def test_files_without_a_readable_description_are_an_error(tmp_path):
-    r = await gallery.download_media(POST + "?broken", dest_root=tmp_path / "vault")
+@pytest.mark.parametrize("how", ["broken", "nameless"])          # nameless: another post's files would get the same names
+async def test_files_without_a_readable_description_are_an_error(tmp_path, how):
+    r = await gallery.download_media(f"{POST}?{how}", dest_root=tmp_path / "vault")
     assert not r.ok and r.error.startswith("gallery-dl's files could not be kept: ") and _files(tmp_path / "vault") == []
+
+
+async def test_two_photos_of_one_facebook_album_are_two_downloads(tmp_path):
+    got = [await gallery.download_media(f"https://www.facebook.com/photo/?fbid={n}", dest_root=tmp_path / "vault") for n in (101, 202)]
+    assert [(r.ok, r.media_id, r.title, Path(r.path).name) for r in got] == [
+        (True, str(n), "Jane Doe - Mobile uploads", f"20241008_{n}_Jane_Doe_Mobile_uploads_1.jpg") for n in (101, 202)]
+    assert [Path(r.path).read_bytes()[:7] for r in got] == [b"101.jpg", b"202.jpg"]
+
+
+async def test_a_post_with_a_photo_passed_over_is_not_called_whole(tmp_path):
+    """gallery-dl logs an error, goes on and ends with 0."""
+    r = await gallery.download_media(POST + "?part", dest_root=tmp_path / "vault")
+    assert not r.ok and "not complete" in r.error and "fbid=2" in r.error and _files(tmp_path / "vault") == []
+
+
+async def test_a_file_that_takes_long_is_no_standstill(tmp_path, monkeypatch):
+    """gallery-dl prints a line only when a file is finished."""
+    monkeypatch.setattr(media, "_WATCHDOG_TICK_S", 0.05)
+    monkeypatch.setitem(media._run_streaming.__kwdefaults__, "stall_s", 0.3)
+    r = await gallery.download_media(POST + "?long", dest_root=tmp_path / "vault")
+    assert r.ok and len(r.more) == 2, r.error
 
 
 class _Kept:
@@ -260,8 +297,10 @@ def test_a_post_is_described_alike_wherever_it_comes_from():
     assert about(post_id="3kh5rarr3gn2n", date="2023-12-22 16:55:58", text="hello https://bsky.app\nthere",
                  author={"handle": "bsky.app", "displayName": ""}) == {
         "id": "3kh5rarr3gn2n", "title": "bsky.app - hello", "upload_date": "20231222", "description": "hello https://bsky.app\nthere"}
-    assert about(id="1160562248981306", date="2024-10-08 12:45:56", caption="", title="Photos from A's post", username="A") == {
-        "id": "1160562248981306", "title": "A - Photos from A's post", "upload_date": "20241008", "description": "Photos from A's post"}
+    for text in ("", "What A wrote\nmore"):
+        said = text or "Photos from A's post"
+        assert about(id="1160562248981306", date="2024-10-08 12:45:56", caption="", title="Photos from A's post", post_text=text, username="A") == {
+            "id": "1160562248981306", "title": f"A - {said.splitlines()[0]}", "upload_date": "20241008", "description": said}
     assert about(id=1, date=None, title={"format": "x"}) == {"id": "1", "title": "", "upload_date": "", "description": ""}
 
 
@@ -690,7 +729,7 @@ async def test_a_file_that_is_not_there_is_not_shown(client, lib, roots):
         assert r.status == 404, kind
 
 
-async def test_what_the_console_says_of_a_single_photo(client, lib, roots, monkeypatch):
+async def test_what_the_console_says_of_a_single_photo(client, lib, roots):
     a = await _post(lib, roots, "p_1.jpg")
     got = await _asked(client, f"/api/media/{a['asset_id']}")
     assert (got["item"]["type"], got["item"]["holds"], got["more"]) == ("photo", None, [])
@@ -699,9 +738,16 @@ async def test_what_the_console_says_of_a_single_photo(client, lib, roots, monke
         assert r.status == 409 and "there is no sound in it" in (await r.json())["error"]["message"]
     r = await client.get("/api/media?type=picture", headers=auth())
     assert r.status == 400 and "video, audio, photo or transcript" in (await r.json())["error"]["message"]
-    for version in ("1.32.23", None):
-        monkeypatch.setattr(updates, "installed", lambda _name, v=version: v)
-        assert (await _asked(client, "/api/media/settings"))["photos"] is bool(version)
+
+
+async def test_the_console_names_the_sites_whose_photos_come(client, monkeypatch):
+    async def photos() -> set[str]:
+        return set((await _asked(client, "/api/media/settings"))["photos"])
+    assert await photos() == {"X", "Pinterest", "Bluesky", "Tumblr"}
+    monkeypatch.setenv("ARGUS_HELPERS", "home=http://100.64.0.2:8791")
+    assert await photos() == {"X", "Pinterest", "Bluesky", "Tumblr", "Facebook"}                 # from a home line only
+    monkeypatch.setattr(places, "installed", lambda _tool: None)
+    assert await photos() == set()
 
 
 def test_the_item_page_shows_each_kind_of_file():

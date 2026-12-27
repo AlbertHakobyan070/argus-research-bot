@@ -72,7 +72,7 @@ def _about(post: dict[str, Any], url: str) -> dict[str, str]:
         return ""
 
     who = first("author.nick", "author.displayName", "author.handle", "author.name", "pinner.full_name", "blog_name", "username")
-    text = first("content", "text", "summary", "caption", "title", "grid_title", "description", "seo_title")
+    text = first("content", "text", "summary", "post_text", "caption", "title", "grid_title", "description", "seo_title")
     when = first("date", "created_at")
     try:
         day = (parsedate_to_datetime if "," in when else datetime.fromisoformat)(when).strftime("%Y%m%d")
@@ -114,20 +114,23 @@ async def download_media(url: str, *, dest_root: Path | str, on_status: Callable
         async with media._download_sem:
             tell("photos")
             code, stderr = await media._run_streaming(
-                [*_PREFIX, *_ARGS, "--write-info-json", "-D", tmp, url], timeout_s=media.DEFAULT_TIMEOUT_S,
+                [*_PREFIX, *_ARGS, "--write-metadata", "-D", tmp, url], timeout_s=media.DEFAULT_TIMEOUT_S,
+                stall_s=media.DEFAULT_TIMEOUT_S,       # it prints only finished files, and gives up a dead connection itself
                 on_line=lambda line: names.append(Path(line).name))
-        if code:
-            return failed(_error(stderr))
+        if code or "][error] " in stderr:        # it passes over a photo it cannot get, and still ends with 0
+            return failed(("" if code else "the post is not complete: ") + _error(stderr))
         files = [p for n in dict.fromkeys(names) if _kept(n) and (p := Path(tmp, n)).is_file()]
         if not files:
             return failed(_NOTHING)
         files.sort(key=lambda p: p.suffix.lower() in IMAGE_EXTS)
-        info = Path(tmp, "info.json")
+        info = files[0].with_name(files[0].name + ".json")     # the file's own record: only there has a Facebook photo its number
         try:
             post = json.loads(info.read_text(encoding="utf-8"))
             if not _one_post(post):
                 return failed(_WHOLE)
             about = _about(post, url)
+            if not about["id"]:
+                raise ValueError("the post has no number, so the next one could overwrite them")
             info.write_text(json.dumps(about, ensure_ascii=False, indent=1), encoding="utf-8")
             stem = "_".join(filter(None, (re.sub(r"[^A-Za-z0-9]+", "_", about[k])[:60].strip("_") for k in ("upload_date", "id", "title"))))
             path, *more = [p.replace(folder / f"{stem}_{i}{p.suffix.lower()}") for i, p in enumerate(files, 1)]

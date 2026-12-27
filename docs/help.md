@@ -365,7 +365,12 @@ as an album. Paste an X link in the chat, or any of these in the console's
   at home only, so those need gallery-dl in the helper's environment too:
   `VIRTUAL_ENV=venv uv pip install gallery-dl`.
 - **A post with a video and photos** brings the video. To get all of it, put
-  gallery-dl first for that site under Settings → Downloads.
+  gallery-dl first for that site under Settings → Downloads. (Of a Facebook post
+  it brings the photos only.)
+- **A Facebook link** has to name the post or the photo itself (`…/posts/…`,
+  `…/photo?fbid=…`). The Share button's `…/share/…` brings no photos.
+- **If you set an order for a site before gallery-dl was there**, the order does
+  not name it. Press **Usual order** for that site.
 - **Bluesky and Tumblr** links are fetched by the bot's machine only: a post
   there can name any address for its files, and a helper would follow it into the
   network it stands in.
