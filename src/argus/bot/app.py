@@ -432,9 +432,12 @@ class _RedactingFormatter(logging.Formatter):
         # string would make str.replace insert the marker between every character.
         token = os.environ.get("TELEGRAM_BOT_TOKEN")
         text = text.replace(token, "<redacted>") if token else text
-        user = (os.environ.get("TELEGRAM_ALLOWED_USER_ID") or "").strip()
-        # as a whole number, and only a real id: "0" (unset) would hit every count
-        return re.sub(rf"(?<!\d){user}(?!\d)", "<user>", text) if re.fullmatch(r"\d{5,}", user) else text
+        try:
+            user = int(os.environ.get("TELEGRAM_ALLOWED_USER_ID") or 0)      # as Settings.load reads it
+        except ValueError:                       # which refuses this one
+            return text
+        # as a whole number, and only a real id: 0 (unset) would hit every count
+        return re.sub(rf"(?<!\d){user}(?!\d)", "<user>", text) if user > 9999 else text
 
 
 def _log_uncaught(exc_type: type[BaseException], exc: BaseException, tb: TracebackType | None) -> None:

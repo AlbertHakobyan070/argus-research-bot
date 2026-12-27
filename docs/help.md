@@ -617,6 +617,10 @@ from the same code, with its own:
 - settings: with `PYTHON_DOTENV_DISABLED=true` in its environment it does not
   read the `.env` beside the code, which has your keys, logins and addresses.
 
+Start both as services, or with `python -m argus.bot`. `scripts/run.sh` and
+`scripts/run_mac.sh` first stop every Argus bot on the machine, so the other one
+as well.
+
 A link that leads into the bot's own network is refused. What a site does next
 (a redirect, an address in its page) is not seen here, so on a machine with
 other services run this bot as a system user of its own and let the firewall

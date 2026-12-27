@@ -2320,6 +2320,19 @@ async def test_an_auto_step_refused_at_shutdown_is_rearmed_after_the_restart(env
     assert env.bot.send_message.await_count == 0
 
 
+async def test_a_bot_for_media_only_takes_up_no_run(env):
+    """Its library can be a copy that holds a run resting at a gate it would pass unattended."""
+    out = await _service_start(notify_chat=False, auto_approve_plan=True)
+    env.monkeypatch.setattr(runs, "_shutting_down", True)
+    await common._inflight[out.run_id].task
+    await _settled(env, out.run_id, "awaiting_plan")
+    runs._shutting_down = False
+    common._inflight.clear()                                               # the restart, as another bot
+    env.monkeypatch.setattr(runs, "get_settings", lambda: dataclasses.replace(env.settings, media_only=True))
+    await runs.rearm_auto_gates(env.app)
+    assert not common._inflight
+
+
 async def test_the_owners_continue_shows_a_quiet_runs_card(env):
     out = await _service_start(notify_chat=False)
     await common._inflight[out.run_id].task

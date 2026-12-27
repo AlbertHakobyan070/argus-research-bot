@@ -107,7 +107,9 @@ def test_the_token_in_a_url_is_redacted_on_every_logger(name):
 @pytest.mark.parametrize("given,line,said", [
     ("123454321", "menu button registered for chat 123454321", "menu button registered for chat <user>"),
     (" 123454321 ", "pooled 2 result(s) for tg:123454321", "pooled 2 result(s) for tg:<user>"),
+    ("+123454321", "chat 123454321", "chat <user>"), ("0123454321", "chat 123454321", "chat <user>"),   # as Settings reads them
     ("123454321", "size 91234543210", "size 91234543210"),        # part of a longer number
+    ("me", "about me", "about me"),                               # Settings.load refuses it, not the log
     ("0", "0 of 10", "0 of 10"), ("", "took 0.5 s", "took 0.5 s"), ("42", "42 files", "42 files")])      # no real id
 def test_the_users_id_is_hidden(monkeypatch, given, line, said):
     monkeypatch.setenv("TELEGRAM_ALLOWED_USER_ID", given)

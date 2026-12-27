@@ -62,7 +62,8 @@ def build_app(deps: api.Deps, *, static_dir: Path = STATIC_DIR) -> web.Applicati
                                 content_type="text/html")
         return web.FileResponse(index)
 
-    app.router.add_get("/", home)
+    for path in ("/", "/static/index.html"):     # the second also lies among the static files, without the mark
+        app.router.add_get(path, home)
     if static_dir.is_dir():
         app.router.add_static("/static", static_dir, show_index=False, follow_symlinks=False)
     api.setup(app)

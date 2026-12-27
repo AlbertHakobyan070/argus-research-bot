@@ -227,9 +227,10 @@ async def test_the_page_is_told(tmp_path):
     try:
         for media_only in (True, False):
             async with TestClient(TestServer(_console(tmp_path, media_only=media_only, library=lib))) as c:
-                r = await c.get("/")
-                assert r.status == 200 and r.content_type == "text/html" and "Content-Security-Policy" in r.headers
-                assert ('<html data-bot="media" lang="en">' in await r.text()) is media_only
+                for path in ("/", "/static/index.html"):
+                    r = await c.get(path)
+                    assert r.status == 200 and r.content_type == "text/html" and "Content-Security-Policy" in r.headers
+                    assert ('<html data-bot="media" lang="en">' in await r.text()) is media_only, path
                 assert (await c.get("/api/me", headers=auth())).status == 200
                 r = await c.get("/api/runs", headers=auth())
                 assert r.status == (404 if media_only else 200)
