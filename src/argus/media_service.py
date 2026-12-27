@@ -6,7 +6,9 @@ in memory (``JOBS``, the last ``MAX_JOBS``) for the console's Jobs tab to
 poll. Results are library rows, so a restart loses only the progress view. A
 failed job keeps its error; nothing is swallowed.
 
-Items: a media asset (video or audio file) or a transcript. An mp3 made from
+Items: a media asset (video or audio file, or the photos of a post) or a
+transcript. A post is one item: ``path`` is its first file, ``meta.more`` names
+the others beside it. An mp3 made from
 a file (``meta.derived_from``) and a transcript of a media asset
 (``meta.media_asset_id``) are parts of that asset's item. Tags: the model's
 suggestion lives in ``meta.suggest`` with ``meta.review = "pending"`` until
@@ -19,8 +21,8 @@ bumps on every run, so an old chat list cannot act); ``set_repos`` /
 ``bookmarks`` table (``bookmark_about`` fills ``about`` from the project).
 
 Links: ``sign_link`` makes an HMAC-signed, expiring token for one asset's file
-(``f`` inline, ``d`` download, ``t`` thumbnail); ``/files/{token}/<name>``
-(``webapp/media_api.py``) serves it.
+(``f`` inline, ``d`` download, ``t`` thumbnail; ``f1`` is the first of a post's
+further files); ``/files/{token}/<name>`` (``webapp/media_api.py``) serves it.
 """
 from __future__ import annotations
 
@@ -40,11 +42,12 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 from urllib.parse import quote
 
+from . import gallery, media, media_tags, places, swiss_sync
 from . import investigate as finder
-from . import media, media_tags, places, swiss_sync
 from .engines.registry import EngineConfigError
 from .library import AUDIO_EXTS
 from .llm import EngineError
+from .media import IMAGE_EXTS
 from .transcribe import transcribe_file, transcribe_url
 
 logger = logging.getLogger("argus.media")
@@ -56,7 +59,8 @@ VIDEO_EXTS = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi")
 TEXT_EXTS = (".txt", ".md", ".srt", ".vtt")
 MAX_JOBS = 100
 _LANG = re.compile(r"[a-z]{2,3}")
-_LINK_KINDS = ("f", "d", "t")
+_LINK_KIND = re.compile(r"[fdt]\d{0,2}")
+_TG_PHOTO_CAP_BYTES = 10 * 1024 * 1024      # a bigger one Telegram takes as a file only
 
 
 class MediaError(RuntimeError):
@@ -164,32 +168,74 @@ def start_job(kind: str, title: str, work: Callable[[Job], Awaitable[int | None]
 # ---------------------------------------------------------------------------
 
 def media_type(asset: dict) -> str:
-    """video | audio | transcript."""
+    """video | audio | photo | transcript."""
     if asset["kind"] == "transcript":
         return "transcript"
-    return "audio" if Path(asset["path"]).suffix.lower() in AUDIO_EXTS else "video"
+    ext = Path(asset["path"]).suffix.lower()
+    return "audio" if ext in AUDIO_EXTS else "photo" if ext in IMAGE_EXTS else "video"
 
 
-def thumb_path(asset: dict) -> Path | None:
-    """The item's picture on disk: ``meta.thumb``, else the .jpg beside its
-    file — a library moved to another machine has only ``path`` rewritten, and
-    a video fetched for its transcript stores no picture. None: a text card."""
-    for p in (asset["meta"].get("thumb"), Path(asset["path"]).with_suffix(".jpg")):
+def files_of(asset: dict) -> list[Path]:
+    """The item's files: its own, then the further files of a post."""
+    p = Path(asset["path"])
+    return [p, *(p.with_name(name) for name in asset.get("meta", {}).get("more", []))]
+
+
+def thumb_path(asset: dict, n: int = 0) -> Path | None:
+    """The picture on disk of the item's ``n``-th file: ``meta.thumb``, else the
+    one beside its file — a library moved to another machine has only ``path``
+    rewritten, and a video fetched for its transcript stores no picture. A photo
+    without one is its own. None: a text card."""
+    f = files_of(asset)[n]
+    for p in (None if n else asset["meta"].get("thumb"), f"{f}.thumb.jpg",
+              f if f.suffix.lower() in IMAGE_EXTS else f.with_suffix(".jpg")):
         if p and os.path.isfile(p):       # Path.is_file raises for a foreign path too long to be a name here
             return Path(p)
     return None
 
 
 async def require(lib, asset_id: int, kind: str | None = None) -> dict:
-    """The asset, its file present on disk, or ``MediaError`` saying what is wrong."""
+    """The asset, its files present on disk, or ``MediaError`` saying what is
+    wrong. ``kind`` "media": one with sound."""
     a = await lib.get_asset(int(asset_id))
     if a is None or a["kind"] not in ("media", "transcript"):
         raise MediaError(f"no library item {asset_id}")
     if kind is not None and a["kind"] != kind:
         raise MediaError(f"item {asset_id} is a {media_type(a)}, not a {kind}")
-    if not await asyncio.to_thread(Path(a["path"]).is_file):
-        raise MediaError(f"the file of item {asset_id} is missing on disk ({Path(a['path']).name})")
+    if kind == "media" and media_type(a) == "photo":
+        raise MediaError(f"item {asset_id} is a photo: there is no sound in it")
+    for f in files_of(a):
+        if not await asyncio.to_thread(f.is_file):
+            raise MediaError(f"the file of item {asset_id} is missing on disk ({f.name})")
     return a
+
+
+def post_holds(r: media.MediaResult) -> str:
+    """ "3 photos" for a post that gallery-dl fetched; "" for a video or an mp3."""
+    return gallery.counted([r.path, *r.more]) if r.by.startswith("gallery-dl@") else ""
+
+
+async def keep(lib, r: media.MediaResult, url: str, *, via: str, quality: str, audio: str | None = None) -> int:
+    """A finished download as one item of the library; its id. The files of a
+    post each get a small picture: a page of whole photos would be heavy."""
+    meta: dict[str, Any] = {"via": via, "by": r.by, "info_json": r.info_json_path}
+    thumb, duration = r.thumb_path, r.duration_s
+    if audio:
+        meta.update(format="mp3", mp3_quality=audio)
+    elif not post_holds(r):
+        meta["quality"] = quality
+    else:
+        meta["more"] = [Path(f).name for f in r.more]
+        photo = [Path(f).suffix.lower() in IMAGE_EXTS for f in (r.path, *r.more)]
+        drawn = [await media.make_thumbnail(f, f"{f}.thumb.jpg", at_s=0 if still else 3)
+                 for f, still in zip((r.path, *r.more), photo)]
+        thumb = f"{r.path}.thumb.jpg" if drawn[0] else ""
+        duration = None if photo[0] else await media.media_duration(r.path)
+    if thumb:
+        meta["thumb"] = thumb
+    return await lib.add_asset(kind="media", platform=r.platform, source_url=url, media_id=r.media_id,
+                               title=r.title or url, path=r.path, size_bytes=r.size_bytes,
+                               duration_s=duration, meta=meta)
 
 
 async def register_file(lib, path: Path, *, platform: str, title: str, kind: str = "media",
@@ -243,7 +289,8 @@ async def import_file(lib, s, src: Path, *, filename: str, platform: str, title:
 async def fetch(lib, s, url: str, job: Job, *, mode: str = "video", quality: str | None = None,
                 mp3_quality: str | None = None, via: str = "console") -> int:
     """Download a link (any URL yt-dlp reads) as video at ``quality`` or as
-    mp3 at ``mp3_quality`` (defaults: the media settings); the new asset."""
+    mp3 at ``mp3_quality`` (defaults: the media settings); a post without a
+    video brings its photos. The new asset."""
     if mode not in ("video", "mp3"):
         raise MediaError("mode must be video or mp3")
     cfg = await load_settings(lib)
@@ -256,19 +303,16 @@ async def fetch(lib, s, url: str, job: Job, *, mode: str = "video", quality: str
             what = "copying to Argus · " if st["stage"] == "transfer" else ""
             left = f" · ETA {st['eta']}" if st["eta"] else ""
             job.pct, job.message = st["pct"], f"{what}{st['pct']:.0f}%{left}"
+        elif st["stage"] == "photos":
+            job.pct, job.message = None, "fetching the photos"
 
     r = await places.download_media(url, dest_root=s.media_root, quality=quality, audio=audio, any_url=True,
-                                    on_status=on_status)
+                                    photos=True, on_status=on_status)
     if not r.ok:
         raise MediaError(r.error or "the download failed")
-    meta: dict[str, Any] = {"via": via, "by": r.by, "info_json": r.info_json_path}
-    meta.update({"format": "mp3", "mp3_quality": audio} if audio else {"quality": quality})
-    if r.thumb_path:
-        meta["thumb"] = r.thumb_path
-    job.message = f"saved · {r.size_bytes / 1048576:.1f} MB"
-    return await lib.add_asset(kind="media", platform=r.platform, source_url=url, media_id=r.media_id,
-                               title=r.title or url, path=r.path, size_bytes=r.size_bytes,
-                               duration_s=r.duration_s, meta=meta)
+    asset_id = await keep(lib, r, url, via=via, quality=quality, audio=audio)
+    job.message = " · ".join(filter(None, ("saved", post_holds(r), f"{r.size_bytes / 1048576:.1f} MB")))
+    return asset_id
 
 
 async def convert(lib, asset_id: int, job: Job, *, quality: str | None = None) -> int:
@@ -399,12 +443,13 @@ async def rename(lib, asset_id: int, title: str) -> dict:
     return await lib.rename_asset(a["asset_id"], t)
 
 
-def download_name(asset: dict) -> str:
+def download_name(asset: dict, n: int = 0) -> str:
     """The item's title as a file name (downloads, files sent to the chat):
-    characters a file system refuses taken out, the file's extension kept."""
-    p = Path(asset["path"])
+    characters a file system refuses taken out, the file's extension kept; a
+    post's further files numbered."""
+    p = files_of(asset)[n]
     stem = " ".join(_UNSAFE_NAME.sub(" ", asset.get("title") or "").split()).strip(" .")[:120].strip() or p.stem
-    return stem + p.suffix.lower()
+    return stem + (f" ({n + 1})" if n else "") + p.suffix.lower()
 
 
 def tag_job(lib, asset_id: int, title: str, *, then: Callable[[Job], Awaitable[None]] | None = None) -> Job:
@@ -449,8 +494,8 @@ async def investigate(lib, s, asset_id: int, job: Job, *, stage: Callable[[str],
     """Find what the item mentions (``investigate.find``) and keep it as the
     item's pending result, ``meta.investigate``: ``{rev, at, state, found,
     skipped, model, read, note}``. A media item without a transcript is
-    transcribed first (YouTube: captions first); when that fails the finder
-    reads the rest and ``note`` says why. The item id."""
+    transcribed first (YouTube: captions first; never a photo); when that fails
+    the finder reads the rest and ``note`` says why. The item id."""
     a = await lib.get_asset(int(asset_id))
     if a is None or a["kind"] not in ("media", "transcript"):
         raise MediaError(f"no library item {asset_id}")
@@ -462,7 +507,7 @@ async def investigate(lib, s, asset_id: int, job: Job, *, stage: Callable[[str],
 
     note = ""
     transcript = await _transcript_text(lib, a)
-    if not transcript and a["kind"] == "media":
+    if not transcript and media_type(a) in ("video", "audio"):
         if await asyncio.to_thread(Path(a["path"]).is_file):
             await say("transcribing first — speech-to-text can take a few minutes")
             try:
@@ -621,9 +666,9 @@ async def set_bookmark_note(lib, bookmark_id: int, note: Any) -> dict:
     return row
 
 
-async def delete(lib, s, asset_id: int) -> list[str]:
-    """Delete an item — its file, info.json and thumbnail, and its parts —
-    or one part (an mp3, a transcript: the parent's thumbnail stays). A
+async def delete(lib, s, asset_id: int, *, parts: bool = True) -> list[str]:
+    """Delete an item — its files, info.json and thumbnails, and (``parts``)
+    its parts — or one part (an mp3, a transcript: the parent's thumbnail stays). A
     thumbnail also stays while another file of its name is there (one link in
     two formats, two imports of one name in the same second). Files outside
     the Argus roots are never touched. The names removed from disk."""
@@ -632,9 +677,11 @@ async def delete(lib, s, asset_id: int) -> list[str]:
     if a is None or a["kind"] not in ("media", "transcript"):
         raise MediaError(f"no library item {asset_id}")
     is_part = a["meta"].get("derived_from") is not None or a["meta"].get("media_asset_id") is not None
-    rows = [a] if is_part else [a, *await lib.related_assets(a)]
-    files = [f for r in rows for f in (r["path"], r["meta"].get("info_json")) if f]
-    thumbs = [t for r in rows if r["meta"].get("derived_from") is None and (t := thumb_path(r))]
+    rows = [a] if is_part or not parts else [a, *await lib.related_assets(a)]
+    whole = [r for r in rows if r["meta"].get("derived_from") is None]       # what lies beside a made mp3 is its video's
+    files = [str(f) for r in rows for f in (*files_of(r), r["meta"].get("info_json")) if f]
+    files += [str(Path(r["path"]).with_suffix(".info.json")) for r in whole]
+    thumbs = [t for r in whole for n in range(len(files_of(r))) if (t := thumb_path(r, n))]
     removed: list[str] = []
     for f in dict.fromkeys([*files, *thumbs]):          # the files first: a thumbnail goes with the last of its name
         fp = Path(f)
@@ -661,8 +708,8 @@ def _sig(bot_token: str, body: str) -> str:
 
 def sign_link(bot_token: str, asset_id: int, kind: str = "f", hours: float = 24, *,
               now: float | None = None) -> str:
-    if kind not in _LINK_KINDS:
-        raise ValueError(f"link kind must be one of {_LINK_KINDS}")
+    if not _LINK_KIND.fullmatch(kind):
+        raise ValueError(f"link kind must be f, d or t, with a number for a post's further file, got {kind!r}")
     body = f"{int(asset_id)}.{int((time.time() if now is None else now) + hours * 3600)}.{kind}"
     return f"{body}.{_sig(bot_token, body)}"
 
@@ -671,7 +718,7 @@ def verify_link(bot_token: str, token: str, *, now: float | None = None) -> tupl
     """(asset_id, kind) of a valid token; ``MediaError`` for a forged,
     malformed or expired one (the same message for all, nothing to probe)."""
     parts = (token or "").split(".")
-    ok = (len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit() and parts[2] in _LINK_KINDS
+    ok = (len(parts) == 4 and parts[0].isdigit() and parts[1].isdigit() and _LINK_KIND.fullmatch(parts[2])
           and hmac.compare_digest(_sig(bot_token, ".".join(parts[:3])), parts[3])
           and int(parts[1]) >= (time.time() if now is None else now))
     if not ok:
@@ -692,19 +739,70 @@ def item_url(public_url: str, asset_id: int) -> str:
 # send to chat
 # ---------------------------------------------------------------------------
 
+def _sent_as(f: Path) -> str:
+    """photo | video | animation | document: what Telegram takes a post's file as."""
+    ext = f.suffix.lower()
+    if ext not in IMAGE_EXTS:
+        return "video"
+    return "animation" if ext == ".gif" else "photo" if f.stat().st_size <= _TG_PHOTO_CAP_BYTES else "document"
+
+
+async def _send_post(bot, chat_id: int, asset: dict, title: str, cap: int) -> None:
+    """A post's files in as few messages as Telegram allows: albums of up to ten
+    photos and videos, ``cap`` bytes together; whatever is neither comes alone.
+    What Telegram refuses as a photo comes as a file."""
+    from telegram import InputMediaDocument, InputMediaPhoto, InputMediaVideo
+    from telegram.error import BadRequest
+
+    from .bot.tgx import patiently
+    def in_album(cls, n: int, **kw):              # with a path, an album would name a file on this machine
+        return cls(files[n].read_bytes(), filename=download_name(asset, n), **kw)
+
+    files = files_of(asset)
+    how = [_sent_as(f) for f in files]
+    messages: list[list[int]] = []               # the numbers of the files in each
+    room = 0
+    for n, f in enumerate(files):
+        size, alone = f.stat().st_size, how[n] not in ("photo", "video")
+        if not messages or alone or size > room or len(messages[-1]) == 10:
+            messages.append([])
+            room = cap
+        messages[-1].append(n)
+        room = 0 if alone else room - size
+    for ns in messages:
+        first, kw = ns[0], {"chat_id": chat_id, "caption": None if ns[0] else title}
+        try:
+            if len(ns) > 1:
+                await patiently(bot.send_media_group, **kw, media=[
+                    in_album(InputMediaPhoto, n) if how[n] == "photo" else in_album(InputMediaVideo, n, supports_streaming=True)
+                    for n in ns])
+            else:
+                await patiently(getattr(bot, f"send_{how[first]}"), **kw, **{how[first]: files[first]},
+                                filename=download_name(asset, first))
+        except BadRequest as e:
+            logger.warning("Telegram refused item %s as %s (%s); sending files", asset["asset_id"], how[first], e)
+            if len(ns) > 1:
+                await patiently(bot.send_media_group, **kw, media=[in_album(InputMediaDocument, n) for n in ns])
+            else:
+                await patiently(bot.send_document, **kw, document=files[first], filename=download_name(asset, first))
+
+
 async def send_to_chat(bot, chat_id: int, asset: dict, *, bot_token: str, public_url: str | None,
                        hours: int) -> str:
-    """The item's file in the chat when Telegram takes it ("sent"); else a
+    """The item's files in the chat when Telegram takes them ("sent"); else a
     private download link and an Open-in-Argus button ("link"). With no
     public URL for a link, ``MediaError`` saying so."""
     from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
     from .bot.common import _TG_UPLOAD_CAP_BYTES
-    p = Path(asset["path"])
-    size = p.stat().st_size
+    p, *more = files_of(asset)
+    size = max(f.stat().st_size for f in (p, *more))
     title = (asset.get("title") or p.name)[:1024]
     name = download_name(asset)
     kind = media_type(asset)
+    if size <= _TG_UPLOAD_CAP_BYTES and (more or kind == "photo"):
+        await _send_post(bot, chat_id, asset, title, _TG_UPLOAD_CAP_BYTES)
+        return "sent"
     if size <= _TG_UPLOAD_CAP_BYTES:
         with p.open("rb") as f:
             if kind == "transcript":

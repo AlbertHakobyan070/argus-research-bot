@@ -43,7 +43,8 @@ _WIDGET_HTML = Path(__file__).resolve().parents[1] / "assets" / "widgets" / "med
 
 _STAGES = {"queued": "Waiting for a free slot", "starting": "Starting", "video": "Video stream",
            "audio": "Audio stream", "download": "Downloading", "merging": "Merging video and audio",
-           "converting": "Converting to MP3", "finishing": "Finishing", "transfer": "Copying to Argus"}
+           "converting": "Converting to MP3", "finishing": "Finishing", "transfer": "Copying to Argus",
+           "photos": "Fetching photos"}
 _MP3_KBPS = {"320": 320, "v0": 245, "192": 192, "128": 128}   # v0 is VBR: its typical rate
 _HEAD = {"read": "🎬", "pick": "🎬", "queue": "⏳", "dl": "⬇️", "done": "✅", "fail": "⚠️", "x": "✖️"}
 
@@ -59,6 +60,7 @@ class Card:
     fmt: str = "v"                     # v (video) | a (mp3)
     quality: str = "auto"              # video: a short-side height, or auto
     mp3: str = "320"
+    offer: str = ""                    # what a post without a video holds ("3 photos"): nothing to choose
     video_opts: list[str] = field(default_factory=list)
     sizes: dict[str, int] = field(default_factory=dict)
     audio_bytes: int | None = None
@@ -128,11 +130,14 @@ def fill(c: Card, info: dict, quality_setting: str | None) -> None:
     c.sizes = {str(k): int(v) for k, v in (info.get("sizes") or {}).items() if v}
     c.audio_bytes = info.get("audio_bytes")
     c.quality = default_quality(quality_setting, c.video_opts)
+    c.offer = info.get("offer") or ""
+    if c.offer:
+        c.fmt = "v"
 
 
 def apply(c: Card, action: str, arg: str) -> bool:
     """A format or quality tap on a card at its pick step; True when it changed."""
-    if c.phase != "pick":
+    if c.phase != "pick" or c.offer:
         return False
     if action == "f" and arg in ("v", "a") and arg != c.fmt:
         c.fmt = arg
@@ -166,7 +171,7 @@ def size_estimate(c: Card) -> str:
 
 
 def choice(c: Card) -> str:
-    return f"MP3 · {_alabel(c.mp3)}" if c.fmt == "a" else f"Video · {_qlabel(c.quality)}"
+    return c.offer or (f"MP3 · {_alabel(c.mp3)}" if c.fmt == "a" else f"Video · {_qlabel(c.quality)}")
 
 
 def _bar(pct: float | None, cells: int = 12) -> str:
@@ -196,11 +201,11 @@ def render_text(c: Card, *, short: bool = False) -> str:
     if c.phase == "read":
         lines.append("Reading the link…")
     elif c.phase == "pick" and short:
-        lines += ["", "Choose a format and quality."]
+        lines += ["", _esc(c.offer) or "Choose a format and quality."]
     elif c.phase == "pick":
         est = size_estimate(c)
         lines += ["", f"<b>{_esc(choice(c))}</b>" + (f" · {est}" if est else ""),
-                  "Pick a format and quality, then tap Download."]
+                  "Tap Download to save this post." if c.offer else "Pick a format and quality, then tap Download."]
     elif c.phase in ("queue", "dl") and short:
         lines += ["", "Queued…" if c.phase == "queue" else "Downloading…"]
     elif c.phase in ("queue", "dl"):
@@ -223,9 +228,12 @@ def _btn(text: str, action: str, arg: str = "_", style: str | None = None) -> In
 def keyboard(c: Card) -> InlineKeyboardMarkup | None:
     """The native card's buttons for its phase."""
     if c.phase == "pick":
-        rows = [[_btn("🎬 Video" + (" ✓" if c.fmt == "v" else ""), "f", "v", "primary" if c.fmt == "v" else None),
-                 _btn("🎵 MP3" + (" ✓" if c.fmt == "a" else ""), "f", "a", "primary" if c.fmt == "a" else None)]]
-        if c.fmt == "v":
+        rows = [] if c.offer else [
+            [_btn("🎬 Video" + (" ✓" if c.fmt == "v" else ""), "f", "v", "primary" if c.fmt == "v" else None),
+             _btn("🎵 MP3" + (" ✓" if c.fmt == "a" else ""), "f", "a", "primary" if c.fmt == "a" else None)]]
+        if c.offer:
+            chips = []
+        elif c.fmt == "v":
             chips = [_btn(_qlabel(q) + (" ✓" if q == c.quality else ""), "q", q,
                           "primary" if q == c.quality else None) for q in c.video_opts]
         else:
@@ -259,9 +267,9 @@ def widget_state(c: Card) -> str:
     1024 UTF-8 bytes. ``n`` rises with every call, so the widget can drop
     a state that arrives after a newer one (an answer and a push race)."""
     c.rev += 1
-    d: dict = {"v": 1, "n": c.rev, "ph": c.phase, "t": (c.title or c.url)[:90], "m": c.meta[:80], "f": c.fmt,
-               "vq": c.video_opts, "aq": list(MP3_QUALITIES), "q": c.quality, "a": c.mp3,
-               "sz": size_estimate(c)}
+    d: dict = {"v": 1, "n": c.rev, "ph": c.phase, "t": (c.title or c.url)[:90], "m": c.meta[:80], "f": c.fmt}
+    d.update({"o": c.offer} if c.offer else {"vq": c.video_opts, "aq": list(MP3_QUALITIES), "q": c.quality, "a": c.mp3,
+                                             "sz": size_estimate(c)})
     if c.phase in ("queue", "dl"):
         if c.pct is not None:                  # unknown: the widget shows no percent
             d["p"] = int(c.pct)

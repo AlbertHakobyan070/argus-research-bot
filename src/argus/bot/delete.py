@@ -10,6 +10,7 @@ from typing import Any
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
+from .. import media_service as ms
 from ..config import Settings, get_settings
 from . import common
 from .common import _allowed, _bot_data_get, _fmt_bytes, _get_library
@@ -181,17 +182,10 @@ async def _perform_delete(ctx, chat_id: int, sess: dict) -> str:
                     await lib.delete_run(item["run_id"])
             else:
                 p = Path(item["path"])
-                if p.exists():
-                    if _safe_to_delete(p, s):
-                        p.unlink()
-                        sidecar = p.with_suffix(".info.json")
-                        if sidecar.exists():
-                            sidecar.unlink()
-                    else:
-                        problems.append(f"{p.name}: outside Argus roots — "
-                                        "file kept")
-                if lib is not None:
-                    await lib.delete_assets([item["asset_id"]])
+                if p.exists() and not _safe_to_delete(p, s):
+                    problems.append(f"{p.name}: outside Argus roots — "
+                                    "file kept")
+                await ms.delete(lib, s, item["asset_id"], parts=False)
             freed += item["bytes"]
             deleted += 1
         except Exception as e:

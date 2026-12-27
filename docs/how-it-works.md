@@ -219,7 +219,8 @@ argus/
 │   ├── webapp/                 (Mini App: server, auth, API, render, tunnel, static/)
 │   ├── library.py              (run + asset registry, aiosqlite)
 │   ├── tools.py                (intel-stack wrappers, search, PDF and YouTube helpers)
-│   ├── media.py, transcribe.py (media downloads, transcription into the vault)
+│   ├── media.py, gallery.py    (downloads into the vault: videos and sound, a post's photos)
+│   ├── transcribe.py           (transcription into the vault)
 │   ├── places.py, helper.py    (which machine fetches a link; the program on the other one)
 │   └── quarantine.py, citations.py, sources_block.py, cache_cleanup.py
 ├── bench/                      (runner, deterministic metrics, compare, queries)

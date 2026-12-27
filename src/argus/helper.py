@@ -7,8 +7,8 @@ bot's. The bot names this one in its ``ARGUS_HELPERS`` (see ``argus.places``, th
 answers nobody else, takes links of the sites in ``places.SITES`` only, and keeps nothing: a file goes to a
 temporary folder, from there to the bot, and is gone. When the bot hangs up, the download stops.
 
-It needs yt-dlp with a JavaScript runtime, ffmpeg, aiohttp, httpx and pydantic, none of the bot's settings
-and no key.
+It needs yt-dlp with a JavaScript runtime, ffmpeg, aiohttp, httpx and pydantic, for photos gallery-dl too, none
+of the bot's settings and no key.
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from aiohttp import web
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from . import media, places, tools
 
@@ -40,8 +40,9 @@ _FILES = ("path", "info_json_path", "thumb_path")
 
 
 class _Asked(BaseModel):
-    """What the bot may ask: a link of a known site, and values the downloader knows."""
+    """What the bot may ask: a link of a known site, a tool that site has here, and values the downloader knows."""
     url: str
+    tool: Literal[*places.TOOLS] = "yt-dlp"
     quality: str = "auto"
     audio: Literal[*media.MP3_QUALITIES] | None = None
     langs: str = Field("en.*", pattern=r"^[\w.,*-]+$")
@@ -59,6 +60,13 @@ class _Asked(BaseModel):
     def _known_quality(cls, v: str) -> str:
         media.quality_format(v, ffmpeg_available=True)
         return v
+
+    @model_validator(mode="after")
+    def _tool_of_the_site(self) -> _Asked:
+        site = places.SITES[places.site_of(self.url)]
+        if f"{self.tool}@helper" not in site.order:
+            raise ValueError(f"a helper does not use {self.tool} for {site.name}")
+        return self
 
 
 def _bad(message: str) -> web.HTTPBadRequest:
@@ -83,7 +91,7 @@ async def _state(_request: web.Request) -> web.Response:
 async def _probe(request: web.Request) -> web.Response:
     asked = await _asked(request)
     try:
-        return web.json_response({"probe": await media.probe_url(asked.url)})
+        return web.json_response({"probe": await places.TOOLS[asked.tool].probe_url(asked.url)})
     except RuntimeError as e:
         return web.json_response({"error": str(e) or "no reason given"})
 
@@ -114,19 +122,19 @@ async def _fetch(request: web.Request) -> web.StreamResponse:
 
     with _folder() as tmp:
         news: list[dict] = []
-        work = asyncio.create_task(media.download_media(asked.url, dest_root=tmp, quality=asked.quality, audio=asked.audio,
-                                                        any_url=True, on_status=news.append))
+        work = asyncio.create_task(places.run(asked.tool, asked.url, dest_root=tmp, quality=asked.quality, audio=asked.audio,
+                                              any_url=True, on_status=news.append))
         try:
             while not work.done():
                 await asyncio.wait({work}, timeout=HEARTBEAT_S)
                 now, news[:] = news[:], []
                 await say(*({"status": s} for s in now), *([] if now else [{}]))        # {}: still at it
             r = work.result()
-        finally:                                 # the bot hung up: yt-dlp ends before its folder goes
+        finally:                                 # the bot hung up: the downloader ends before its folder goes
             work.cancel()
             await asyncio.gather(work, return_exceptions=True)
-        files = [(field, Path(p)) for field in _FILES if (p := getattr(r, field))]
-        await say({"result": r.model_dump(exclude=set(_FILES)),
+        files = [*((field, Path(p)) for field in _FILES if (p := getattr(r, field))), *(("more", Path(p)) for p in r.more)]
+        await say({"result": r.model_dump(exclude={*_FILES, "more"}),
                    "files": [{"field": field, "name": p.name, "size": p.stat().st_size} for field, p in files]})
         for _, p in files:
             with p.open("rb") as f:

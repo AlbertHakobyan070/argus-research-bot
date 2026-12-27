@@ -54,6 +54,8 @@ from typing import Any
 
 import aiosqlite
 
+from .media import IMAGE_EXTS
+
 logger = logging.getLogger("argus.library")
 
 VALID_RUN_STATUSES: tuple[str, ...] = (
@@ -524,7 +526,7 @@ class Library:
                             limit: int = 30, offset: int = 0) -> tuple[list[dict[str, Any]], int]:
         """The media library's browse query over media and transcript assets,
         newest first: ``q`` matches title, source URL and meta (tags, gist);
-        ``media_type`` audio|video splits media by file extension; ``tag`` a
+        ``media_type`` audio|video|photo splits media by file extension; ``tag`` a
         confirmed tag; ``group`` the confirmed group; ``review`` pending (a
         suggestion waits) | untagged (no confirmed tags, nothing pending).
         ``primary`` lists items, not parts: an mp3 made from a file and a
@@ -542,10 +544,11 @@ class Library:
             where.append("kind = ?")
             args.append(kind)
         if media_type is not None:
-            if media_type not in ("audio", "video"):
-                raise ValueError(f"media_type must be audio or video, got {media_type!r}")
-            audio = " OR ".join(f"lower(path) LIKE '%{ext}'" for ext in AUDIO_EXTS)
-            where.append(f"kind = 'media' AND {'' if media_type == 'audio' else 'NOT '}({audio})")
+            ends = {"audio": AUDIO_EXTS, "photo": IMAGE_EXTS, "video": AUDIO_EXTS + IMAGE_EXTS}.get(media_type)
+            if ends is None:
+                raise ValueError(f"media_type must be audio, video or photo, got {media_type!r}")
+            named = " OR ".join(f"lower(path) LIKE '%{ext}'" for ext in ends)
+            where.append(f"kind = 'media' AND {'NOT ' if media_type == 'video' else ''}({named})")
         if q:
             like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
             where.append("(title LIKE ? ESCAPE '\\' OR source_url LIKE ? ESCAPE '\\'"

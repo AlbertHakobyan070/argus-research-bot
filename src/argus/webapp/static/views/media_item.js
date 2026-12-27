@@ -1,4 +1,5 @@
-// #/media/item/<id> — one library item: the player (signed, expiring link; seeking works), Download to the
+// #/media/item/<id> — one library item: the player (signed, expiring link; seeking works) or the photo, the
+// other files of its post, Download to the
 // device, Send to chat (a link when Telegram's cap is passed), MP3, Transcribe, the tag review, the repos
 // and tools Investigate found (attach, bookmark), the item's parts (its mp3s and transcripts), Add a transcript to a research run (then Continue it), Delete.
 import { continueRun, get, media } from "../api.js";
@@ -21,13 +22,28 @@ export async function render(el, [id], ctx) {
   return () => { st.stopped = true; st.cleanups.forEach((f) => f()); $$("video,audio", el).forEach((m) => m.pause()); };
 }
 
-function draw(st, { item: it, parts, text, present, facets, bookmarked }, settings, repaint) {
-  const isMedia = it.kind === "media";
+/** One file, large: the photo, or its player. */
+export function view(f, alt) {
+  if (f.type === "photo") return `<img class="media-photo" src="${esc(f.links.file)}" alt="${esc(alt)}">`;
+  if (f.type === "audio") return `<audio class="media-audio" controls preload="metadata" src="${esc(f.links.file)}"></audio>`;
+  return `<video class="media-player" controls preload="metadata" playsinline src="${esc(f.links.file)}"${f.links.thumb ? ` poster="${esc(f.links.thumb)}"` : ""}></video>`;
+}
+
+const nth = (files, n) => `${typeLabel({ type: files[n].type })} ${n + 1} of ${files.length}`;
+
+/** The files of a post, small, to choose the one shown large; "" when there is only one. */
+export function strip(files) {
+  return files.length < 2 ? "" : `<div class="media-strip" role="group" aria-label="The files of this post">${files.map((f, n) =>
+    `<button type="button" aria-pressed="${n === 0}" aria-label="${nth(files, n)}">${f.links.thumb ? `<img src="${esc(f.links.thumb)}" alt="" loading="lazy">` : typeLabel({ type: f.type })}</button>`).join("")}</div>`;
+}
+
+function draw(st, { item: it, more, parts, text, present, facets, bookmarked }, settings, repaint) {
+  const files = [it, ...more];
+  const sound = it.type === "video" || it.type === "audio";
   const transcripts = it.kind === "transcript" ? [it] : parts.filter((p) => p.kind === "transcript");
   const player = !present
     ? '<aside class="callout problem" data-kind="trap"><h4>Missing<i>The file is not on disk</i></h4><p>It was moved or deleted outside Argus. Delete the item to tidy the library.</p></aside>'
-    : it.type === "video" ? `<video class="media-player" controls preload="metadata" playsinline src="${esc(it.links.file)}"${it.links.thumb ? ` poster="${esc(it.links.thumb)}"` : ""}></video>`
-    : it.type === "audio" ? `<audio class="media-audio" controls preload="metadata" src="${esc(it.links.file)}"></audio>`
+    : it.kind === "media" ? `<div id="shown">${view(it, more.length ? nth(files, 0) : it.title)}</div>${strip(files)}`
     : `<pre class="transcript">${esc(text || "")}</pre>${(text || "").length >= 12000 ? '<p class="meta">The first part is shown; Download has the whole file.</p>' : ""}`;
   st.el.innerHTML = `<div class="page-head">
       <div><span class="kicker">${esc(typeLabel(it))}${it.platform ? ` · ${esc(it.platform)}` : ""}${it.imported ? " · imported" : ""}</span><h1 id="title">${esc(it.title)}</h1>
@@ -50,8 +66,8 @@ function draw(st, { item: it, parts, text, present, facets, bookmarked }, settin
         <button class="btn" type="button" id="send"${present ? "" : " disabled"}><i data-icon="message-square"></i>Send to chat</button>
         <button class="btn btn-danger" type="button" id="del"><i data-icon="trash-2"></i>Delete…</button>
       </div>
-      <p class="hint media-hint">Over ${esc(bytes(49 * 1048576))}, Send to chat sends a private download link instead (valid ${settings.settings.link_hours} h, or until the bot restarts).</p>
-      ${isMedia && present ? `<div class="media-actions">
+      <p class="hint media-hint">${more.length ? `Download takes the file shown above; Send to chat sends all ${files.length}. ` : ""}Over ${esc(bytes(49 * 1048576))}, Send to chat sends a private download link instead (valid ${settings.settings.link_hours} h, or until the bot restarts).</p>
+      ${sound && present ? `<div class="media-actions">
         <form class="action-row" id="mp3-form"><b>MP3</b>
           <select class="input" name="quality" aria-label="MP3 quality">${settings.mp3_qualities.map((q) => `<option value="${q}"${q === settings.settings.mp3_quality ? " selected" : ""}>${esc(MP3_LABEL[q] || q)}</option>`).join("")}</select>
           <button class="btn" type="submit"${settings.ffmpeg ? "" : " disabled"}>Make mp3</button></form>
@@ -102,7 +118,13 @@ function draw(st, { item: it, parts, text, present, facets, bookmarked }, settin
     const r = await act($('button[type="submit"]', renameForm), notice, () => media.rename(it.id, title));
     if (r) { toast(`Renamed to “${r.item.title}”.`, "cost", "Rename"); repaint(); }
   });
-  $("#dl", st.el).addEventListener("click", () => downloadToDevice(it));
+  let shown = it;
+  $$(".media-strip button", st.el).forEach((b, n, all) => b.addEventListener("click", () => {
+    shown = files[n];
+    $("#shown", st.el).innerHTML = view(shown, nth(files, n));
+    all.forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  }));
+  $("#dl", st.el).addEventListener("click", () => downloadToDevice(shown));
   const sendTo = async (button, p) => {
     const r = await act(button, notice, () => media.send(p.id));
     if (r) toast(r.message, "cost", "Send to chat");

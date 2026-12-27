@@ -36,6 +36,10 @@ dev = [
 asr = [
     "faster-whisper>=1.1",
 ]
+# The photos of a post (gallery.py), run as a program of its own.
+photos = [
+    "gallery-dl>=1.32",
+]
 # Free-web fetchers (engines/fetchers.py): the scrapling rung (a browser's TLS and headers, no
 # browser) and the browser rung (headless Chromium: then `python -m playwright install chromium`).
 # scrapling <0.6: the rung pins each hop through its FetcherSession's curl session. playwright 1.64

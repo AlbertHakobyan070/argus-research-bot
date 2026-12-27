@@ -9,8 +9,8 @@ when the plan would change any other package it is refused (on Windows a
 package whose native module the running bot has loaded cannot be replaced, and
 uv leaves it half-removed), with the command to run while the bot is stopped.
 
-yt-dlp runs as a subprocess per download (``media.py``), so its update applies
-to the next download; ddgs is imported by the bot and needs a restart, shown
+yt-dlp and gallery-dl run as a subprocess per download (``media.py``,
+``gallery.py``), so their updates apply to the next one; ddgs is imported by the bot and needs a restart, shown
 as ``restart_pending`` (the version on disk differs from the one loaded at
 start).
 """
@@ -38,6 +38,8 @@ COMPONENTS: dict[str, Component] = {
     "yt-dlp": Component("yt-dlp[default]", ("yt-dlp", "yt-dlp-ejs"), False,
                         "Media downloads; yt-dlp-ejs solves YouTube's JS challenge. Runs per download, "
                         "so an update applies to the next one."),
+    "gallery-dl": Component("gallery-dl", ("gallery-dl",), False,
+                            "The photos of a post, where yt-dlp finds no video. Optional. Runs per download, too."),
     "ddgs": Component("ddgs", ("ddgs",), True,
                       "Web search (DuckDuckGo and others). Loaded by the bot: restart it to apply an update."),
 }

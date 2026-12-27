@@ -329,7 +329,7 @@ machine's own line and hands the file to the bot. Whoever fetched it, it ends up
 in the same library, and the item's page says who it was.
 
 **Settings → Downloads** in the console shows which machines answer, their
-yt-dlp version, and who is asked for each site, in order. You can change the
+tools' versions, and who is asked for each site, in order. You can change the
 order per site. When the first machine is refused, the next one is asked; a link
 that is private or deleted ends the search. Without a helper, the bot's own
 machine fetches everything.
@@ -350,6 +350,25 @@ A helper has no password. It answers only the addresses after `--allow`, takes
 only links of the sites listed under Settings → Downloads, and keeps no files.
 Give it a private address, never a public one. It works while its machine is on;
 when it is off, the card says so.
+
+### The photos of a post
+yt-dlp, which fetches videos and sound, passes over photos. With **gallery-dl**
+installed as well, a post that has no video brings its photos: on X, Pinterest,
+Bluesky, Tumblr and Facebook. (Instagram and Reddit show a post's photos only to
+somebody who is logged in.) They make one library item, with every file of the
+post and at most 30; its page shows them one by one, and in the chat they arrive
+as an album. Paste an X link in the chat, or any of these in the console's
+**Get** tab.
+
+- **To install it:** `uv pip install -e ".[photos]"`, or **Install** under
+  Settings → Backend. Facebook shows its photos to a connection at home only, so
+  those need gallery-dl in the helper's environment too:
+  `VIRTUAL_ENV=venv uv pip install gallery-dl`.
+- **A post with a video and photos** brings the video. To get all of it, put
+  gallery-dl first for that site under Settings → Downloads.
+- **Bluesky and Tumblr** links are fetched by the bot's machine only: a post
+  there can name any address for its files, and a helper would follow it into the
+  network it stands in.
 
 ### `/quality [auto|min|max|<height>]`
 Global download quality: the default on new video cards and for `/fetch`.
@@ -387,11 +406,12 @@ upload takes files up to `ARGUS_MEDIA_UPLOAD_MAX_MB`, 4096 by default).
 ### `/media` and the console's Media section
 `/media` shows what the library holds and opens the console's **Media**
 section, which has these tabs:
-- **Library** — every saved video, audio file and transcript, newest first:
+- **Library** — every saved video, audio file, photo and transcript, newest first:
   search titles, tags and gists; filter by type, group or tag.
 - **Get** — paste a link, **Read link** to see what it offers (the real
   resolutions, the source audio bitrate), then save it as video at a chosen
   quality or as **mp3** (320 kbps is mp3's maximum; V0 is high-quality VBR).
+  For a post without a video it says how many photos there are and saves those.
   Or upload a file from the device (sent in pieces; keep the console open),
   optionally transcribing it or making an mp3.
 - **Review** — tag suggestions waiting for you (below).

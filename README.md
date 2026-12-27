@@ -33,7 +33,8 @@ quotes it cites, and **cuts** what fails. You get Markdown, a PDF and an
   with every setting behind it; **Look** has ready-made themes, an editor, and
   import and export.
 - **Media.** YouTube, X, Reddit and Instagram downloads into your vault, with
-  transcription (local faster-whisper or an OpenAI-compatible audio API). When
+  transcription (local faster-whisper or an OpenAI-compatible audio API), and
+  the photos of a post through gallery-dl (optional). When
   the bot runs on a server, a helper on a machine at home can fetch what the
   sites refuse to servers (`docs/help.md`, "Which machine fetches a link").
   `ARGUS_MEDIA_ONLY=true` makes a bot that does only this, for a second person
@@ -54,7 +55,8 @@ VIRTUAL_ENV=venv uv pip install -e ".[dev]"     # add ",asr" for local faster-wh
                                                 #   ",web" for the Scrapling and browser fetchers
                                                 #   (then: venv/Scripts/python -m playwright install chromium),
                                                 #   ",convert" for Word/PowerPoint/Excel via MarkItDown,
-                                                #   ",ocr" for the formulas of PDF sources as LaTeX
+                                                #   ",ocr" for the formulas of PDF sources as LaTeX,
+                                                #   ",photos" for the photos of posts via gallery-dl
 
 # 3) start the bot (Windows: Git Bash; macOS/Linux: scripts/run_mac.sh)
 ./scripts/run.sh
