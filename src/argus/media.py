@@ -717,8 +717,13 @@ async def extract_audio_chunks(src: Path | str, out_dir: Path | str, *, chunk_se
     out.mkdir(parents=True, exist_ok=True)
     pcm = out / "audio.pcm"
     base = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y"]
-    await _run_ffmpeg([*base, "-i", str(src), "-vn", "-ac", "1", "-ar", str(_PCM_RATE),
-                       "-f", "s16le", str(pcm)], timeout_s=timeout_s)
+    try:
+        await _run_ffmpeg([*base, "-i", str(src), "-vn", "-ac", "1", "-ar", str(_PCM_RATE),
+                           "-f", "s16le", str(pcm)], timeout_s=timeout_s)
+    except RuntimeError as e:
+        if "does not contain any stream" in str(e):         # nothing left to write without the picture
+            raise RuntimeError("the media has no audio track") from e
+        raise
     try:
         size = pcm.stat().st_size
         if size == 0:

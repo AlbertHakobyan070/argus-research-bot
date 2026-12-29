@@ -35,6 +35,7 @@ dev = [
 ]
 asr = [
     "faster-whisper>=1.1",
+    "av<19",                         # faster-whisper 1.2.1 gives av.open() an option that av 19 dropped
 ]
 # The photos of a post (gallery.py), run as a program of its own.
 photos = [
