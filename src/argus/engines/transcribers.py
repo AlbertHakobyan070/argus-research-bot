@@ -5,7 +5,8 @@ names from its block in ``argus_engines.json``:
 
 - ``faster_whisper`` — ``{"model", "device", "compute_type"}`` → a local
   ``faster_whisper.WhisperModel`` (one loaded per process, reloaded when the
-  block changes); ``backend = "faster_whisper:<model>"``.
+  block changes), over ten-minute pieces, one at a time per process;
+  ``backend = "faster_whisper:<model>"``.
 - ``openai_audio`` — ``{"provider", "model", "chunk_seconds", "language"}`` →
   the provider's OpenAI-compatible ``{base_url}/audio/transcriptions``
   (multipart), over 16 kHz mono MP3 chunks of ``chunk_seconds`` whose texts
@@ -40,6 +41,12 @@ logger = logging.getLogger("argus.transcribe")
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 _FW_KEYS = ("model", "device", "compute_type")
 _OA_KEYS = ("provider", "model", "chunk_seconds", "language")
+
+# It holds the spectrogram of all it is given: about 3 GB for an hour. So a recording goes in pieces,
+# and only one piece is worked on at a time, whatever number of jobs there are.
+# ponytail: cut at fixed times, so a word may be cut in two every ten minutes; cut at a pause if that ever shows.
+_PIECE_S = 600
+_PIECE_LOCK = asyncio.Lock()
 
 _ASR_LOCK = threading.Lock()
 _ASR_MODEL: tuple[tuple, Any] | None = None     # ((model, device, compute_type), WhisperModel)
@@ -86,21 +93,32 @@ class FasterWhisper:
     def __init__(self, block: dict):
         if not asr_available():
             raise EngineConfigError("speech-to-text needs faster-whisper — install it with "
-                                    "`uv pip install faster-whisper` (the [asr] extra)")
+                                    "`uv pip install faster-whisper \"av<19\"` (the [asr] extra)")
         self.key = tuple(block[k] for k in _FW_KEYS)
         self.backend = f"faster_whisper:{block['model']}"
 
     async def transcribe(self, media_path: Path, *, language: str | None = None,
                          timestamps: bool = False) -> tuple[str, str]:
-        try:
-            text, language = await asyncio.to_thread(_whisper_file, Path(media_path), self.key,
-                                                     language or None, timestamps)
-        except Exception as e:                  # model load / decode failures: reported, with the cause chained
-            logger.exception("faster-whisper failed on %s", media_path)
-            raise TranscribeError(f"{type(e).__name__}: {e}") from e
-        if not text.strip():
+        texts, heard = [], ""                   # the language heard first is kept for the rest
+        with tempfile.TemporaryDirectory(prefix="argus_audio_") as tmp:
+            try:
+                pieces = await extract_audio_chunks(Path(media_path), Path(tmp), chunk_seconds=_PIECE_S)
+            except RuntimeError as e:
+                raise TranscribeError(f"{self.backend}: audio extraction failed: {e}") from e
+            for i, piece in enumerate(pieces):
+                try:
+                    async with _PIECE_LOCK:
+                        text, spoken = await asyncio.to_thread(_whisper_file, piece, self.key, language or heard or None,
+                                                               timestamps, i * _PIECE_S)
+                except Exception as e:          # model load / decode failures: reported, with the cause chained
+                    logger.exception("faster-whisper failed on %s", media_path)
+                    raise TranscribeError(f"{type(e).__name__}: {e}") from e
+                if text.strip():
+                    texts.append(text)
+                    heard = heard or spoken
+        if not texts:
             raise _no_speech(self.backend)
-        return text, language
+        return "\n".join(texts), heard
 
 
 def _whisper_model(key: tuple):
@@ -124,15 +142,16 @@ def stamp(seconds: float) -> str:
 
 
 def _whisper_file(media_path: Path, key: tuple, language: str | None = None,
-                  timestamps: bool = False) -> tuple[str, str]:
+                  timestamps: bool = False, offset_s: int = 0) -> tuple[str, str]:
     """Blocking ASR over one media file → (text, language). Whisper segments
     can overlap-repeat like rolling captions, so the same dedup applies (to
-    plain text only: a timestamped line is kept with its time)."""
+    plain text only: a timestamped line is kept with its time, ``offset_s``
+    later)."""
     from ..tools import _dedup_rolling_captions
     segments, info = _whisper_model(key).transcribe(str(media_path), vad_filter=True,
                                                     **({"language": language} if language else {}))
     if timestamps:
-        lines = [f"{stamp(s.start)} {s.text.strip()}" for s in segments if s.text.strip()]
+        lines = [f"{stamp(offset_s + s.start)} {s.text.strip()}" for s in segments if s.text.strip()]
     else:
         lines = _dedup_rolling_captions([s.text.strip() for s in segments if s.text.strip()])
     return "\n".join(lines), (getattr(info, "language", "") or "")

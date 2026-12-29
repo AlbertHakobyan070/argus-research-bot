@@ -4,8 +4,13 @@ transport), the error surfaces, the ``faster_whisper`` mapping, and
 ``media.extract_audio_chunks`` on a generated clip."""
 from __future__ import annotations
 
+import asyncio
 import json
 import subprocess
+import sys
+import threading
+import time
+import types
 from pathlib import Path
 
 import httpx
@@ -79,7 +84,7 @@ def test_openai_audio_block_errors_are_explicit(block, needle):
 def test_faster_whisper_missing_package_is_a_config_error(monkeypatch):
     monkeypatch.setattr(transcribers, "asr_available", lambda: False)
     cfg = _cfg(faster_whisper=FW)
-    with pytest.raises(EngineConfigError, match="faster-whisper"):
+    with pytest.raises(EngineConfigError, match='uv pip install faster-whisper "av<19"'):
         transcribers.asr_engine(cfg.transcriber, cfg)
 
 
@@ -272,9 +277,20 @@ async def test_openai_audio_extraction_failure_is_a_transcribe_error(tmp_path, m
 # faster_whisper: the block maps onto WhisperModel
 # ---------------------------------------------------------------------------
 
+def _fake_whisper(monkeypatch, model) -> None:
+    """A stand-in module, so the test needs no optional `asr` extra installed."""
+    fake = types.ModuleType("faster_whisper")
+    fake.WhisperModel = model
+    monkeypatch.setitem(sys.modules, "faster_whisper", fake)
+    monkeypatch.setattr(transcribers, "_ASR_MODEL", None)
+    monkeypatch.setattr(transcribers, "asr_available", lambda: True)
+
+
+def _said(start: float, text: str):
+    return types.SimpleNamespace(start=start, text=text)
+
+
 async def test_faster_whisper_maps_the_block_onto_whisper_model(tmp_path, monkeypatch):
-    import sys
-    import types
     made: list[tuple] = []
 
     class FakeModel:
@@ -286,12 +302,8 @@ async def test_faster_whisper_maps_the_block_onto_whisper_model(tmp_path, monkey
             segs = [type("S", (), {"text": t}) for t in (" hello ", "", "world")]
             return iter(segs), type("I", (), {"language": "en"})
 
-    # A stand-in module, so the test needs no optional `asr` extra installed.
-    fake = types.ModuleType("faster_whisper")
-    fake.WhisperModel = FakeModel
-    monkeypatch.setitem(sys.modules, "faster_whisper", fake)
-    monkeypatch.setattr(transcribers, "_ASR_MODEL", None)
-    monkeypatch.setattr(transcribers, "asr_available", lambda: True)
+    _fake_whisper(monkeypatch, FakeModel)
+    _fake_chunks(monkeypatch, [1])
     cfg = _cfg(faster_whisper={"model": "tiny", "device": "cuda", "compute_type": "float16"})
     eng = transcribers.asr_engine(cfg.transcriber, cfg)
     assert await eng.transcribe(tmp_path / "a.mp4") == ("hello\nworld", "en")
@@ -304,9 +316,78 @@ async def test_faster_whisper_maps_the_block_onto_whisper_model(tmp_path, monkey
 
 async def test_faster_whisper_all_silent_is_no_silent_empty_transcript(tmp_path, monkeypatch):
     monkeypatch.setattr(transcribers, "asr_available", lambda: True)
-    monkeypatch.setattr(transcribers, "_whisper_file", lambda path, key, language, timestamps: ("", ""))
+    monkeypatch.setattr(transcribers, "_whisper_file", lambda path, key, language, timestamps, offset_s: ("", ""))
+    _fake_chunks(monkeypatch, [1, 1])
     cfg = _cfg(faster_whisper=FW)
     with pytest.raises(TranscribeError, match="no speech"):
+        await transcribers.asr_engine(cfg.transcriber, cfg).transcribe(tmp_path / "a.mp4")
+
+
+async def test_faster_whisper_takes_a_long_recording_in_pieces(tmp_path, monkeypatch):
+    """It holds the spectrogram of all it is given, about 3 GB for an hour. The times go on over the pieces, a
+    silent piece is no error, and the language heard first is kept for the rest."""
+    asked: list[tuple] = []
+    says = {"chunk_000.mp3": ("en", []), "chunk_001.mp3": ("ru", [_said(5, " раз ")]), "chunk_002.mp3": ("ru", [_said(7.9, "два")])}
+
+    class FakeModel:
+        def __init__(self, *a, **kw):
+            pass
+
+        def transcribe(self, path, **kw):
+            asked.append((Path(path).name, kw.get("language")))
+            language, segments = says[Path(path).name]
+            return iter(segments), types.SimpleNamespace(language=language)
+
+    _fake_whisper(monkeypatch, FakeModel)
+    calls = _fake_chunks(monkeypatch, [1, 1, 1])
+    cfg = _cfg(faster_whisper=FW)
+    eng = transcribers.asr_engine(cfg.transcriber, cfg)
+    assert await eng.transcribe(tmp_path / "talk.mp4", timestamps=True) == ("[10:05] раз\n[20:07] два", "ru")
+    assert calls == {"src": tmp_path / "talk.mp4", "chunk_seconds": 600}
+    assert asked == [("chunk_000.mp3", None), ("chunk_001.mp3", None), ("chunk_002.mp3", "ru")]
+    assert await eng.transcribe(tmp_path / "talk.mp4", language="hy") == ("раз\nдва", "ru")
+    assert [language for _, language in asked[3:]] == ["hy"] * 3, "a chosen language holds for every piece"
+
+
+async def test_faster_whisper_works_on_one_piece_at_a_time(tmp_path, monkeypatch):
+    """Several jobs must not add up their memory, and a short clip must not wait for the end of a long talk."""
+    at_work, order, most = threading.Lock(), [], []
+
+    class FakeModel:
+        def __init__(self, *a, **kw):
+            pass
+
+        def transcribe(self, path, **kw):
+            most.append(at_work.acquire(blocking=False))
+            order.append(Path(path).read_bytes())
+            time.sleep(0.02)
+            if most[-1]:
+                at_work.release()
+            return iter([_said(0, "x")]), types.SimpleNamespace(language="en")
+
+    async def pieces(src, out_dir, *, chunk_seconds):
+        made = [Path(out_dir) / f"{i}" for i in range(4 if src.name == "talk.mp4" else 1)]
+        for p in made:
+            p.write_bytes(src.name.encode())
+        return made
+
+    _fake_whisper(monkeypatch, FakeModel)
+    monkeypatch.setattr(transcribers, "extract_audio_chunks", pieces)
+    monkeypatch.setattr(transcribers, "_PIECE_LOCK", asyncio.Lock())       # it belongs to the loop that first waits for it
+    cfg = _cfg(faster_whisper=FW)
+    await asyncio.gather(*(transcribers.asr_engine(cfg.transcriber, cfg).transcribe(tmp_path / n)
+                           for n in ("talk.mp4", "clip.mp4")))
+    assert most == [True] * 5
+    assert order.index(b"clip.mp4") < 2
+
+
+async def test_faster_whisper_names_a_video_without_sound(tmp_path, monkeypatch):
+    async def fail(*a, **k):
+        raise RuntimeError("the media has no audio track")
+    monkeypatch.setattr(transcribers, "asr_available", lambda: True)
+    monkeypatch.setattr(transcribers, "extract_audio_chunks", fail)
+    cfg = _cfg(faster_whisper=FW)
+    with pytest.raises(TranscribeError, match="faster_whisper:small: audio extraction failed: the media has no audio track"):
         await transcribers.asr_engine(cfg.transcriber, cfg).transcribe(tmp_path / "a.mp4")
 
 
@@ -358,6 +439,10 @@ async def test_extract_audio_chunks_errors_are_explicit(tmp_path, monkeypatch):
     bad.write_bytes(b"not media")
     with pytest.raises(RuntimeError, match=r"ffmpeg failed"):
         await media.extract_audio_chunks(bad, tmp_path / "o2", chunk_seconds=10, ffmpeg=real)
+    mute = tmp_path / "mute.mp4"                # clips without sound are common on X
+    subprocess.run([real, "-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:d=1", str(mute)], check=True)
+    with pytest.raises(RuntimeError, match=r"^the media has no audio track$"):
+        await media.extract_audio_chunks(mute, tmp_path / "o3", chunk_seconds=10, ffmpeg=real)
 
 
 def _slow_children(monkeypatch) -> list:
