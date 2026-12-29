@@ -16,10 +16,9 @@ from typing import Any
 
 from aiohttp import web
 
-from .api import DEPS, USER, ApiError, _bad, _body, _ok, _outcome, _row
+from .api import BODY_BYTES, DEPS, USER, ApiError, _bad, _body, _ok, _outcome, _row
 
 MAX_ITEMS, MAX_LEFT_OUT = 50, 500       # of one request; the driver has its own limit for a run
-_BODY_BYTES = 8 << 20                   # a note of ``additions.NOTE_MAX`` characters on its way, beside aiohttp's 1 MB
 _ACTIONS = ("remove", "retry", "use", "read")
 
 
@@ -54,7 +53,7 @@ async def put_sources(request: web.Request) -> web.Response:
 
 
 async def post_sources(request: web.Request) -> web.Response:
-    items = (await _body(request.clone(client_max_size=_BODY_BYTES))).get("items")
+    items = (await _body(request.clone(client_max_size=BODY_BYTES))).get("items")
     if not isinstance(items, list) or not 0 < len(items) <= MAX_ITEMS:
         raise _bad(f"items must be a list of 1 to {MAX_ITEMS} links and notes")
     for item in items:

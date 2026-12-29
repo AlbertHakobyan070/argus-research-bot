@@ -20,7 +20,7 @@ from ..media import extract_urls
 from ..webapp import server as webapp_server
 from . import runs
 from .common import (
-    HELP_TEXT, MEDIA_HELP, _HELP_MD_PATH, _STATUS_GLYPHS, _allowed, _bot_data_get,
+    GUEST_HELP, HELP_TEXT, MEDIA_HELP, _HELP_MD_PATH, _STATUS_GLYPHS, _allowed, _bot_data_get,
     _fmt_duration, _get_library, _safe_send,
 )
 from .progress import describe
@@ -161,7 +161,7 @@ async def runs_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                      f" · {(r['topic'] or '')[:44]}")
     lines.append("")
     lines.append("↪ /continue <id> resumes or extends a run; "
-                 "/append <id> <url|asset:N> queues sources for it; "
+                 f"/append <id> {'<url>' if s.inbox else '<url|asset:N>'} queues sources for it; "
                  "/report <id> sends its files again.")
     await update.message.reply_text("\n".join(lines))
 
@@ -300,6 +300,7 @@ async def append_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     args = list(ctx.args or [])
     if len(args) < 2:
         await update.message.reply_text(
+            "Usage: /append <run-id> <url…>\nFind run ids with /runs." if s.inbox else
             "Usage: /append <run-id> <url…|asset:N…>\n"
             "Find run ids with /runs, asset ids with /transcripts.")
         return
@@ -313,7 +314,7 @@ async def append_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     refs += extract_urls(rest)
     if not refs:
         await update.message.reply_text(
-            "Nothing to append — give me URLs or asset:N refs.")
+            f"Nothing to append — give me URLs{'' if s.inbox else ' or asset:N refs'}.")
         return
     for ref in refs:
         await lib.add_run_source(run["run_id"], ref,
@@ -389,9 +390,10 @@ async def help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not _allowed(s, update.effective_user.id):
         await update.message.reply_text("Unauthorized.")
         return
-    if s.media_only:
+    if s.media_only or s.inbox:
         await webapp_server.menu_button(ctx.application)
-        await _safe_send(ctx.application.bot, update.effective_chat.id, MEDIA_HELP, parse_mode=ParseMode.MARKDOWN)
+        await _safe_send(ctx.application.bot, update.effective_chat.id, MEDIA_HELP if s.media_only else GUEST_HELP,
+                         parse_mode=ParseMode.MARKDOWN)
         return
     full = bool(ctx.args) and ctx.args[0].lower() in ("full", "guide", "all")
     if full and _HELP_MD_PATH.exists():

@@ -426,7 +426,8 @@ def _chat(monkeypatch, lib, roots, *, public="https://console.example"):
     from argus.bot import media as bot_media
     monkeypatch.setattr(bot_media, "_allowed", lambda _s, _uid: True)
     monkeypatch.setattr(bot_media, "get_settings", lambda: SimpleNamespace(
-        telegram_bot_token=TOKEN, media_root=roots.media_root, transcripts_root=roots.transcripts_root, media_only=False))
+        telegram_bot_token=TOKEN, media_root=roots.media_root, transcripts_root=roots.transcripts_root, media_only=False,
+        inbox=None))
     app = MagicMock()
     app.bot_data = {"library": lib, "webapp_public_url": public}
     app.bot.send_message = AsyncMock()

@@ -7,6 +7,8 @@ export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel
 export const tg = () => window.Telegram?.WebApp;
 /** The bot only saves and converts media (ARGUS_MEDIA_ONLY): nothing of research is there, nothing asks a model. */
 export const MEDIA_ONLY = globalThis.document?.documentElement?.dataset.bot === "media";
+/** The bot is a guest's (ARGUS_INBOX): research alone. The page is the same for all; app.js marks it once it knows who asks. */
+export const isGuest = () => globalThis.document?.documentElement?.dataset.bot === "guest";
 const tgAtLeast = (v) => Boolean(tg()?.isVersionAtLeast?.(v));
 
 export const LENGTHS = { tldr: "TL;DR", short: "Short", medium: "Medium", long: "Long", lecture: "Lecture" };

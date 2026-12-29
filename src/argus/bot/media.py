@@ -314,6 +314,10 @@ async def handle_file(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     if await sources_card.handle_file(update, ctx):     # a note for a run that waits for one
         return
+    if s.inbox:                                         # the one thing a guest's file can be
+        await update.message.reply_text("I take a file as a source of a run only: tap 📚 Sources on its plan, then "
+                                        "➕ Add your own, and send the file again.")
+        return
     msg = update.message
     app = ctx.application
     lib = _get_library(ctx)
@@ -1316,6 +1320,10 @@ async def handle_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE,
 
 
 def register(app: Application) -> None:
+    app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE
+                                   | filters.Document.ALL, handle_file))
+    if get_settings().inbox:
+        return
     app.add_handler(CommandHandler("video", video_cmd))
     app.add_handler(CommandHandler("find", find_cmd))
     app.add_handler(CommandHandler("fetch", fetch_cmd))
@@ -1328,5 +1336,3 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("rename", rename_cmd))
     app.add_handler(CommandHandler("widgets", widgets_cmd))
     app.add_handler(cards.WidgetQueryHandler(handle_widget_query))
-    app.add_handler(MessageHandler(filters.VIDEO | filters.AUDIO | filters.VOICE | filters.VIDEO_NOTE
-                                   | filters.Document.ALL, handle_file))

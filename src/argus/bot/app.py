@@ -17,10 +17,11 @@ from telegram import Update
 from telegram.constants import ParseMode
 from telegram.error import BadRequest
 from telegram.ext import (
-    Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters,
+    Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler,
+    filters,
 )
 
-from .. import media_service, places
+from .. import guests, media_service, places
 from ..cache_cleanup import cleanup_argus_ytt_cache
 from ..config import _PROJECT_ROOT, _bool_env, get_settings
 from ..engines import registry
@@ -63,11 +64,21 @@ POST_INIT_HOOKS.append(webapp_server.start)
 POST_SHUTDOWN_HOOKS.append(webapp_server.stop)
 
 
+async def on_stray(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """What a guest sent and ``guests.Sorter`` could not hand over (it logged why). Telegram will not bring it again."""
+    s = get_settings()
+    if guests.sender(update, s.guests, s.telegram_allowed_user_id):
+        await _safe_send(ctx.bot, update.effective_user.id,
+                         "⚠️ That did not reach your Argus. Please try it again in a few minutes.", parse_mode=None)
+        raise ApplicationHandlerStop
+
+
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     """Free-text router. Order: (1) a pending HITL reply (plan-edit /
     revise feedback), (2) pasted media links → action keyboard, (3) other
     pasted links → Read / Research buttons, else ignore. With
-    ``media_only`` just (2), for a link of any site."""
+    ``media_only`` just (2), for a link of any site; a guest has (1) and
+    (3), and (3) is for a link of any site."""
     s = get_settings()
     if not _allowed(s, update.effective_user.id):
         return  # silently ignore strangers
@@ -78,8 +89,9 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     if await research.handle_pending_reply(update, ctx, chat_id, text):
         return
-    await media.handle_text(update, ctx, chat_id, text)
-    await read.handle_text(update, ctx, chat_id, text)
+    if not s.inbox:
+        await media.handle_text(update, ctx, chat_id, text)
+    await read.handle_text(update, ctx, chat_id, text, any_site=s.inbox is not None)
 
 
 # ---------------------------------------------------------------------------
@@ -108,6 +120,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ns, action, run_id = parts
     if s.media_only and ns not in ("m", "vc", "qs", "del", "t") and (ns, action) not in (("mx", "mp3"), ("mx", "tr")):
         return                                   # no button here sends that: an altered Telegram app did
+    if s.inbox and ns in ("m", "vc", "qs", "mx", "rp", "bk", "t"):
+        return                                   # nor these to a guest, who has no media
 
     # Media buttons (m:dl:<i> / m:tr:<i> / m:both:<i>) act on the
     # per-chat result pool, not on a run — handle before run lookup.
@@ -392,7 +406,7 @@ def build_application() -> Application:
     # too, and the user got "✅ Saved <path>" with no file ever arriving.
     # media_write_timeout covers the upload body; read_timeout covers
     # Telegram transcoding the video server-side before it answers.
-    app = (
+    builder = (
         Application.builder()
         .token(s.telegram_bot_token)
         .connect_timeout(_TG_CONNECT_TIMEOUT_S)
@@ -403,11 +417,18 @@ def build_application() -> Application:
         .post_init(_post_init)
         .post_stop(_post_stop)
         .post_shutdown(_post_shutdown)
-        .build()
     )
+    if s.guests:
+        builder.update_queue(guests.Sorter(s.guests, s.telegram_allowed_user_id))
+    if s.inbox:
+        builder.get_updates_request(guests.Inbox(s.inbox))
+    app = builder.build()
+    if s.guests:
+        app.add_handler(TypeHandler(Update, on_stray), group=-1)     # before all the others
     for mod in (media, delete) if s.media_only else HANDLER_MODULES:
-        mod.register(app)
-    if s.media_only:
+        if not (s.inbox and mod is repos):       # what it shows was found in saved videos
+            mod.register(app)
+    if s.media_only or s.inbox:
         app.add_handler(CommandHandler(["start", "help"], history.help_cmd))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))

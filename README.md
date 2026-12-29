@@ -39,6 +39,9 @@ quotes it cites, and **cuts** what fails. You get Markdown, a PDF and an
   sites refuse to servers (`docs/help.md`, "Which machine fetches a link").
   `ARGUS_MEDIA_ONLY=true` makes a bot that does only this, for a second person
   (`docs/help.md`, "A bot for media only").
+- **Several people on one bot.** Those on your list (`ARGUS_GUESTS`) research
+  through the same bot, each with an Argus, a history and settings of their own
+  (`docs/help.md`, "Several people on one bot").
 
 ## Quick start
 

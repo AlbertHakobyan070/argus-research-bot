@@ -114,7 +114,7 @@ async def _dispatch(args: list[str], lib, chat_id: int) -> str:
         return f"{rest[0]}: {len(ids)} model(s)\n" + "\n".join(ids)
     if sub == "transcriber" and len(rest) <= 2:
         return await _transcriber(rest, lib)
-    return USAGE
+    return USAGE.rsplit("\n", 1)[0] if get_settings().inbox else USAGE     # a guest has nothing to transcribe
 
 
 _ASR_ENGINES = ("faster_whisper", "openai_audio")

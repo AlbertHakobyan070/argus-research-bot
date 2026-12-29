@@ -4,7 +4,7 @@
 // and the provider definitions (read-only: they are file-only). The server takes one change per PUT;
 // each control sends one.
 import { ApiError, get, putEngines } from "../api.js";
-import { $, $$, act, esc, showProblem, toast, usd, when } from "./common.js";
+import { $, $$, act, esc, isGuest, showProblem, toast, usd, when } from "./common.js";
 
 const TIERS = ["cheap", "strong", "judge"];
 const POLICIES = ["raise", "skip_item", "degrade"];
@@ -24,7 +24,7 @@ function paint(s) {
   s.el.innerHTML = `<div class="page-head"><div><span class="kicker">Engines</span>
       <h1>${esc(body.validation.ok ? `${body.active_profile} is active and valid` : `${body.active_profile} is active but does not validate`)}</h1>
       <p>Changes apply to the next run. Provider definitions and prices live in <code>argus_engines.json</code>.</p></div></div>
-    ${profilesSec(s)}${overridesSec(s)}${transcriberSec(s)}${fetchersSec(s)}${spendSec(s)}${providersSec(s)}
+    ${profilesSec(s)}${overridesSec(s)}${isGuest() ? "" : transcriberSec(s)}${fetchersSec(s)}${spendSec(s)}${providersSec(s)}
     ${s.providers.map((p, i) => `<datalist id="models-${i}"></datalist>`).join("")}`;
   wire(s);
   window.UI.init(s.el);
@@ -269,7 +269,7 @@ function wire(s) {
       overrideBody(s, (ov) => { delete ov.tiers[tier]; }), `${s.profile}: the ${tier} tier follows the profile again.`));
   });
 
-  $("#tr-save", el).addEventListener("click", (e) => {
+  $("#tr-save", el)?.addEventListener("click", (e) => {
     const asr = $("#tr-form", el).elements.namedItem("asr").value;
     save(s, e.currentTarget, slot("transcriber"), { transcriber: { ...s.body.config.transcriber, asr_engine: asr } },
       `Speech-to-text now uses ${asr}.`);

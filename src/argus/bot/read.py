@@ -224,11 +224,13 @@ async def read_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ctx.application.create_task(read_request(ctx.application.bot, update.effective_chat.id, request), update=update)
 
 
-async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, text: str) -> None:
+async def handle_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, text: str, *,
+                      any_site: bool = False) -> None:
     """The reading branch of ``app.on_text``: links that are not media (the
-    media branch has those) get 📖 Read and 🔎 Research buttons, each for that
-    link and the rest of the message as its question."""
-    links = [u for u in extract_urls(text) if not detect_platform(u)][:anchors.ANCHOR_MAX]
+    media branch has those; ``any_site``: there is none) get 📖 Read and
+    🔎 Research buttons, each for that link and the rest of the message as its
+    question."""
+    links = [u for u in extract_urls(text) if any_site or not detect_platform(u)][:anchors.ANCHOR_MAX]
     if not links:
         return
     question = question_of(text)

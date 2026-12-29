@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -161,7 +162,8 @@ def look(src: dict, *, question: str, brief: ResearchBrief, rc: RunConfig, paid:
     """Read one added source (``_sources_from_refs``) and have a model judge it, on the engines that rank what a search
     found: what it came to, and the model calls made. ``paid``: the run may still open what no free reader can."""
     title, url = src.get("title") or "", src.get("url") or ""
-    hint = " For a video, make its transcript under Media and add that text as a note." if detect_platform(url) else ""
+    hint = ("" if not detect_platform(url) else " For a video, add its transcript as a note." if os.environ.get("ARGUS_INBOX")
+            else " For a video, make its transcript under Media and add that text as a note.")
     if src.get("local_path"):
         try:
             text = Path(src["local_path"]).read_text(encoding="utf-8", errors="replace")

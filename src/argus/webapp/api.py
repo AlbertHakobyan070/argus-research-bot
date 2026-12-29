@@ -30,11 +30,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from aiohttp import web
+from aiohttp import ClientError, ClientPayloadError, ClientSession, ClientTimeout, web
 from pydantic import ValidationError
 from telegram.error import TelegramError
+from yarl import URL
 
-from .. import __version__, run_defaults, updates
+from .. import __version__, guests, run_defaults, updates
 from .. import report_formats as formats
 from ..engines import fetchers, registry
 from ..engines.registry import EngineConfigError
@@ -66,12 +67,18 @@ class Deps:
     service_hosts: frozenset[str] = frozenset()   # the Host headers a Bearer is accepted with
     service_origin: str = "api"      # the origin of the service's runs, the only runs it sees
     media_only: bool = False         # no address of a run, an engine or a model is registered
+    guest: bool = False              # a guest's console (guests.py): none of media, none of the updates
+    guests: Path | None = None       # the list of whose requests are answered by a console of their own
 
 
 DEPS = web.AppKey("deps", Deps)
 USER = web.RequestKey("user", AuthUser)
 
 _HTTP = {"busy": 409, "already_running": 409, "refused": 409, "not_found": 404}
+BODY_BYTES = 8 << 20                                  # the largest body: a note (sources_api.py), beside aiohttp's 1 MB
+PASS_ON_S = 50                      # for a guest's console to answer; a stopping server waits a minute for its requests
+ANSWER_BYTES = 64 << 20             # of a guest's console, held in memory; far more than a report
+_PASSED_ON = "X-Argus-Passed-On"
 _SUCCESS = frozenset({"started", "existing", "updated", "attached", "delivered", "draining", "cancelled"})
 _AWAITING = {"awaiting_plan": "plan", "awaiting_report": "report"}
 _ROW_KEYS = ("run_id", "thread_id", "topic", "length", "depth", "archetype", "status", "origin", "created_at",
@@ -161,7 +168,8 @@ async def auth(request: web.Request, handler) -> web.StreamResponse:
     token set, ``Bearer <token>`` (module docstring). A refusal logs the
     reason code and the names of the fields present — never a value, the
     header or the token. The source IP is never trusted (tunnel traffic
-    arrives from loopback)."""
+    arrives from loopback). A request of a guest goes on to their own console:
+    everybody opens the same address."""
     if not request.path.startswith("/api"):
         return await handler(request)
     d = request.app[DEPS]
@@ -174,6 +182,9 @@ async def auth(request: web.Request, handler) -> web.StreamResponse:
         else:
             user = validate_init_data(credential, d.bot_token, d.allowed_user_id, d.max_age_s)
     except AuthError as e:
+        if (e.user_id is not None and _PASSED_ON not in request.headers  # a list with our own port would go round
+                and (guest := guests.find(d.guests, e.user_id)) is not None):
+            return await _pass_on(request, guest.port)
         logger.warning("webapp: %s %r refused: %s (fields present: %s)", request.method, request.path, e.code,
                        _field_names(e.fields))
         code = "missing_field" if e.code == "wrong_host" else e.code    # the public side cannot tell it is on
@@ -185,6 +196,29 @@ async def auth(request: web.Request, handler) -> web.StreamResponse:
         if row is None or row.get("origin") != d.service_origin:
             return _error(404, "not_found", f"no run {run_id}")
     return await handler(request)
+
+
+async def _pass_on(request: web.Request, port: int) -> web.Response:
+    """The answer of a guest's console on this machine, which checks the initData once more, for its own person. What
+    comes from there is not trusted: a program that has taken it over must not hold up or fill the owner's."""
+    body = await request.clone(client_max_size=BODY_BYTES).read()
+    url = URL.build(scheme="http", host="127.0.0.1", port=port, path=request.rel_url.raw_path,
+                    query_string=request.rel_url.raw_query_string, encoded=True)
+    headers = {_PASSED_ON: "1"} | {k: request.headers[k] for k in ("Authorization", "Content-Type")
+                                   if k in request.headers}
+    try:
+        async with (ClientSession(timeout=ClientTimeout(total=PASS_ON_S), auto_decompress=False) as session,
+                    session.request(request.method, url, headers=headers, data=body or None,
+                                    allow_redirects=False) as r):                               # it goes nowhere else
+            answer = bytearray()
+            async for part in r.content.iter_any():
+                answer += part
+                if len(answer) > ANSWER_BYTES:
+                    raise ClientPayloadError("too long")
+            return web.Response(status=r.status, body=bytes(answer), headers={"Content-Type": r.headers["Content-Type"]})
+    except (ClientError, TimeoutError) as e:
+        logger.warning("webapp: the console of a guest on port %s does not answer (%s)", port, type(e).__name__)
+        raise ApiError(502, "not_running", "your Argus does not answer just now — try again in a minute") from None
 
 
 def _service_user(request: web.Request, d: Deps, token: str) -> AuthUser:
@@ -306,7 +340,7 @@ async def me(request: web.Request) -> web.Response:
     return _ok({"user": {"id": user.id, "first_name": user.first_name},
                 "bot": {"allowed_user_id": d.allowed_user_id, "active_profile": profile,
                         "public_url": d.bot_data.get("webapp_public_url") or None,
-                        "console_ok": d.bot_data.get("webapp_ok") is True, "version": __version__},
+                        "console_ok": d.bot_data.get("webapp_ok") is True, "version": __version__, "guest": d.guest},
                 "appearance": await looks.saved(d.library)})
 
 
@@ -656,5 +690,7 @@ def setup(app: web.Application) -> None:
     r.add_get("/api/config/presets", presets)
     r.add_put("/api/formats/{name}", put_format)
     r.add_delete("/api/formats/{name}", delete_format)
+    if app[DEPS].guest:                              # the packages are everybody's
+        return
     r.add_get("/api/updates", get_updates)
     r.add_post("/api/updates/{name}", post_update)

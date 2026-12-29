@@ -26,6 +26,10 @@ def _path_env(name: str, default: str | Path) -> Path:
     return Path(raw).expanduser()
 
 
+def _opt_path_env(name: str) -> Path | None:
+    return _path_env(name, "") if os.environ.get(name) else None
+
+
 def _bool_env(name: str, default: bool) -> bool:
     raw = (os.environ.get(name) or "").strip().lower()
     if not raw:
@@ -83,6 +87,9 @@ class Settings:
     webapp_enabled: bool = True
     webapp_port: int = 8787
     media_only: bool = False                # ARGUS_MEDIA_ONLY: save and convert media, no research at all
+    # Several people on one bot (guests.py)
+    guests: Path | None = None              # ARGUS_GUESTS: the list of whose messages go to an Argus of their own
+    inbox: Path | None = None               # ARGUS_INBOX: this is a guest's Argus (research alone); its messages come from here
     cancel_drain_timeout_s: float = 300.0   # cancel: wait this long for the drain, then task.cancel()
     shutdown_drain_s: float = 120.0         # shutdown: bound on draining every live run
 
@@ -110,6 +117,12 @@ class Settings:
                 "TELEGRAM_BOT_TOKEN missing or malformed in .env "
                 "(expected '<id>:<secret>' from @BotFather)."
             )
+
+        media_only = _bool_env("ARGUS_MEDIA_ONLY", cls.media_only)
+        guests, inbox = _opt_path_env("ARGUS_GUESTS"), _opt_path_env("ARGUS_INBOX")
+        if media_only and (guests or inbox):
+            raise ValueError("ARGUS_GUESTS and ARGUS_INBOX are for research, ARGUS_MEDIA_ONLY is for media alone: "
+                             "they do not go together")
 
         # DS vault — the single home for everything Argus produces.
         # Directories are created lazily by the writers (media downloader,
@@ -145,7 +158,9 @@ class Settings:
             history_root=history_root,
             ffmpeg_path=os.environ.get("ARGUS_FFMPEG") or None,
             webapp_enabled=_bool_env("ARGUS_WEBAPP_ENABLED", cls.webapp_enabled),
-            media_only=_bool_env("ARGUS_MEDIA_ONLY", cls.media_only),
+            media_only=media_only,
+            guests=guests,
+            inbox=inbox,
             webapp_port=int(os.environ.get("ARGUS_WEBAPP_PORT") or cls.webapp_port),
             cancel_drain_timeout_s=float(os.environ.get("ARGUS_CANCEL_DRAIN_TIMEOUT_S")
                                          or cls.cancel_drain_timeout_s),

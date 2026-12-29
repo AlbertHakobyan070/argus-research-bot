@@ -17,10 +17,11 @@ CODES = ("missing_field", "hash_mismatch", "expired", "wrong_user", "wrong_host"
 
 
 class AuthError(Exception):
-    def __init__(self, code: str, fields: tuple[str, ...] = ()) -> None:
+    def __init__(self, code: str, fields: tuple[str, ...] = (), user_id: int | None = None) -> None:
         super().__init__(code)
         self.code = code
         self.fields = fields
+        self.user_id = user_id      # of ``wrong_user``: who signed in with everything else in order
 
     @property
     def status(self) -> int:
@@ -64,7 +65,7 @@ def validate_init_data(init_data: str, bot_token: str, allowed_user_id: int, max
     if (time.time() if now is None else now) - auth_date > max_age_s:
         raise AuthError("expired", fields)
     if user_id != allowed_user_id:
-        raise AuthError("wrong_user", fields)
+        raise AuthError("wrong_user", fields, user_id)
     return AuthUser(id=user_id, first_name=str(user.get("first_name") or ""))
 
 
