@@ -245,6 +245,7 @@ section.sec[hidden] + section.sec{border-top:0}
   .ns{display:inline}
   .track{display:grid;grid-template-columns:repeat(6,auto);justify-content:space-between;gap:0}
   [data-bot="media"] .track{justify-content:start;gap:0 26px}
+  [data-bot="guest"] .track{grid-template-columns:repeat(5,auto)}
   .track a{font-size:13px}
   .run-row{grid-template-columns:minmax(0,1fr);gap:4px}
   .run-st{grid-column:1;grid-row:1;padding:0}

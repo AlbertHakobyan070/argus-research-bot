@@ -3,7 +3,7 @@
 import { continueRun, get, post } from "../api.js";
 import { runConfigHtml, wireSettings } from "./config.js";
 import {
-  $, $$, act, clearMainButton, confirmDialog, drawFormulas, esc, exaEstimate, formatOptions, LENGTHS, mainButton, openLink,
+  $, $$, act, clearMainButton, confirmDialog, drawFormulas, esc, exaEstimate, formatOptions, isGuest, LENGTHS, mainButton, openLink,
   RECENCY, showProblem, statusHtml, toast, usd, when,
 } from "./common.js";
 import { flushSources, leaveSources, showSources } from "./sources.js";
@@ -131,6 +131,12 @@ function paint(s) {
   window.UI.init(s.el);
 }
 
+/** A queued source: a library item opens there; a guest has no library, and what they queue is a note or a link. */
+export function queuedHtml(ref) {
+  const m = /^asset:(\d+)$/.exec(ref);
+  return !m ? esc(ref) : isGuest() ? `Note ${m[1]}` : `<a href="#/media/item/${m[1]}">Library item ${m[1]}</a>`;
+}
+
 /** Sources queued for the run (/append, or Add to run in the media library) and how they get in. At an approval
  *  step they stand among its sources (sources.js). */
 function paintAppends(s) {
@@ -142,10 +148,7 @@ function paintAppends(s) {
   const how = run.in_flight ? "They go in on the next Continue after this pass."
     : "Continue ingests them: an append-only pass on a finished run, no new searches.";
   sec.innerHTML = `<div class="sec-head"><span class="kicker">Queued sources</span><h2>${pending.length} source${pending.length === 1 ? "" : "s"} waiting</h2><p>${esc(how)}</p></div>
-    <ul class="pending-sources">${pending.map((p) => {
-      const m = /^asset:(\d+)$/.exec(p.ref);
-      return `<li>${m ? `<a href="#/media/item/${m[1]}">Library item ${m[1]}</a>` : esc(p.ref)}</li>`;
-    }).join("")}</ul>
+    <ul class="pending-sources">${pending.map((p) => `<li>${queuedHtml(p.ref)}</li>`).join("")}</ul>
     ${!run.in_flight ? '<div class="btn-row"><button class="btn btn-a" type="button" id="continue-run"><i data-icon="play"></i>Continue run</button></div>' : ""}`;
   const go = $("#continue-run", sec);
   if (go) go.addEventListener("click", async () => {

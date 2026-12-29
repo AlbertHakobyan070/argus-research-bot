@@ -32,6 +32,13 @@ _DEL_CATEGORY_LABELS = {"runs": "🗂 Runs", "media": "🎬 Media",
                         "transcript": "📝 Transcripts"}
 
 
+def _labels(s: Settings) -> dict[str, str]:
+    """What /delete offers. A guest's library holds no transcripts but the notes they gave a run as sources."""
+    if s.inbox:
+        return {"runs": "🗂 Runs", "transcript": "📝 Notes"}
+    return {cat: lbl for cat, lbl in _DEL_CATEGORY_LABELS.items() if cat != "runs" or not s.media_only}
+
+
 def _dir_size(path: str | Path) -> int:
     """Recursive directory size (sync — call via to_thread)."""
     total = 0
@@ -73,7 +80,7 @@ def _render_delete_page(sess: dict) -> tuple[str, InlineKeyboardMarkup]:
     start = page * _DELETE_PAGE_SIZE
     chunk = items[start:start + _DELETE_PAGE_SIZE]
 
-    label = _DEL_CATEGORY_LABELS.get(sess["category"], sess["category"])
+    label = sess.get("label") or _DEL_CATEGORY_LABELS.get(sess["category"], sess["category"])
     lines = [f"🗑 Delete — {label} · page {page + 1}/{pages}",
              f"Selected: {len(selected)} · "
              f"{_fmt_bytes(sum(items[i]['bytes'] for i in selected))}", ""]
@@ -144,7 +151,7 @@ async def delete_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     _delete_sessions.pop(update.effective_chat.id, None)
     kb = InlineKeyboardMarkup([[
         InlineKeyboardButton(lbl, callback_data=f"del:cat:{cat}")
-        for cat, lbl in _DEL_CATEGORY_LABELS.items() if cat != "runs" or not s.media_only
+        for cat, lbl in _labels(s).items()
     ]])
     await update.message.reply_text(
         "🗑 What do you want to clean up?", reply_markup=kb)
@@ -205,11 +212,11 @@ async def _on_delete_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE,
 
     if action == "cat":
         items = await _delete_load_items(ctx, chat_id, arg)
+        label = _labels(get_settings()).get(arg, arg)
         if not items:
-            await q.edit_message_text(
-                f"Nothing recorded under {_DEL_CATEGORY_LABELS.get(arg, arg)}.")
+            await q.edit_message_text(f"Nothing recorded under {label}.")
             return
-        sess = {"category": arg, "page": 0, "selected": set(), "items": items}
+        sess = {"category": arg, "label": label, "page": 0, "selected": set(), "items": items}
         _delete_sessions[chat_id] = sess
         text, kb = _render_delete_page(sess)
         await q.edit_message_text(text, reply_markup=kb)

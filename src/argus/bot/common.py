@@ -71,6 +71,29 @@ MEDIA_HELP = """\
 The *Argus* button beside the message field opens all of it as an app.
 """
 
+# /start and /help of a guest's bot (ARGUS_INBOX).
+GUEST_HELP = """\
+*Argus* researches a topic on the web and writes you a report with its sources.
+
+*Ask*
+  /research <topic> — you see the plan first, then the report, also as a PDF
+  /ask <question> — a quick answer
+  /read <link> — what a page says; or just send me the link
+  /formats — other kinds of report, a comparison for example
+
+*Your reports*
+  /runs — all of them
+  /report <id> — its files again
+  /continue <id> — go on with one
+  /append <id> <link> — give one more sources
+  /status — what is under way
+  /cancel — stop it
+  /delete — free up space
+
+/engines shows the models behind it.
+The *Argus* button beside the message field opens all of it as an app.
+"""
+
 # Loaded lazily from docs/help.md (repo) for `/help full`.
 _HELP_MD_PATH = Path(__file__).resolve().parents[3] / "docs" / "help.md"
 

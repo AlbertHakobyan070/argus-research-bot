@@ -20,7 +20,7 @@ from ..media import extract_urls
 from ..webapp import server as webapp_server
 from . import runs
 from .common import (
-    HELP_TEXT, MEDIA_HELP, _HELP_MD_PATH, _STATUS_GLYPHS, _allowed, _bot_data_get,
+    GUEST_HELP, HELP_TEXT, MEDIA_HELP, _HELP_MD_PATH, _STATUS_GLYPHS, _allowed, _bot_data_get,
     _fmt_duration, _get_library, _safe_send,
 )
 from .progress import describe
@@ -300,6 +300,7 @@ async def append_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     args = list(ctx.args or [])
     if len(args) < 2:
         await update.message.reply_text(
+            "Usage: /append <run-id> <url…>\nFind run ids with /runs." if s.inbox else
             "Usage: /append <run-id> <url…|asset:N…>\n"
             "Find run ids with /runs, asset ids with /transcripts.")
         return
@@ -389,9 +390,10 @@ async def help_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not _allowed(s, update.effective_user.id):
         await update.message.reply_text("Unauthorized.")
         return
-    if s.media_only:
+    if s.media_only or s.inbox:
         await webapp_server.menu_button(ctx.application)
-        await _safe_send(ctx.application.bot, update.effective_chat.id, MEDIA_HELP, parse_mode=ParseMode.MARKDOWN)
+        await _safe_send(ctx.application.bot, update.effective_chat.id, MEDIA_HELP if s.media_only else GUEST_HELP,
+                         parse_mode=ParseMode.MARKDOWN)
         return
     full = bool(ctx.args) and ctx.args[0].lower() in ("full", "guide", "all")
     if full and _HELP_MD_PATH.exists():

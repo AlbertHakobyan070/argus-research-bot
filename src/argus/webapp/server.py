@@ -67,7 +67,8 @@ def build_app(deps: api.Deps, *, static_dir: Path = STATIC_DIR) -> web.Applicati
     if static_dir.is_dir():
         app.router.add_static("/static", static_dir, show_index=False, follow_symlinks=False)
     api.setup(app)
-    media_api.setup(app)
+    if not deps.guest:
+        media_api.setup(app)
     looks_api.setup(app)
     if not deps.media_only:
         recipes_api.setup(app)
@@ -108,7 +109,8 @@ class _Console:
                         reports_root=Path(self.settings.reports_root), settings=self.settings,
                         service_token=self.settings.service_token,
                         service_hosts=frozenset(self.settings.service_hosts),
-                        service_origin=self.settings.service_origin, media_only=self.settings.media_only)
+                        service_origin=self.settings.service_origin, media_only=self.settings.media_only,
+                        guest=self.settings.inbox is not None, guests=self.settings.guests)
         self.runner = web.AppRunner(build_app(deps), access_log=None)   # no request lines in the log
         await self.runner.setup()
         await web.TCPSite(self.runner, HOST, port).start()

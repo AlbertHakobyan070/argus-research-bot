@@ -127,6 +127,10 @@ async function start() {
   initSwipe(view);
   try {
     const me = await get.me();
+    if (me.bot.guest) {
+      document.documentElement.dataset.bot = "guest";
+      $$("#nav [data-media]").forEach((li) => li.remove());
+    }
     applyLook(me.appearance);
     $("#who").textContent = `Signed in as ${me.user.first_name || me.user.id} · Argus ${me.bot.version}`;
   } catch (e) {

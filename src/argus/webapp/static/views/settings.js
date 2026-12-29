@@ -2,13 +2,14 @@
 // machines that fetch links and each site's order (places.py), the ways to the templates and the engines, and the
 // backend: the site-dependent packages (updates.py), their versions and an Update button each.
 import { get, media, saveDefaults, updates } from "../api.js";
-import { $, $$, act, depthOptions, esc, formatOptions, LENGTHS, MEDIA_ONLY, radios, recencyOptions, showProblem, toast, WEBS } from "./common.js";
+import { $, $$, act, depthOptions, esc, formatOptions, isGuest, LENGTHS, MEDIA_ONLY, radios, recencyOptions, showProblem, toast, WEBS } from "./common.js";
 import { settings as mediaSettings } from "./media.js";
 
 const way = (title, about, href) => `<div class="set-row"><span class="set-l"><b>${title}</b><small>${about}</small></span>
     <a class="btn btn-s" href="${href}" aria-label="Open: ${title}">Open</a></div>`;
 
 export async function render(el, _params, ctx) {
+  const guest = isGuest();                                   // theirs are the settings of their research
   ctx.crumbs([["", "Settings"]]);
   el.innerHTML = `<div class="page-head"><div><span class="kicker">Settings</span><h1>All that is set once</h1>
       <p>Kept on the bot, so it is the same on every device you open the console from.</p></div></div>
@@ -18,20 +19,21 @@ export async function render(el, _params, ctx) {
         <p>What a run starts with when you say nothing else, in the chat and here. A word in the command or a choice in the form wins.</p>
         <div class="sec-notice" id="runs-notice" hidden></div></div>
       <form class="set-panel" id="run-defaults" novalidate><p class="meta">Loading…</p></form></section>`}
-    <div class="sec-notice" id="media-notice" hidden></div><div id="media-set"></div>
+    ${guest ? "" : `<div class="sec-notice" id="media-notice" hidden></div><div id="media-set"></div>
     <section class="sec set-sec"><div class="set-intro"><h2>Downloads</h2>
         <p>Which machine fetches a site's links. When the site refuses the first, the next one is asked. Every file ends up in the same library.</p>
         <div class="sec-notice" id="dl-notice" hidden></div></div>
-      <div class="set-panel" id="dl"><p class="meta">Asking the machines…</p></div></section>
+      <div class="set-panel" id="dl"><p class="meta">Asking the machines…</p></div></section>`}
     ${MEDIA_ONLY ? "" : `<section class="sec set-sec"><div class="set-intro"><h2>Templates and engines</h2><p>They have pages of their own.</p></div>
       <div class="set-panel">${way("Report templates", "What each gives. One of your own is kept in New research.", "#/recipes")}
-        ${way("Engines", "The models behind each role, their providers and fallbacks, speech to text, search and pages.", "#/engines")}</div></section>
-    <section class="sec set-sec" data-kicker="Backend">
+        ${way("Engines", `The models behind each role, their providers and fallbacks,${guest ? "" : " speech to text,"} search and pages.`, "#/engines")}</div></section>`}
+    ${MEDIA_ONLY || guest ? "" : `<section class="sec set-sec" data-kicker="Backend">
       <div class="set-intro"><h2>Backend</h2><p>The packages that break when sites change. Update installs the latest release into the bot's own environment.</p>
         <div class="sec-notice" id="upd-notice" hidden></div></div>
       <div class="set-panel" id="upd"><p class="meta">Checking versions…</p></div>
     </section>`}`;
-  await Promise.all([mediaDefaults(el), downloads(el), ...(MEDIA_ONLY ? [] : [runDefaults(el), backend(el)])]);
+  await Promise.all([...(guest ? [] : [mediaDefaults(el), downloads(el)]), ...(MEDIA_ONLY ? [] : [runDefaults(el)]),
+                     ...(MEDIA_ONLY || guest ? [] : [backend(el)])]);
 }
 
 /** The defaults for new runs as a form; `p`: what `GET /api/config/presets` says. */

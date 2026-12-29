@@ -675,6 +675,48 @@ systemd's `IPAddressDeny=` alone does not do it: the console needs
 
 ---
 
+## Several people on one bot
+`ARGUS_GUESTS` names a list of people who research through your bot. They find it
+in Telegram by its name and press Start. Whoever is not on the list is refused,
+as before.
+
+Telegram gives a bot's messages to one program only. So your Argus fetches all of
+them and puts those of the people on the list into a folder of each. Each of them
+has an Argus of their own, from the same code, which takes them from there
+(`ARGUS_INBOX`) and answers through the same bot. It has its own runs and
+settings and knows nothing of yours. The Argus button opens the same address for
+everybody, and your Argus passes a guest's requests on to theirs.
+
+Theirs does research and nothing else: no downloads, no transcripts, no
+bookmarks, no updates of the packages. A link of any site can be read or
+researched, and a file is a source for a run. While your Argus is down they get
+no answer either; their messages wait at Telegram, as yours do.
+
+The list has one line for each person: their numeric Telegram id, the port of
+their console on this machine, and their folder. `#` starts a comment. It is read
+for every message, so a new line counts at once:
+
+```
+700000001  8789  /var/lib/argus-inbox/anna
+```
+
+Their Argus runs beside yours, with these in its environment:
+
+- `ARGUS_INBOX`: the folder. It has to exist, and both bots write to it: let it
+  belong to their system user and to your bot's group, with mode 770;
+- `TELEGRAM_BOT_TOKEN`: the same as yours; `TELEGRAM_ALLOWED_USER_ID`: their id;
+- `ARGUS_WEBAPP_PORT`: the port in the list; `ARGUS_WEBAPP_TUNNEL=none` and
+  `ARGUS_WEBAPP_PUBLIC_URL`: your address, which has to be a fixed one;
+- `ARGUS_VAULT_ROOT`, `ARGUS_LIBRARY_DB`, `ARGUS_CHECKPOINT_DB`: their own;
+- the keys of the engines, theirs or yours. With yours their runs use up your
+  quotas and your money;
+- `PYTHON_DOTENV_DISABLED=true`, so that it does not read your `.env`.
+
+Give it a system user of its own and a firewall like the one above: it reads
+pages that a stranger may have written, on your machine.
+
+---
+
 ## Notes
 - Reports are written to the vault research-history folder with a
   human-readable `run.md` sidecar, `metadata.json` and `evidence.json`, and
