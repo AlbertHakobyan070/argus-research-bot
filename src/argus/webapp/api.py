@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from aiohttp import ClientError, ClientSession, web
+from aiohttp import ClientError, ClientPayloadError, ClientSession, ClientTimeout, web
 from pydantic import ValidationError
 from telegram.error import TelegramError
 from yarl import URL
@@ -76,6 +76,9 @@ USER = web.RequestKey("user", AuthUser)
 
 _HTTP = {"busy": 409, "already_running": 409, "refused": 409, "not_found": 404}
 BODY_BYTES = 8 << 20                                  # the largest body: a note (sources_api.py), beside aiohttp's 1 MB
+PASS_ON_S = 50                      # for a guest's console to answer; a stopping server waits a minute for its requests
+ANSWER_BYTES = 64 << 20             # of a guest's console, held in memory; far more than a report
+_PASSED_ON = "X-Argus-Passed-On"
 _SUCCESS = frozenset({"started", "existing", "updated", "attached", "delivered", "draining", "cancelled"})
 _AWAITING = {"awaiting_plan": "plan", "awaiting_report": "report"}
 _ROW_KEYS = ("run_id", "thread_id", "topic", "length", "depth", "archetype", "status", "origin", "created_at",
@@ -179,7 +182,8 @@ async def auth(request: web.Request, handler) -> web.StreamResponse:
         else:
             user = validate_init_data(credential, d.bot_token, d.allowed_user_id, d.max_age_s)
     except AuthError as e:
-        if e.user_id is not None and (guest := guests.find(d.guests, e.user_id)) is not None:
+        if (e.user_id is not None and _PASSED_ON not in request.headers  # a list with our own port would go round
+                and (guest := guests.find(d.guests, e.user_id)) is not None):
             return await _pass_on(request, guest.port)
         logger.warning("webapp: %s %r refused: %s (fields present: %s)", request.method, request.path, e.code,
                        _field_names(e.fields))
@@ -195,15 +199,23 @@ async def auth(request: web.Request, handler) -> web.StreamResponse:
 
 
 async def _pass_on(request: web.Request, port: int) -> web.Response:
-    """The answer of a guest's console on this machine, which checks the initData once more, for its own person."""
+    """The answer of a guest's console on this machine, which checks the initData once more, for its own person. What
+    comes from there is not trusted: a program that has taken it over must not hold up or fill the owner's."""
     body = await request.clone(client_max_size=BODY_BYTES).read()
     url = URL.build(scheme="http", host="127.0.0.1", port=port, path=request.rel_url.raw_path,
                     query_string=request.rel_url.raw_query_string, encoded=True)
-    headers = {k: request.headers[k] for k in ("Authorization", "Content-Type") if k in request.headers}
+    headers = {_PASSED_ON: "1"} | {k: request.headers[k] for k in ("Authorization", "Content-Type")
+                                   if k in request.headers}
     try:
-        async with ClientSession() as session, session.request(request.method, url, headers=headers, data=body or None,
-                                                               allow_redirects=False) as r:     # it goes nowhere else
-            return web.Response(status=r.status, body=await r.read(), headers={"Content-Type": r.headers["Content-Type"]})
+        async with (ClientSession(timeout=ClientTimeout(total=PASS_ON_S), auto_decompress=False) as session,
+                    session.request(request.method, url, headers=headers, data=body or None,
+                                    allow_redirects=False) as r):                               # it goes nowhere else
+            answer = bytearray()
+            async for part in r.content.iter_any():
+                answer += part
+                if len(answer) > ANSWER_BYTES:
+                    raise ClientPayloadError("too long")
+            return web.Response(status=r.status, body=bytes(answer), headers={"Content-Type": r.headers["Content-Type"]})
     except (ClientError, TimeoutError) as e:
         logger.warning("webapp: the console of a guest on port %s does not answer (%s)", port, type(e).__name__)
         raise ApiError(502, "not_running", "your Argus does not answer just now — try again in a minute") from None

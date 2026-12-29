@@ -678,7 +678,7 @@ systemd's `IPAddressDeny=` alone does not do it: the console needs
 ## Several people on one bot
 `ARGUS_GUESTS` names a list of people who research through your bot. They find it
 in Telegram by its name and press Start. Whoever is not on the list is refused,
-as before.
+as before, and so is what a guest writes in a group.
 
 Telegram gives a bot's messages to one program only. So your Argus fetches all of
 them and puts those of the people on the list into a folder of each. Each of them
@@ -712,8 +712,16 @@ Their Argus runs beside yours, with these in its environment:
   quotas and your money;
 - `PYTHON_DOTENV_DISABLED=true`, so that it does not read your `.env`.
 
-Give it a system user of its own and a firewall like the one above: it reads
-pages that a stranger may have written, on your machine.
+Give it a system user of its own, a firewall like the one above and a temporary
+folder of its own (`PrivateTmp=yes`). It reads pages that a stranger may have
+written, on your machine, and in a common `/tmp` your Argus and theirs would
+store what they fetch under the same names.
+
+None of that protects the bot itself. Their Argus holds its token, and a program
+that has the token can write in the bot's name and open your console as you, at
+its public address. So a page that takes over their Argus gets that far, just as
+one that takes over yours does. If that is too much, give them a bot of their
+own.
 
 ---
 

@@ -26,26 +26,35 @@ class Guest:
 
 def find(listed: Path | None, user_id: int) -> Guest | None:
     """``user_id`` on the list: a line ``<telegram id> <console port> <folder>`` for each person, ``#`` starts a comment. It
-    is read anew each time, so whoever is added is in at once. ``ValueError`` names a line that cannot be read and does not
-    quote it: the id in it would stand in the log."""
+    is read anew each time, so whoever is added is in at once. A line that cannot be read is named in the log and counts for
+    nobody; it is not quoted there, for the id in it."""
     if listed is None:
         return None
     for n, line in enumerate(listed.read_text(encoding="utf-8").splitlines(), 1):
-        if not line.strip() or line.lstrip().startswith("#"):
+        if not (line := line.partition("#")[0].strip()):
             continue
         try:
             who, port, folder = line.split(None, 2)
             who, port = int(who), int(port)
         except ValueError:
-            raise ValueError(f"{listed}: line {n} is not <telegram id> <console port> <folder>") from None
+            logger.error("guests: %s: line %d is not <telegram id> <console port> <folder>", listed, n)
+            continue
         if who == user_id:
-            return Guest(port, Path(folder.strip()))
+            return Guest(port, Path(folder))
     return None
+
+
+def sender(update: Update, listed: Path | None, owner: int) -> Guest | None:
+    """The guest whose Argus ``update`` is for: what they wrote to the bot alone. In a group the owner's refuses them."""
+    user, chat = update.effective_user, update.effective_chat
+    if user is None or user.id == owner or (chat is not None and chat.id != user.id):
+        return None
+    return find(listed, user.id)
 
 
 class Sorter(asyncio.Queue):
     """The queue between the polling and the handlers of the owner's bot. What a guest sends goes to their folder instead,
-    so no handler here ever sees it."""
+    so no handler here sees it, unless it could not be put there."""
 
     def __init__(self, listed: Path, owner: int) -> None:
         super().__init__()
@@ -57,11 +66,8 @@ class Sorter(asyncio.Queue):
             await super().put(item)
 
     def _handed_over(self, update: Update) -> bool:
-        user = update.effective_user
-        if user is None or user.id == self._owner:
-            return False
         try:
-            guest = find(self._listed, user.id)
+            guest = sender(update, self._listed, self._owner)
             if guest is not None:
                 _write(guest.inbox, update)
         except Exception:                       # it would end the polling, for the owner, too
@@ -115,4 +121,4 @@ class Inbox(BaseRequest):
         return 200, b'{"ok": true, "result": [%s]}' % b",".join(p.read_bytes() for p in found)
 
 
-__all__ = ["Guest", "find", "Sorter", "Inbox"]
+__all__ = ["Guest", "find", "sender", "Sorter", "Inbox"]

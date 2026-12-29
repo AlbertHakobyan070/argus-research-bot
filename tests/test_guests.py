@@ -3,25 +3,27 @@ console requests, too; the guest's Argus has research and no media, and a librar
 from __future__ import annotations
 
 import asyncio
+import gzip
+import inspect
 import json
 import logging
 import os
 import stat
 from dataclasses import replace
-from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from aiohttp import ClientSession, ClientTimeout, web
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+from aiohttp.web_runner import BaseRunner
 from telegram import Bot, Update
 from telegram.ext import CommandHandler
 from telegram.request import HTTPXRequest
 
 from argus import config, guests
 from argus.engines import fetchers, registry
-from argus.bot import additions, app as bot_app, common, delete, history, media as bot_media, read, sources_card
+from argus.bot import additions, app as bot_app, common, delete, engines_cmd, history, media as bot_media, read, sources_card
 from argus.webapp import api, server
 from test_webapp_api import ENGINES
 from test_webapp_render import _node
@@ -59,26 +61,30 @@ def test_both_are_off_unless_they_are_set(monkeypatch, tmp_path):
     monkeypatch.setenv("ARGUS_INBOX", str(tmp_path / "in"))
     s = config.Settings.load()
     assert (s.guests, s.inbox) == (tmp_path / "guests", tmp_path / "in")
-    monkeypatch.setenv("ARGUS_MEDIA_ONLY", "true")          # a guest has no media, so nothing would be left
-    with pytest.raises(ValueError, match="ARGUS_INBOX.*ARGUS_MEDIA_ONLY"):
-        config.Settings.load()
+    monkeypatch.setenv("ARGUS_MEDIA_ONLY", "true")          # a guest has no media, and the page of such a bot no research
+    for name, other in (("ARGUS_INBOX", "ARGUS_GUESTS"), ("ARGUS_GUESTS", "ARGUS_INBOX")):
+        monkeypatch.delenv(name)
+        with pytest.raises(ValueError, match=f"{other}.*ARGUS_MEDIA_ONLY"):
+            config.Settings.load()
+        monkeypatch.setenv(name, str(tmp_path))
 
 
 def test_the_list_counts_as_soon_as_it_is_written(house):
     assert guests.find(house.listed, GUEST) == guests.Guest(8789, house.folder)
     assert guests.find(house.listed, STRANGER) is None
-    house.listed.write_text(f"{STRANGER} 8790 {house.folder}\n", encoding="utf-8")
+    house.listed.write_text(f"{STRANGER} 8790 {house.folder}   # a friend\n#{GUEST} 8789 {house.folder}\n", encoding="utf-8")
     assert guests.find(house.listed, GUEST) is None
-    assert guests.find(house.listed, STRANGER).port == 8790
+    assert guests.find(house.listed, STRANGER) == guests.Guest(8790, house.folder)
     assert guests.find(None, GUEST) is None
 
 
 @pytest.mark.parametrize("line", [f"{GUEST}x 8789 /somewhere", f"{GUEST} port /somewhere", f"{GUEST} 8789", str(GUEST)])
-def test_a_line_that_cannot_be_read_is_named_and_not_quoted(house, line):
-    house.listed.write_text(f"# who\n{line}\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="line 2") as e:
-        guests.find(house.listed, GUEST)
-    assert str(GUEST) not in str(e.value) and e.value.__suppress_context__, "the number would stand in the log"
+def test_a_line_that_cannot_be_read_is_named_in_the_log_and_shuts_nobody_else_out(house, line, caplog):
+    house.listed.write_text(f"# who\n{line}\n{STRANGER} 8790 {house.folder}\n", encoding="utf-8")
+    assert guests.find(house.listed, STRANGER) == guests.Guest(8790, house.folder)
+    assert [r.levelname for r in caplog.records] == ["ERROR"] and "line 2" in caplog.text
+    assert str(GUEST) not in caplog.text.replace(str(house.listed), ""), "the line is not quoted: the number is somebody's"
+    assert guests.find(house.listed, GUEST) is None
 
 
 # ---- the owner's side: whose message is it -------------------------------------------------------
@@ -101,6 +107,20 @@ async def test_a_tap_on_a_button_goes_there_too(house):
     await q.put(Update.de_json({"update_id": 5, "callback_query": {
         "id": "1", "chat_instance": "x", "data": "plan:ok:abc", "from": {"id": GUEST, "is_bot": False, "first_name": "T"}}}, None))
     assert q.empty() and (house.folder / "5.json").is_file()
+
+
+async def test_what_a_guest_writes_in_a_group_is_not_for_their_argus(house):
+    """It would answer there, and write over a card of the owner's that they tap on."""
+    q = guests.Sorter(house.listed, USER_ID)
+    await q.put(theirs := _update(4, GUEST, chat={"id": -100123, "type": "group", "title": "T"}))
+    assert _drain(q) == [theirs] and not list(house.folder.iterdir())
+
+
+async def test_a_message_has_its_name_only_when_all_of_it_is_there(house, monkeypatch):
+    seen = []
+    monkeypatch.setattr(guests.os, "fsync", lambda _fd: seen.append([p.name for p in house.folder.iterdir()]))
+    await guests.Sorter(house.listed, USER_ID).put(_update(2, GUEST))
+    assert seen == [[".2"]] and [p.name for p in house.folder.iterdir()] == ["2.json"]
 
 
 async def test_the_owner_stays_the_owner_even_on_the_list(house):
@@ -175,7 +195,8 @@ async def test_the_inbox_gives_what_came_in_order_and_whole(house):
 async def test_the_next_question_confirms_the_last_answer(house):
     q, bot = guests.Sorter(house.listed, USER_ID), _bot(house.folder)
     await q.put(_update(9, GUEST))
-    assert len(await bot.get_updates(offset=0, timeout=0)) == 1
+    for _ in range(2):                         # the second time as after an answer that got lost on its way
+        assert len(await bot.get_updates(offset=0, timeout=0)) == 1
     assert len(await _bot(house.folder).get_updates(offset=0, timeout=0)) == 1, "a program that ended here gets it again"
     await q.put(_update(3, GUEST))             # Telegram starts anywhere after a quiet week: a lower number is no old one
     assert [u.update_id for u in await bot.get_updates(offset=10, timeout=0)] == [3]
@@ -210,7 +231,7 @@ def settings(monkeypatch, tmp_path):
     base = replace(config.Settings.load(), telegram_allowed_user_id=USER_ID, media_only=False, webapp_enabled=False,
                    guests=None, inbox=None, checkpoint_db=tmp_path / "cp.sqlite", library_db=tmp_path / "lib.sqlite")
     now = {"s": base}
-    for module in (bot_app, bot_media, history, delete, read):
+    for module in (bot_app, bot_media, history, delete, engines_cmd, read):
         monkeypatch.setattr(module, "get_settings", lambda: now["s"])
 
     def put(**changes):
@@ -232,25 +253,43 @@ async def _run(app, until) -> None:
             await app.stop()
 
 
-async def test_a_guest_is_answered_by_their_own_argus_with_the_same_bot(house, settings, monkeypatch):
-    waiting = [_update(1, GUEST).to_dict(), _update(2, USER_ID, "/help").to_dict()]
-    said, asked = [], []
+@pytest.fixture
+def telegram(monkeypatch):
+    """``waiting``: what it has for the bot; ``said``: what the bot sent; ``asked``: all it was called for."""
+    t = SimpleNamespace(waiting=[], said=[], asked=[])
 
-    async def telegram(self, url, method, request_data=None, **_kw):
+    async def answer(self, url, method, request_data=None, **_kw):
         what, p = url.rsplit("/", 1)[1], request_data.parameters if request_data else {}
-        asked.append(what)
+        t.asked.append(what)
         result = True
         if what == "getMe":
             result = {"id": 123456, "is_bot": True, "first_name": "Argus", "username": "argus_bot"}
         elif what == "getUpdates":
-            result, waiting[:] = list(waiting), []
+            result, t.waiting = t.waiting, []
             await asyncio.sleep(0.01)
         elif what == "sendMessage":
-            said.append((p["chat_id"], p["text"]))
+            t.said.append((p["chat_id"], p["text"]))
             result = {"message_id": 5, "date": 1766000000, "chat": {"id": p["chat_id"], "type": "private"}}
         return 200, json.dumps({"ok": True, "result": result}).encode()
-    monkeypatch.setattr(HTTPXRequest, "do_request", telegram)
+    monkeypatch.setattr(HTTPXRequest, "do_request", answer)
     monkeypatch.setattr(guests, "LOOK_S", 0.01)
+    return t
+
+
+async def test_a_guest_whose_message_did_not_get_there_hears_it(house, settings, telegram):
+    """To Telegram it has arrived, so it does not come again; "Unauthorized." or nothing at all would mislead."""
+    house.folder.rmdir()
+    telegram.waiting = [u.to_dict() for u in (_update(1, GUEST), _update(2, GUEST, "a longer one", entities=[]), _update(3, STRANGER, "/help"))]
+    settings(guests=house.listed)
+    await _run(bot_app.build_application(), lambda: len(telegram.said) == 3)
+    (who, text), again, refused = telegram.said
+    assert who == GUEST and "did not reach your Argus" in text and again == (who, text)
+    assert refused == (STRANGER, "Unauthorized.")
+
+
+async def test_a_guest_is_answered_by_their_own_argus_with_the_same_bot(house, settings, telegram):
+    said, asked = telegram.said, telegram.asked
+    telegram.waiting = [_update(1, GUEST).to_dict(), _update(2, USER_ID, "/help").to_dict()]
 
     settings(guests=house.listed)
     await _run(bot_app.build_application(), lambda: said)
@@ -342,10 +381,15 @@ async def test_delete_offers_the_runs_and_the_notes_given_to_them(visitor):
 
 
 async def test_no_text_sends_a_guest_to_what_is_not_there(visitor, monkeypatch):
-    u = _chat()
-    await history.append_cmd(u, _ctx())
-    said = u.message.reply_text.await_args.args[0]
-    assert "/append" in said and "/runs" in said and "transcripts" not in said and "asset" not in said
+    lib = MagicMock(list_runs=AsyncMock(return_value=[{"run_id": "abc", "status": "done", "length": "brief", "topic": "t"}]),
+                    resolve_run=AsyncMock(return_value={"run_id": "abc"}))
+    for command, args, has in ((history.append_cmd, [], "/runs"), (history.append_cmd, ["abc", "no address"], "URLs"),
+                               (history.runs_cmd, [], "/append"), (engines_cmd.engines_cmd, ["what"], "/engines models")):
+        u, ctx = _chat(), _ctx()
+        ctx.args, ctx.application.bot_data["library"] = args, lib
+        await command(u, ctx)
+        said = u.message.reply_text.await_args.args[0]
+        assert has in said and not any(w in said for w in ("transcri", "asset")), said
 
     refused = SimpleNamespace(ok=False, error="blocked", rungs_tried=[])
     monkeypatch.setattr(fetchers, "fetch", lambda *_a, **_kw: refused)
@@ -453,31 +497,72 @@ async def test_a_guest_whose_argus_is_down_is_told_and_the_owner_is_not_touched(
     assert (await two.ask("GET", "/api/me", USER_ID))[0] == 200
 
 
-async def test_a_guest_whose_argus_hangs_is_told_the_same(two, house, monkeypatch):
-    async def never(request):
-        await asyncio.sleep(3600)
-    stuck = web.Application()
-    stuck.router.add_route("*", "/{any:.*}", never)
-    monkeypatch.setattr(api, "ClientSession", partial(ClientSession, timeout=ClientTimeout(total=0.2)))
-    async with TestServer(stuck) as there:
+@pytest.fixture
+async def another(house):
+    """``await another(handler)``: a program at the guest's port that answers everything with ``handler``."""
+    servers = []
+
+    async def serve(handler):
+        program = web.Application()
+        program.router.add_route("*", "/{any:.*}", handler)
+        servers.append(there := TestServer(program))
+        await there.start_server()
         house.listed.write_text(f"{GUEST} {there.port} {house.folder}\n", encoding="utf-8")
-        status, body = await two.ask("GET", "/api/me", GUEST)
+    yield serve
+    for there in servers:
+        await there.close()
+
+
+async def test_a_guest_whose_argus_hangs_is_told_the_same(two, another, monkeypatch):
+    assert api.PASS_ON_S < inspect.signature(BaseRunner.__init__).parameters["shutdown_timeout"].default, (
+        "a request that waits longer than that holds up the stop of the owner's Argus")
+    monkeypatch.setattr(api, "PASS_ON_S", 0.2)
+
+    async def never(_request):
+        await asyncio.sleep(3600)
+    await another(never)
+    status, body = await two.ask("GET", "/api/me", GUEST)
     assert (status, body["error"]["code"]) == (502, "not_running")
 
 
-async def test_a_guests_argus_sends_the_owners_nowhere(two, house):
+async def test_a_guests_argus_sends_the_owners_nowhere(two, another):
     """The owner's may reach programs of the machine that a guest's may not, so it goes to no address that one names."""
     reached = []
 
     async def elsewhere(request):
-        reached.append(request.path)
+        reached.append((request.path, dict(request.query)))
         raise web.HTTPTemporaryRedirect("/another/program")
-    bad = web.Application()
-    bad.router.add_route("*", "/{any:.*}", elsewhere)
-    async with TestServer(bad) as there:
-        house.listed.write_text(f"{GUEST} {there.port} {house.folder}\n", encoding="utf-8")
-        r = await two.client.get("/api/me", headers=auth(GUEST), allow_redirects=False)
-    assert (reached, r.status) == (["/api/me"], 307) and "Location" not in r.headers
+    await another(elsewhere)
+    r = await two.client.get("/api/runs/r1/files/pdf?format=html&name=a%26b", headers=auth(GUEST), allow_redirects=False)
+    assert reached == [("/api/runs/r1/files/pdf", {"format": "html", "name": "a&b"})], "all of the question, and once"
+    assert r.status == 307 and "Location" not in r.headers
+
+
+async def test_a_guests_argus_cannot_fill_the_memory_of_the_owners(two, another, monkeypatch):
+    monkeypatch.setattr(api, "ANSWER_BYTES", 100_000)
+    packed = gzip.compress(bytes(1_000_000))
+
+    async def small_until_it_is_unpacked(_request):
+        return web.Response(body=packed, headers={"Content-Type": "application/json", "Content-Encoding": "gzip"})
+    await another(small_until_it_is_unpacked)
+    r = await two.client.get("/api/me", headers=auth(GUEST))
+    assert (r.status, await r.read()) == (200, packed), "as it came"
+
+    async def without_an_end(request):
+        r = web.StreamResponse(headers={"Content-Type": "application/json"})
+        await r.prepare(request)
+        while True:
+            await r.write(bytes(10_000))
+    await another(without_an_end)
+    status, body = await asyncio.wait_for(two.ask("GET", "/api/me", GUEST), 10)
+    assert (status, body["error"]["code"]) == (502, "not_running")
+
+
+async def test_a_list_that_names_the_owners_own_port_goes_round_only_once(two, house, monkeypatch):
+    monkeypatch.setattr(api, "PASS_ON_S", 1)
+    house.listed.write_text(f"{GUEST} {two.client.port} {house.folder}\n", encoding="utf-8")
+    status, body = await two.ask("GET", "/api/me", GUEST)
+    assert (status, body["error"]["code"]) == (403, "wrong_user")
 
 
 _PAGE = """
@@ -541,6 +626,59 @@ async def test_a_large_note_of_a_guest_gets_through(two):
     status, answer = await two.ask("POST", "/api/runs/guests01/sources", GUEST, json=body)
     assert (status, answer["outcome"]) == (200, "updated")
     assert [(name, len(args["items"][0]["text"])) for name, args in two.theirs.calls] == [("add_sources", 2_000_000)]
+
+
+_APP = """
+    const [, app] = process.argv;
+    // a page that has every part asked for, each of which takes everything; what app.js sets there can be read
+    const parts = new Map(), heard = {}, removed = [], asked = [];
+    const part = (name) => {
+      if (!parts.has(name)) {
+        const has = { dataset: {}, addEventListener: (what, f) => { heard[`${name} ${what}`] = f; }, remove: () => removed.push(name),
+                      querySelector: (q) => part(q), querySelectorAll: () => [] };
+        parts.set(name, new Proxy(() => {}, { set: (_, k, v) => { has[k] = v; return true; },
+          get: (_, k) => (k in has ? has[k] : k === "then" || typeof k === "symbol" ? undefined : part(`${name}.${k}`)) }));
+      }
+      return parts.get(name);
+    };
+    Object.assign(globalThis, {
+      window: globalThis, UI: { init() {} }, innerHeight: 800, scrollY: 0, scrollTo() {}, addEventListener() {}, dispatchEvent() {},
+      matchMedia: () => ({ matches: false, addEventListener() {} }), getComputedStyle: () => ({ getPropertyValue: () => "" }),
+      location: { hash: "", search: "", pathname: "/", replace() {} }, history: { length: 1 }, sessionStorage: { getItem: () => null, setItem() {} },
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      document: { documentElement: part("html"), body: part("body"), addEventListener() {}, querySelector: (q) => part(q),
+                  querySelectorAll: (q) => (q === "#nav [data-media]" ? [part("the Media tab")] : []), createElement: () => part("a box") },
+    });
+    let down = true;
+    globalThis.fetch = async (path) => {
+      asked.push(path);
+      const body = down ? { error: { code: "not_running", message: "try again in a minute" } }
+        : path === "/api/me" ? { user: { id: 7, first_name: "G" }, bot: { guest: true, version: "1" }, appearance: {} } : { runs: [] };
+      return new Response(JSON.stringify(body), { status: down ? 502 : 200, headers: { "Content-Type": "application/json" } });
+    };
+    const until = async (done) => { for (let i = 0; i < 300 && !done(); i += 1) await new Promise((r) => setTimeout(r, 10)); };
+    const now = () => ({ asked: asked.splice(0), media: !removed.includes("the Media tab"), bot: part("html").dataset.bot ?? null, who: part("#who").textContent });
+    await import(app);
+    await until(() => typeof part("#who").textContent === "string");
+    const seen = [now()];
+    down = false;
+    heard["#refresh click"]();
+    await until(() => asked.some((path) => path.startsWith("/api/runs")));
+    seen.push(now());
+    heard["#refresh click"]();
+    await until(() => asked.length);
+    process.stdout.write(JSON.stringify([...seen, now()]));
+    process.exit(0);
+"""
+
+
+def test_a_guest_who_came_while_their_argus_was_down_gets_their_own_page_all_the_same():
+    """Who is signed in decides which pages there are, so the app asks until it is told, and then no more."""
+    down, back, later = _node(_APP, (server.STATIC_DIR / "app.js").as_uri())
+    assert (down["asked"], down["who"], down["bot"], down["media"]) == (["/api/me"], "not reachable", None, True)
+    assert (back["asked"], back["bot"], back["media"]) == (["/api/me", "/api/runs?limit=50"], "guest", False)
+    assert back["who"].startswith("Signed in as G")
+    assert later["asked"] == ["/api/runs?limit=50"]
 
 
 async def test_the_page_itself_is_the_same_for_all(two):

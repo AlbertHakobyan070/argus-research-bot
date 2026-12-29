@@ -161,7 +161,7 @@ async def runs_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                      f" · {(r['topic'] or '')[:44]}")
     lines.append("")
     lines.append("↪ /continue <id> resumes or extends a run; "
-                 "/append <id> <url|asset:N> queues sources for it; "
+                 f"/append <id> {'<url>' if s.inbox else '<url|asset:N>'} queues sources for it; "
                  "/report <id> sends its files again.")
     await update.message.reply_text("\n".join(lines))
 
@@ -314,7 +314,7 @@ async def append_cmd(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     refs += extract_urls(rest)
     if not refs:
         await update.message.reply_text(
-            "Nothing to append — give me URLs or asset:N refs.")
+            f"Nothing to append — give me URLs{'' if s.inbox else ' or asset:N refs'}.")
         return
     for ref in refs:
         await lib.add_run_source(run["run_id"], ref,

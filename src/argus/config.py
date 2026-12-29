@@ -118,9 +118,11 @@ class Settings:
                 "(expected '<id>:<secret>' from @BotFather)."
             )
 
-        media_only, inbox = _bool_env("ARGUS_MEDIA_ONLY", cls.media_only), _opt_path_env("ARGUS_INBOX")
-        if inbox and media_only:
-            raise ValueError("ARGUS_INBOX is for research alone and ARGUS_MEDIA_ONLY for media alone: set one of them")
+        media_only = _bool_env("ARGUS_MEDIA_ONLY", cls.media_only)
+        guests, inbox = _opt_path_env("ARGUS_GUESTS"), _opt_path_env("ARGUS_INBOX")
+        if media_only and (guests or inbox):
+            raise ValueError("ARGUS_GUESTS and ARGUS_INBOX are for research, ARGUS_MEDIA_ONLY is for media alone: "
+                             "they do not go together")
 
         # DS vault — the single home for everything Argus produces.
         # Directories are created lazily by the writers (media downloader,
@@ -157,7 +159,7 @@ class Settings:
             ffmpeg_path=os.environ.get("ARGUS_FFMPEG") or None,
             webapp_enabled=_bool_env("ARGUS_WEBAPP_ENABLED", cls.webapp_enabled),
             media_only=media_only,
-            guests=_opt_path_env("ARGUS_GUESTS"),
+            guests=guests,
             inbox=inbox,
             webapp_port=int(os.environ.get("ARGUS_WEBAPP_PORT") or cls.webapp_port),
             cancel_drain_timeout_s=float(os.environ.get("ARGUS_CANCEL_DRAIN_TIMEOUT_S")

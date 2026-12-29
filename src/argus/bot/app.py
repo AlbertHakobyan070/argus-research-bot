@@ -17,7 +17,8 @@ from telegram import Update
 from telegram.constants import ParseMode
 from telegram.error import BadRequest
 from telegram.ext import (
-    Application, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters,
+    Application, ApplicationHandlerStop, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, TypeHandler,
+    filters,
 )
 
 from .. import guests, media_service, places
@@ -61,6 +62,15 @@ POST_INIT_HOOKS.append(runs.rearm_auto_gates)        # after the reconcile and i
 POST_STOP_HOOKS.append(runs.drain_all)
 POST_INIT_HOOKS.append(webapp_server.start)
 POST_SHUTDOWN_HOOKS.append(webapp_server.stop)
+
+
+async def on_stray(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """What a guest sent and ``guests.Sorter`` could not hand over (it logged why). Telegram will not bring it again."""
+    s = get_settings()
+    if guests.sender(update, s.guests, s.telegram_allowed_user_id):
+        await _safe_send(ctx.bot, update.effective_user.id,
+                         "⚠️ That did not reach your Argus. Please try it again in a few minutes.", parse_mode=None)
+        raise ApplicationHandlerStop
 
 
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -413,6 +423,8 @@ def build_application() -> Application:
     if s.inbox:
         builder.get_updates_request(guests.Inbox(s.inbox))
     app = builder.build()
+    if s.guests:
+        app.add_handler(TypeHandler(Update, on_stray), group=-1)     # before all the others
     for mod in (media, delete) if s.media_only else HANDLER_MODULES:
         if not (s.inbox and mod is repos):       # what it shows was found in saved videos
             mod.register(app)

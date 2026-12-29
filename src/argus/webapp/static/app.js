@@ -35,6 +35,7 @@ if (MEDIA_ONLY) {                          // the other pages go, with their tab
 const view = $("#view");
 let cleanup = null;
 let authFailed = false;
+let known = false;                         // who is signed in
 let shownPath = null;                      // a new view opens at the top; a refresh keeps the place
 let routeSeq = 0;                          // the latest route; an older view still loading is stale
 // painted while a view fetches; the view's own markup replaces it
@@ -71,7 +72,6 @@ function showLoadProblem(e) {
 const goBack = () => { if (history.length > 1) history.back(); else location.hash = HOME; };
 
 async function route() {
-  if (authFailed) return;
   const seq = ++routeSeq;
   const current = () => seq === routeSeq;
   if (cleanup) { cleanup(); cleanup = null; }
@@ -109,6 +109,30 @@ async function route() {
   window.UI.init(view);
 }
 
+/** The view of the address, once the console has said who is signed in: that decides which pages there are. */
+async function show() {
+  if (authFailed) return;
+  if (!known) {
+    try {
+      const me = await get.me();
+      if (me.bot.guest) {
+        document.documentElement.dataset.bot = "guest";
+        $$("#nav [data-media]").forEach((li) => li.remove());
+      }
+      applyLook(me.appearance);
+      $("#who").textContent = `Signed in as ${me.user.first_name || me.user.id} · Argus ${me.bot.version}`;
+      known = true;
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      if (e.status === 401 || e.status === 403) { showAuth(e); return; }
+      $("#who").textContent = "not reachable";
+      showLoadProblem(e);                  // e.g. the network view; the refresh button retries
+      return;
+    }
+  }
+  await route();
+}
+
 async function start() {
   takeLaunchParams();
   applyLook();
@@ -118,29 +142,14 @@ async function start() {
     webApp.expand?.();
     webApp.onEvent?.("themeChanged", () => applyLook());
   }
-  $("#refresh").addEventListener("click", () => route());
+  $("#refresh").addEventListener("click", () => show());
   const toTop = $("#to-top");                // shown once the page is scrolled past one screen
   window.addEventListener("scroll", () => { toTop.hidden = window.scrollY < innerHeight; }, { passive: true });
   toTop.addEventListener("click", () => window.scrollTo({ top: 0,
     behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
-  window.addEventListener("hashchange", () => route());
+  window.addEventListener("hashchange", () => show());
   initSwipe(view);
-  try {
-    const me = await get.me();
-    if (me.bot.guest) {
-      document.documentElement.dataset.bot = "guest";
-      $$("#nav [data-media]").forEach((li) => li.remove());
-    }
-    applyLook(me.appearance);
-    $("#who").textContent = `Signed in as ${me.user.first_name || me.user.id} · Argus ${me.bot.version}`;
-  } catch (e) {
-    if (!(e instanceof ApiError)) throw e;
-    if (e.status === 401 || e.status === 403) { showAuth(e); return; }
-    $("#who").textContent = "not reachable";
-    showLoadProblem(e);                    // e.g. the network view; the refresh button retries
-    return;
-  }
-  await route();
+  await show();
 }
 
 start();
